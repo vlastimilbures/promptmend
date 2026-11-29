@@ -165,9 +165,9 @@ def _deploy_step(
         steps.later("files you edited were kept: `promptmend espanso deploy` to choose")
 
 
-def _check_profile(name: str, overrides: tuple[str, ...]) -> None:
+def _check_profile(name: str, overrides: tuple[str, ...], setting: str = "PROMPT_PROFILE") -> None:
     try:
-        setup_flow.check_profile(name, overrides)
+        setup_flow.check_profile(name, overrides, setting)
     except ValueError as exc:
         raise typer.BadParameter(str(exc)) from None
 
@@ -208,7 +208,12 @@ def setup(
         help=f"Which triggers you use: {', '.join(setup_guide.USES)} (local saves "
         "PROMPT_LOCAL_ONLY=true; cloud and both remove it)",
     ),
-    profile: str | None = typer.Option(None, "--profile", help="PROMPT_PROFILE"),
+    profile: str | None = typer.Option(
+        None,
+        "--profile",
+        help="PROMPT_PROFILE, or PROMPT_LOCAL_PROFILE when the answer (--use, else the saved "
+        "one) is local",
+    ),
     output: str | None = typer.Option(
         None, "--output", help=f"PROMPT_OUTPUT: {', '.join(OUTPUTS)}"
     ),
@@ -273,7 +278,11 @@ def setup(
         from ..tui.setup_wizard import SetupOptions
 
         if profile is not None:
-            _check_profile(profile, settings_service.load_layers()[1].profile_overrides)
+            _check_profile(
+                profile,
+                settings_service.load_layers()[1].profile_overrides,
+                setup_flow.profile_setting(use),
+            )
         ui_cmd.open_setup(
             SetupOptions(
                 espanso_dir,
@@ -312,15 +321,25 @@ def setup(
     # An option not given keeps what config.toml holds (saved_settings()): a value only the
     # shell gives is never written, nor a saved one removed, without being chosen.
     saved = setup_flow.saved_settings(settings)
-    picked = profile if profile is not None else saved.profile
-    _check_profile(picked, settings.profile_overrides)
     # Without --use nothing about PROMPT_LOCAL_ONLY changes: the answer is the saved one.
     answer = use if use is not None else setup_flow.current_use(saved)
+    # The answer decides which setting --profile is: PROMPT_LOCAL_PROFILE after local.
+    profile_name = setup_flow.profile_setting(answer)
+    picked = setup_flow.picked_profile(answer, saved, profile)
+    _check_profile(picked, settings.profile_overrides, profile_name)
+    picked = setup_flow.profile_choice(profile_name, picked, saved)
     out = output if output is not None else saved.output
-    over = setup_flow.env_overrides(layers, replace(saved, profile=picked, output=out))
+    shown = replace(setup_flow.with_profile(saved, profile_name, picked), output=out)
+    over = setup_flow.env_overrides(layers, shown)
+    profile_line = setup_guide.shown_choice(
+        profile_name, setup_guide.profile_value(shown, profile_name), over
+    )
+    if profile_name == setup_guide.LOCAL_PROFILE:
+        profile_line += f" ({profile_name})"
+    elif local_line := setup_guide.local_profile_line(assets.triggers(), shown, over):
+        profile_line += f"; {local_line}"
     typer.echo(
-        f"  Triggers: {answer}; "
-        f"profile: {setup_guide.shown_choice('PROMPT_PROFILE', picked, over)}; "
+        f"  Triggers: {answer}; profile: {profile_line}; "
         f"output: {setup_guide.shown_choice('PROMPT_OUTPUT', out, over)}"
     )
     legacy = setup_flow.storage().legacy
@@ -333,7 +352,7 @@ def setup(
         typer.echo(f"  {note}")
     if provider is not None:
         typer.echo(f"  {setup_guide.PROVIDER_DEPRECATED}")
-    choices = [("PROMPT_PROFILE", picked), ("PROMPT_OUTPUT", out)]
+    choices = [(profile_name, picked), ("PROMPT_OUTPUT", out)]
     if use is not None:
         choices.insert(0, (setup_flow.LOCAL_ONLY, setup_flow.local_only_value(use)))
     if provider is not None:

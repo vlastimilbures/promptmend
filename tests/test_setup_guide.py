@@ -280,6 +280,50 @@ def test_profile_choices_mark_current() -> None:
     assert [c.value for c in choices if c.current] == ["general"]
 
 
+# PROMPT_LOCAL_PROFILE's choices mark its value; an empty one marks PROMPT_PROFILE's, which
+# then applies (#404).
+def test_profile_choices_for_the_local_profile() -> None:
+    name = setup_guide.LOCAL_PROFILE
+    settings = _settings(profile="default", local_profile="general")
+    choices = setup_guide.profile_choices(settings, [], name)
+    assert [c.value for c in choices if c.current] == ["general"]
+    empty = setup_guide.profile_choices(_settings(profile="default", local_profile=""), [], name)
+    assert [c.value for c in empty if c.current] == ["default"]
+    assert setup_guide.profile_value(settings, "PROMPT_PROFILE") == "default"
+
+
+# The Profile step's intro names its setting and the triggers that follow it, from the match
+# files (#404).
+def test_profile_intro_names_the_triggers_of_its_setting() -> None:
+    triggers, settings = assets.triggers(), _settings()
+    assert setup_guide.profile_intro("local", triggers, settings) == (
+        "The profile is how a draft is rewritten. This step sets PROMPT_LOCAL_PROFILE, for "
+        "-il- and -ilm-; -i-, -iok-, -ip- and -if- keep PROMPT_PROFILE."
+    )
+    for use in ("cloud", "both"):
+        assert setup_guide.profile_intro(use, triggers, settings) == (
+            "The profile is how a draft is rewritten. This step sets PROMPT_PROFILE, for -i-, "
+            "-iok-, -ip- and -if-; -il- and -ilm- follow PROMPT_LOCAL_PROFILE."
+        )
+    # A trigger that names its own --profile follows no setting; with no trigger left, it says so.
+    named = [dataclasses.replace(t, profile="general") for t in triggers]
+    assert setup_guide.profile_intro("local", named, settings) == (
+        "The profile is how a draft is rewritten. This step sets PROMPT_LOCAL_PROFILE, for no "
+        "trigger."
+    )
+    assert setup_guide.profile_intro("cloud", named, settings).endswith("for no trigger.")
+
+
+def test_done_rows_name_the_local_profile() -> None:
+    settings = _settings(local_profile="default")
+    row = setup_guide.done_rows(settings, "local", [], None, None)[1]
+    assert (row.label, row.text) == (
+        "Profile",
+        "default (PROMPT_LOCAL_PROFILE, for the local triggers)",
+    )
+    assert setup_guide.done_rows(settings, "cloud", [], None, None)[1].text == "default"
+
+
 def test_key_rows_follow_the_triggers_not_only_the_provider() -> None:
     layers, _ = settings_service.load_layers()
     rows = {

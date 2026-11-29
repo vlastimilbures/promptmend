@@ -4,6 +4,7 @@ choice one the CLI accepts, the dot rules, and the persona never shown."""
 from __future__ import annotations
 
 import dataclasses
+import re
 from pathlib import Path
 
 import pytest
@@ -43,7 +44,7 @@ def test_every_setting_is_listed_exactly_once() -> None:
     assert {m.group for m in model.SETTINGS} == set(model.GROUPS)
     order = [(m.advanced, model.GROUPS.index(m.group)) for m in model.SETTINGS]
     assert sorted(order) == order
-    assert model.ADVANCED_COUNT == 29
+    assert model.ADVANCED_COUNT == 30
     assert all(m.help and "\n" not in m.help for m in model.SETTINGS)
 
 
@@ -75,6 +76,7 @@ BASIC = (
 # The rows behind the fold, in order.
 ADVANCED = (
     *(("Output", n) for n in ("PROMPT_TEMPERATURE", "PROMPT_PROVIDER", "PROMPT_PRO_PROFILE")),
+    ("Output", "PROMPT_LOCAL_PROFILE"),
     ("Output", "PROMPT_PROFILE_OVERRIDES"),
     ("Output", "PROMPT_PRO_TIMEOUT_SECONDS"),
     ("Privacy", "PROMPT_EXTRA_PATTERNS"),
@@ -143,6 +145,13 @@ def test_profile_choices_are_the_builtins_and_your_added_ones() -> None:
     state = _state({}, profiles)
     assert model.choices(model.BY_NAME["PROMPT_PROFILE"], state) == (*PROFILES, "mine")
     assert model.choices(model.BY_NAME["PROMPT_PRO_PROFILE"], state) == ("", *PROFILES, "mine")
+    local = model.BY_NAME["PROMPT_LOCAL_PROFILE"]
+    assert model.choices(local, state) == ("", *PROFILES, "mine")
+    assert (local.kind, local.advanced, model.default(local.name)) == (
+        model.CHOICE,
+        True,
+        "general",
+    )
     assert model.choices(model.BY_NAME["PROMPT_PROFILE"], None) == tuple(PROFILES)
     assert model.choices(model.BY_NAME["PROMPT_OUTPUT"], state) == parsers.OUTPUTS
 
@@ -253,6 +262,7 @@ def test_the_empty_words() -> None:
         "OPENROUTER_PRO_PROVIDER": "any endpoint",
         "OPENROUTER_PRO_MAX_TOKENS": "as standard",
         "PROMPT_PRO_PROFILE": "as PROMPT_PROFILE",
+        "PROMPT_LOCAL_PROFILE": "as PROMPT_PROFILE",
         "PROMPT_PRO_PROVIDER": "as openrouter",
         "OLLAMA_NUM_CTX": "Ollama's own",
         "PROMPT_GATE_PACKS": "off",
@@ -294,3 +304,8 @@ def test_the_docs_counts_match_the_model() -> None:
     assert f"{model.ADVANCED_COUNT} more settings" in text
     assert f"{basic} of {total} settings" in text
     assert f"{total} settings" in text
+    # The filter's line too, and no other count of settings left behind.
+    assert f"searches all {total} settings" in text
+    assert f"`N of {total}`" in text
+    stale = set(re.findall(r"(?:all|of) (\d+)(?: settings|`)", text)) - {str(total)}
+    assert not stale, stale

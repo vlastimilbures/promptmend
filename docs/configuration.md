@@ -190,7 +190,8 @@ has no certificate of its own; the server's certificate behind it is checked as 
 | Setting | Default | Purpose |
 |---------|---------|---------|
 | `PROMPT_PROVIDER` | `openrouter` | Provider when `--provider` is not given: a bare `promptmend improve` on the standard tier and the interface's Try tab. The triggers name their own provider (`-ip-` runs on `PROMPT_PRO_PROVIDER`), so it does not change them |
-| `PROMPT_PROFILE` | `default` | Profile when `--profile` is not given (`-i-`, and `-if-` on a non-pro model) |
+| `PROMPT_PROFILE` | `default` | Profile when `--profile` is not given (`-i-`, `-iok-`, `-ic-`, `-io-`, and `-if-` on a non-pro model) |
+| `PROMPT_LOCAL_PROFILE` | `general` | Profile for an Ollama or LM Studio call that gives no `--profile`: `-il-`, `-ilm-`, a bare `promptmend improve --provider ollama` and the Try tab on a local provider. It goes by the provider alone, so an Ollama `cloud` model or a server on another computer uses it too. Empty = `PROMPT_PROFILE`. An `-il-` or `-ilm-` deployed by an earlier release still passes `--profile general`, which wins until you redeploy. Setup's answer local sets it |
 | `PROMPT_PERSONA` | *(empty)* | Your first-person role, see [Persona](profiles.md#persona) |
 | `PROMPT_PROFILE_OVERRIDES` | *(empty)* | Comma-separated built-in profiles (`default`, `general`) your own same-named file replaces, see [Profiles](profiles.md#replacing-a-built-in) |
 | `PROMPT_OUTPUT` | `paste` | `clipboard` puts the rewrite on the clipboard instead of pasting it, see [clipboard output](usage.md#output-paste-or-clipboard) |

@@ -894,8 +894,32 @@ PRO_PROFILE = {"PROMPT_PRO_PROFILE": "general"}
         (PRO_PROFILE, "pro", "openrouter", None, home.Resolved("general", "PROMPT_PRO_PROFILE")),
         (PRO_PROFILE, "pro", "anthropic", None, home.Resolved("general", "PROMPT_PRO_PROFILE")),
         (PRO_PROFILE, "standard", "openrouter", None, home.Resolved("default", "PROMPT_PROFILE")),
-        # Ollama has no pro tier: PROMPT_PROFILE, as Settings.for_call() applies.
-        (PRO_PROFILE, "pro", "ollama", None, home.Resolved("default", "PROMPT_PROFILE")),
+        # Ollama and LM Studio follow PROMPT_LOCAL_PROFILE (#404), on any tier (they have no
+        # pro one); empty, PROMPT_PROFILE, as Settings.for_call() applies.
+        (PRO_PROFILE, "pro", "ollama", None, home.Resolved("general", "PROMPT_LOCAL_PROFILE")),
+        ({}, "standard", "lmstudio", None, home.Resolved("general", "PROMPT_LOCAL_PROFILE")),
+        (
+            {"PROMPT_LOCAL_PROFILE": "default"},
+            "standard",
+            "ollama",
+            None,
+            home.Resolved("default", "PROMPT_LOCAL_PROFILE"),
+        ),
+        (
+            {"PROMPT_LOCAL_PROFILE": ""},
+            "standard",
+            "ollama",
+            None,
+            home.Resolved("default", "PROMPT_PROFILE"),
+        ),
+        (
+            {"PROMPT_LOCAL_PROFILE": "default"},
+            "standard",
+            "openrouter",
+            None,
+            home.Resolved("default", "PROMPT_PROFILE"),
+        ),
+        ({}, "standard", "ollama", "default", home.Resolved("default")),
         # Named in the command line: that profile, no setting.
         (PRO_PROFILE, "pro", "openrouter", "default", home.Resolved("default")),
     ],

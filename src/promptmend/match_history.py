@@ -33,6 +33,7 @@ KNOWN_SOURCES: dict[str, frozenset[str]] = {
             "8f9eb7a8d4cd42606df54f7e3e3ea7cdcfd9e57770dbd39fc6ed020bc3d3d21c",
             "9454bff8830e3ab38934a0f1a97cb42fdad6769cc0249cce38a456dc1dfe796c",
             "9bc66c69044c3b795126cb5819f70dce11435f7167bf6ad1fdc94d0614b02c4e",
+            "b6c07dc11978a60fe66a0c5d758ffd07f4dcbbef1948323ae5a5fd1025060f3c",
             "bf4d6525f48f7e23aafc3169d7c413d4cc53449280a17b7c8e74ab4a82bdec4d",
             "c8f51c448713aff6f0ea69a83d6a9e1e918b28569bf1430597e675cf0f59a2da",
             "e2ea56a2fbfed7f4267966b8f0cd0bfe52f09e48d9ebd505085ba153656240dc",

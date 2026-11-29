@@ -248,6 +248,12 @@ def test_if_model_choices_are_covered() -> None:
             "default",
         ),
         ({"PROMPT_PROFILE": "default-pro"}, "-il-", {}, "general"),
+        ({"PROMPT_LOCAL_PROFILE": "default"}, "-il-", {}, "default"),
+        ({"PROMPT_LOCAL_PROFILE": "default"}, "-ilm-", {}, "default"),
+        ({"PROMPT_LOCAL_PROFILE": "", "PROMPT_PROFILE": "general"}, "-il-", {}, "general"),
+        ({"PROMPT_LOCAL_PROFILE": ""}, "-ilm-", {}, "default"),
+        ({"PROMPT_LOCAL_PROFILE": "general"}, "-i-", {}, "default"),
+        ({"PROMPT_LOCAL_PROFILE": "general"}, "-ip-", {}, "default"),
     ],
     ids=[
         "i-profile",
@@ -258,6 +264,12 @@ def test_if_model_choices_are_covered() -> None:
         "if-other-model-profile",
         "if-other-model-loses-pro-profile",
         "il-keeps-general",
+        "il-local-profile",
+        "ilm-local-profile",
+        "il-empty-local-profile-falls-back",
+        "ilm-empty-local-profile-default",
+        "i-ignores-local-profile",
+        "ip-ignores-local-profile",
     ],
 )
 def test_profile_settings_reach_triggers(
@@ -295,6 +307,51 @@ def test_retired_default_pro_is_an_unknown_profile(
         "",
     )
     assert stub_provider.calls == []
+
+
+# An -il- or -ilm- deployed by an earlier release still passes --profile general (#404): the
+# explicit profile beats PROMPT_LOCAL_PROFILE, so such a file keeps working unchanged.
+@pytest.mark.parametrize("trigger", ["-il-", "-ilm-"])
+def test_an_older_local_trigger_keeps_its_profile(
+    monkeypatch: pytest.MonkeyPatch, stub_provider: StubProvider, trigger: str
+) -> None:
+    monkeypatch.setenv("PROMPT_LOCAL_PROFILE", "default")
+    assert "--profile" not in COMMANDS[trigger][0]
+    argv = _argv(trigger)
+    source = argv.index("--source")
+    argv[source:source] = ["--profile", "general"]
+    result = runner.invoke(app, argv)
+    assert (result.exit_code, result.stdout) == (0, "improved")
+    (call,) = stub_provider.calls
+    assert _profile(call["system_prompt"]) == "general"
+
+
+# An unknown PROMPT_LOCAL_PROFILE stops -il- as Espanso runs it, in process through entry.main():
+# a marker on stdout, exit 0, nothing on stderr, no provider call (#404 review).
+def test_an_unknown_local_profile_is_a_marker(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], stub_provider: StubProvider
+) -> None:
+    import warnings
+
+    from promptmend import entry
+
+    # Never on pytest's own fd 2 (CLAUDE.md): the warning filter alone.
+    monkeypatch.setattr(entry, "discard_stderr", lambda: None)
+    monkeypatch.setenv("PROMPT_LOCAL_PROFILE", "nosuch")
+    monkeypatch.setattr(sys, "argv", ["promptmend", *_argv("-il-")])
+    with warnings.catch_warnings(), pytest.raises(SystemExit) as exited:
+        entry.main()
+    assert exited.value.code == 0
+    out, err = capfd.readouterr()
+    assert out == "[promptmend: Unknown profile: 'nosuch'. Choose from: default, general]"
+    assert err == ""
+    assert stub_provider.calls == []
+
+
+# No shipped trigger names a --profile: each follows its setting (#404).
+def test_no_trigger_passes_a_profile() -> None:
+    for trigger, (args, _) in COMMANDS.items():
+        assert "--profile" not in args, trigger
 
 
 # An explicit --profile beats the tier's profile, so no pro-tier trigger may pass one.

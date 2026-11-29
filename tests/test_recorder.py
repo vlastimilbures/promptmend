@@ -61,7 +61,7 @@ def test_direct_call_is_recorded(stub_provider: StubProvider, history_rows: Hist
         "improve",
         "ok",
     )
-    assert op["profile_id"] == "default"
+    assert op["profile_id"] == "general"  # an Ollama call: PROMPT_LOCAL_PROFILE (#404)
     assert op["latency_ms"] is not None
     assert op["latency_ms"] >= 0
 

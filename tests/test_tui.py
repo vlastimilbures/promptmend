@@ -3429,7 +3429,7 @@ def test_triggers_show_fixed_providers_and_deploy(espanso: FakeRunner) -> None:
             "pro",
             "default\nPROMPT_PROFILE",
         ]
-        assert rows["-il-"][1:4] == ["ollama", "standard", "general"]
+        assert rows["-il-"][1:4] == ["ollama", "standard", "general\nPROMPT_LOCAL_PROFILE"]
         assert rows["-ic-"][4] == "commented out"
         assert "whatever PROMPT_PROVIDER says" in str(
             pane(app, "triggers").query_one(".note").render()
@@ -4101,8 +4101,10 @@ def test_triggers_match_the_match_files() -> None:
     assert {t for t, item in found.items() if item.active} == shipped
     assert (found["-ip-"].provider, found["-ip-"].tier) == (None, "pro")  # PROMPT_PRO_PROVIDER
     assert (found["-if-"].provider, found["-if-"].tier) == ("openrouter", "pro")
-    assert (found["-ilm-"].provider, found["-ilm-"].profile) == ("lmstudio", "general")
+    # No trigger names a profile: -ilm- follows PROMPT_LOCAL_PROFILE, -ic- PROMPT_PROFILE (#404).
+    assert (found["-ilm-"].provider, found["-ilm-"].profile) == ("lmstudio", None)
     assert (found["-ic-"].active, found["-ic-"].provider) == (False, "anthropic")
+    assert found["-ic-"].profile is None
     assert (found["-io-"].active, found["-io-"].provider) == (False, "openai")
     assert found["-io-"].profile is None  # PROMPT_PROFILE, as -i- and -ip-
     assert (found["-p-"].command, found["-risk-"].command) == ("persona", None)
@@ -4710,7 +4712,9 @@ def test_triggers_cells_name_the_setting_a_value_comes_from(
     assert seen["-if-"][1:4] == if_
     # -i- names openrouter: PROMPT_PROVIDER never changes it; its profile is PROMPT_PROFILE's.
     assert seen["-i-"][1:4] == ["openrouter", "standard", f"{standard}\nPROMPT_PROFILE"]
-    assert seen["-il-"][1:4] == ["ollama", "standard", "general"]
+    # The local triggers name no profile: PROMPT_LOCAL_PROFILE's, under its name (#404).
+    assert seen["-il-"][1:4] == ["ollama", "standard", "general\nPROMPT_LOCAL_PROFILE"]
+    assert seen["-ilm-"][1:4] == ["lmstudio", "standard", "general\nPROMPT_LOCAL_PROFILE"]
     assert seen["-p-"][1:4] == ["prints PROMPT_PERSONA", "-", "-"]
 
 

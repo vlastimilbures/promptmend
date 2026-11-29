@@ -75,10 +75,66 @@ PROFILE_HELP = {
     "default": "rewrites into the CONTEXT / GOAL / … template, always in English",
     "general": "a short clean-up in the language of your draft",
 }
-PROFILE_INTRO = (
-    "The profile is how a draft is rewritten. It applies to -i-, -iok-, -ip- and -if-; "
-    "-il- and -ilm- always use general."
-)
+# The setting the Profile step sets (profile_setting()): PROMPT_PROFILE for the cloud
+# triggers, PROMPT_LOCAL_PROFILE for the local ones (Ollama, LM Studio).
+PROFILE, LOCAL_PROFILE = "PROMPT_PROFILE", "PROMPT_LOCAL_PROFILE"
+
+
+def profile_setting(use: str | None) -> str:
+    """The setting the Profile step saves for the answer ``use``, in both flows: after local
+    PROMPT_LOCAL_PROFILE, which the local triggers follow; after cloud or both
+    PROMPT_PROFILE."""
+    return LOCAL_PROFILE if use == LOCAL else PROFILE
+
+
+def profile_value(settings: Settings, name: str) -> str:
+    """The profile the setting ``name`` (profile_setting()) gives a call: PROMPT_LOCAL_PROFILE's
+    value, or PROMPT_PROFILE's when it is empty (Settings.uses_local_profile()); else
+    PROMPT_PROFILE's."""
+    if name == LOCAL_PROFILE:
+        return settings.local_profile or settings.profile
+    return settings.profile
+
+
+def _follow(triggers: Sequence[assets.Trigger], settings: Settings, *, local: bool) -> list[str]:
+    """The active rewrite triggers that name no --profile and run on a local provider
+    (``local``) or on a cloud one, in file order."""
+    found = []
+    for t in triggers:
+        if not (t.active and t.command == "improve" and t.profile is None):
+            continue
+        spec = PROVIDERS.get(t.provider or settings.provider_for(t.tier or "standard"))
+        if spec is not None and spec.cloud != local:
+            found.append(t.trigger)
+    return found
+
+
+def local_profile_line(
+    triggers: Sequence[assets.Trigger], settings: Settings, overrides: Mapping[str, str]
+) -> str | None:
+    """`setup --non-interactive`'s word, after cloud or both, on the profile the local
+    triggers use (PROMPT_LOCAL_PROFILE, not the PROMPT_PROFILE it shows), naming them from
+    the match files; None when no active trigger follows it."""
+    local = _follow(triggers, settings, local=True)
+    if not local:
+        return None
+    value = shown_choice(LOCAL_PROFILE, profile_value(settings, LOCAL_PROFILE), overrides)
+    return f"{_and(local)}: {value} ({LOCAL_PROFILE})"
+
+
+def profile_intro(use: str, triggers: Sequence[assets.Trigger], settings: Settings) -> str:
+    """The Profile step's intro: the setting it saves for the answer ``use``
+    (profile_setting()) and the triggers that follow it, read from the match files, and the
+    other triggers' setting."""
+    cloud = _follow(triggers, settings, local=False)
+    local = _follow(triggers, settings, local=True)
+    head = "The profile is how a draft is rewritten."
+    if use == LOCAL:
+        text = f"{head} This step sets {LOCAL_PROFILE}, for {_and(local) or 'no trigger'}"
+        return text + (f"; {_and(cloud)} keep {PROFILE}." if cloud else ".")
+    text = f"{head} This step sets {PROFILE}, for {_and(cloud) or 'no trigger'}"
+    return text + (f"; {_and(local)} follow {LOCAL_PROFILE}." if local else ".")
+
 
 OUTPUT_CHOICES = {
     "paste": ("Paste", "replaces the trigger; do not type or switch away"),
@@ -436,14 +492,20 @@ def output_choices(settings: Settings) -> list[Choice]:
     ]
 
 
-def profile_choices(settings: Settings, profiles: Sequence[UserProfile]) -> list[Choice]:
+def profile_choices(
+    settings: Settings, profiles: Sequence[UserProfile], name: str = PROFILE
+) -> list[Choice]:
+    """The Profile step's choices for the setting ``name`` (profile_setting()), the one it
+    gives now marked current (profile_value(): an empty PROMPT_LOCAL_PROFILE marks
+    PROMPT_PROFILE's)."""
+    current = profile_value(settings, name)
     own = [p for p in profiles if p.status == ADDED]
     found = [
-        Choice(name, name, PROFILE_HELP.get(name, "built in"), name == settings.profile)
-        for name in PROFILES
+        Choice(profile, profile, PROFILE_HELP.get(profile, "built in"), profile == current)
+        for profile in PROFILES
     ]
     found += [
-        Choice(p.name, p.name, f"yours: {p.path.name}", p.name == settings.profile)
+        Choice(p.name, p.name, f"yours: {p.path.name}", p.name == current)
         for p in own
         if p.name not in PROFILES
     ]
@@ -609,15 +671,20 @@ def done_rows(
     in ``skipped`` ("espanso", "test": left out by `setup --no-deploy`/`--no-smoke-test`) says
     so, SKIPPED, not a problem; so does a test not run. ``from_env``: PROMPT_LOCAL_ONLY comes
     from an environment variable (use_problem()). The answer is checked against the effective
-    ``settings``; the profile and output shown are ``saved`` (setup_flow.saved_settings()),
+    ``settings``; the profile (of the setting the answer's Profile step saves,
+    profile_setting()) and output shown are ``saved`` (setup_flow.saved_settings()),
     with ``overrides`` naming an environment variable that changes them. Each row names its
     step (DoneRow), so the rail's marks come from these rows (rail()). ``reading``: the match
     folder is still being read (no ``plan`` yet, and no error), so Match files is UNKNOWN."""
     shown = saved or settings
     over = overrides or {}
+    name = profile_setting(use)
+    profile = shown_choice(name, profile_value(shown, name), over)
+    if name == LOCAL_PROFILE:
+        profile = f"{profile} ({LOCAL_PROFILE}, for the local triggers)"
     rows = [
         _use_row(settings, use, legacy, from_env),
-        DoneRow(OK, "Profile", shown_choice("PROMPT_PROFILE", shown.profile, over), "profile"),
+        DoneRow(OK, "Profile", profile, "profile"),
         DoneRow(OK, "Output", shown_choice("PROMPT_OUTPUT", shown.output, over), "output"),
     ]
     for key in keys:

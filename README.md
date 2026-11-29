@@ -191,11 +191,13 @@ More: [docs/install.md](https://github.com/vlastimilbures/promptmend/blob/main/d
 
 The local triggers need no API key. Pull a model in [Ollama](https://ollama.com), or load one
 in [LM Studio](https://lmstudio.ai) and enable its local server. Then use `-il-` (Ollama) or
-`-ilm-` (LM Studio):
+`-ilm-` (LM Studio). They rewrite with the profile `PROMPT_LOCAL_PROFILE` names, `general` by
+default; `default` gives the full golden template, better on a larger model:
 
 ```bash
 ollama pull qwen3:8b                            # the default OLLAMA_MODEL
 promptmend config set PROMPT_LOCAL_ONLY true    # optional: refuse every cloud call
+promptmend config set PROMPT_LOCAL_PROFILE default  # optional: the template, locally
 ```
 
 ## Triggers
@@ -209,7 +211,7 @@ promptmend config set PROMPT_LOCAL_ONLY true    # optional: refuse every cloud c
 | `-il-` | General prompt improvement, fully local | Ollama |
 | `-ilm-` | General prompt improvement, fully local | LM Studio |
 | `-p-` | An empty golden template to fill in, opening with your persona | — |
-| `-risk-` | A static risk-analysis prompt scaffold to fill in | — |
+| `-risk-` | A static risk-analysis prompt scaffold to fill in: the example static snippet, yours to edit or delete | — |
 
 - A trigger fires only at the start of a word, never inside `a[n-i-1]`.
 - It sends whatever is on the clipboard, so copy the draft first.

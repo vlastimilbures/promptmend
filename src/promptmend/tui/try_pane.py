@@ -43,8 +43,9 @@ if TYPE_CHECKING:
 STUB = "stub"
 REAL = "real"
 TARGETS = ((try_run.DRY_RUN, STUB), ("Real provider", REAL))
-# The profile picker's first choice: no --profile, so the call uses PROMPT_PROFILE (or, on the
-# pro tier, PROMPT_PRO_PROFILE when set), exactly as a trigger that names none.
+# The profile picker's first choice: no --profile, so the call uses PROMPT_PROFILE (on Ollama
+# or LM Studio PROMPT_LOCAL_PROFILE, on the pro tier PROMPT_PRO_PROFILE, when set), exactly as
+# a trigger that names none.
 CONFIGURED = "(configured)"
 # What the session log shows in place of the draft, which never leaves this tab.
 DRAFT_WITHHELD = "<draft withheld>"
@@ -217,17 +218,21 @@ class TryPane(Pane):
     ) -> str:
         """What the Send dialog names. The profile whole, since the closed picker cuts a long
         name; "as configured" with what it resolves to for this call. cfg is for_call()'s:
-        PROMPT_PRO_PROFILE when set, on the pro tier of a provider that has one, else
-        PROMPT_PROFILE. Whichever applied is shown as Model and Base URL are
-        (common.shown_value(): a key-like value withheld, a control character as its repr)."""
+        PROMPT_LOCAL_PROFILE when set, on Ollama or LM Studio; PROMPT_PRO_PROFILE when set,
+        on the pro tier of a provider that has one; else PROMPT_PROFILE. Whichever applied is
+        shown as Model and Base URL are (common.shown_value(): a key-like value withheld, a
+        control character as its repr)."""
         model = model_setting(provider, tier)
         url = PROVIDERS[provider].url_setting
         shown_profile = profile
         if not shown_profile:
             # The setting cfg's profile came from: PROMPT_PROFILE's value unless for_call()
             # swapped in another.
+            settings = layers.settings()
             name = "PROMPT_PROFILE"
-            if cfg.profile != layers.settings().profile:
+            if settings.uses_local_profile(provider):
+                name = "PROMPT_LOCAL_PROFILE"
+            elif cfg.profile != settings.profile:
                 name = "PROMPT_PRO_PROFILE"
             shown_profile = f"{common.shown_value(name, layers.entries[name])} (as configured)"
         recorded = (

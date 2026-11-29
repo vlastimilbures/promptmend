@@ -167,7 +167,7 @@ def config_validate() -> None:
         problems.append(f"improve would stop with: {exc}")
     layers, settings = settings_service.load_layers()
     problems += [f"{common.source_label(f.source)}: {f.message}" for f in layers.findings]
-    for profile in dict.fromkeys(filter(None, (settings.profile, settings.pro_profile))):
+    for profile in settings.configured_profiles():
         try:
             system_prompt(profile, "", settings.profile_overrides)
         except ValueError as exc:

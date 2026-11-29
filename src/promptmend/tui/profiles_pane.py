@@ -66,6 +66,7 @@ class ProfilesPane(Pane):
         self.query_one("#profile-settings", Static).update(
             f"PROMPT_PROFILE: {cfg.profile}\n"
             f"PROMPT_PRO_PROFILE: {cfg.pro_profile or '(empty: PROMPT_PROFILE)'}\n"
+            f"PROMPT_LOCAL_PROFILE: {cfg.local_profile or '(empty: PROMPT_PROFILE)'}\n"
             f"Your profiles: {user_profiles_dir()}"
         )
         table = self.query_one("#profiles", DataTable)
