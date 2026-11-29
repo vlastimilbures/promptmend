@@ -308,14 +308,19 @@ def test_keys_follow_the_pro_provider(monkeypatch: pytest.MonkeyPatch) -> None:
     check = _keys(monkeypatch, PROMPT_PRO_PROVIDER="openai", OPENROUTER_API_KEY="k")
     assert check.status == "fail"
     assert check.data["triggers"] == {"OPENAI_API_KEY": ["-ip-"]}
-    assert check.message == "-ip- uses OpenAI, but OPENAI_API_KEY is not set"
+    assert check.message == f"-ip- uses OpenAI, but OPENAI_API_KEY is not set: {IN_LEGACY}"
+
+
+# In legacy mode (PROMPTMEND_ENV, the conftest default) `secrets set` refuses, so a missing
+# key's message names the .env, never its path; in saved mode it names the command (#456).
+IN_LEGACY = "add it to the .env that PROMPTMEND_ENV names"
 
 
 def test_keys_name_the_triggers_that_need_them(monkeypatch: pytest.MonkeyPatch) -> None:
     check = _keys(monkeypatch)
     assert check.status == "fail"
     assert check.message == (
-        "-i-, -iok-, -ip-, -if- use OpenRouter, but OPENROUTER_API_KEY is not set"
+        f"-i-, -iok-, -ip-, -if- use OpenRouter, but OPENROUTER_API_KEY is not set: {IN_LEGACY}"
     )
     assert check.data["triggers"] == {"OPENROUTER_API_KEY": ["-i-", "-iok-", "-ip-", "-if-"]}
     assert "PROMPT_PROVIDER" not in check.message
@@ -337,7 +342,7 @@ def test_keys_only_count_active_rewrite_triggers(monkeypatch: pytest.MonkeyPatch
     # A trigger naming no provider runs on PROMPT_PROVIDER.
     bare = [assets.Trigger("-x-", "prompts-llm.yml", True, "improve")]
     check = _keys(monkeypatch, "anthropic", triggers=bare)
-    assert check.message == "-x- uses Anthropic, but ANTHROPIC_API_KEY is not set"
+    assert check.message == f"-x- uses Anthropic, but ANTHROPIC_API_KEY is not set: {IN_LEGACY}"
 
 
 def test_keys_mention_prompt_provider_only_for_a_bare_improve(
@@ -348,12 +353,94 @@ def test_keys_mention_prompt_provider_only_for_a_bare_improve(
     assert check.status == "warn"
     assert check.message == (
         "PROMPT_PROVIDER (a bare `promptmend improve`, the Try tab) is anthropic, "
-        "but ANTHROPIC_API_KEY is not set"
+        f"but ANTHROPIC_API_KEY is not set: {IN_LEGACY}"
     )
     check = _keys(monkeypatch, OPENROUTER_API_KEY=key)
     assert check.status == "ok"
-    assert check.data["keys"]["OPENROUTER_API_KEY"] == {"set": True, "source": "env"}
+    assert check.data["keys"]["OPENROUTER_API_KEY"] == {
+        "set": True,
+        "source": "env",
+        "empty_in_environment": False,
+    }
     assert key not in check.message
+
+
+# The message names the command that sets a missing key (#456): `secrets set`, never the
+# variable alone; a key is never an argument, so it takes no value.
+def test_keys_name_the_command_that_sets_a_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("PROMPTMEND_ENV")
+    check = _keys(monkeypatch)
+    assert check.message == (
+        "-i-, -iok-, -ip-, -if- use OpenRouter, but OPENROUTER_API_KEY is not set: "
+        "run `promptmend secrets set OPENROUTER_API_KEY` in a terminal"
+    )
+
+
+# An empty environment variable outranks the saved key (the documented layering, kept), so
+# `secrets set` would not help: the check says the variable is set and empty and overrides
+# the saved key, in either mode, and never shows the key (#456). A value of only whitespace
+# counts as empty, as the key setting parses it (str.strip).
+@pytest.mark.parametrize("blank", ["", "   ", "\t"])
+@pytest.mark.parametrize("legacy", [False, True])
+def test_keys_name_an_empty_environment_variable_over_a_saved_key(
+    monkeypatch: pytest.MonkeyPatch, legacy: bool, blank: str
+) -> None:
+    from promptmend import config_store, settings_service
+
+    if legacy:
+        Path(os.environ["PROMPTMEND_ENV"]).write_text(f"OPENROUTER_API_KEY={KEY}\n", "utf-8")
+    else:
+        monkeypatch.delenv("PROMPTMEND_ENV")
+        settings_service.store_key("OPENROUTER_API_KEY", KEY)
+    hidden = (
+        "OPENROUTER_API_KEY is set and empty in the environment and overrides the saved key: "
+        "unset OPENROUTER_API_KEY there"
+    )
+    check = _keys(monkeypatch, OPENROUTER_API_KEY=blank)
+    assert check.status == "fail"
+    assert check.message == f"-i-, -iok-, -ip-, -if- use OpenRouter, but {hidden}"
+    assert KEY not in check.message
+    # doctor --json: the one added key says why (schema_version stays 1).
+    assert check.data["keys"]["OPENROUTER_API_KEY"] == {
+        "set": False,
+        "source": None,
+        "empty_in_environment": True,
+    }
+    assert check.data["keys"]["OPENAI_API_KEY"]["empty_in_environment"] is False
+    # Not needed by any trigger: the listing says so too.
+    check = _keys(monkeypatch, "ollama", triggers=[], OPENROUTER_API_KEY=blank)
+    assert check.status == "ok"
+    assert "OPENROUTER_API_KEY: empty in the environment, over the saved key" in check.message
+    # The bare provider's warning.
+    check = _keys(monkeypatch, triggers=[], OPENROUTER_API_KEY=blank)
+    assert check.message.endswith(f"is openrouter, but {hidden}")
+    # Without a saved key an empty variable is only a missing key.
+    monkeypatch.delenv("OPENROUTER_API_KEY")
+    if legacy:
+        Path(os.environ["PROMPTMEND_ENV"]).write_text("", "utf-8")
+    else:
+        config_store.delete_secret("OPENROUTER_API_KEY")
+    check = _keys(monkeypatch, OPENROUTER_API_KEY=blank)
+    assert "is not set:" in check.message
+    assert check.data["keys"]["OPENROUTER_API_KEY"]["empty_in_environment"] is False
+
+
+# A key of only whitespace is no key (the setting strips it, so every trigger that needs it
+# fails): doctor reports it not set, as a missing key, never set (#456).
+@pytest.mark.parametrize("blank", ["   ", "\t"])
+def test_a_blank_key_is_not_set(monkeypatch: pytest.MonkeyPatch, blank: str) -> None:
+    check = _keys(monkeypatch, OPENROUTER_API_KEY=blank)
+    assert check.status == "fail"
+    assert check.message == (
+        f"-i-, -iok-, -ip-, -if- use OpenRouter, but OPENROUTER_API_KEY is not set: {IN_LEGACY}"
+    )
+    assert check.data["keys"]["OPENROUTER_API_KEY"] == {
+        "set": False,
+        "source": None,
+        "empty_in_environment": False,
+    }
+    check = _keys(monkeypatch, "ollama", triggers=[], OPENROUTER_API_KEY=blank)
+    assert "OPENROUTER_API_KEY: not set" in check.message
 
 
 def _deploy(espanso: Path, name: str, text: str) -> None:
@@ -1133,7 +1220,7 @@ def test_no_espanso_folder_after_setup_is_not_sent_to_setup(
     warns = [c for c in report.checks if c.status == doctor.WARN]
     assert "espanso" in [c.id for c in warns]
     assert (found.setup, found.first) == (False, warns[0].id)
-    assert found.line.startswith(f"No problems, {len(warns)} warnings. Check first: ")
+    assert found.line.startswith(f"{len(warns)} warnings. Check first: ")
     assert "promptmend setup" not in found.line
 
 
@@ -1202,9 +1289,23 @@ def test_warnings_only_point_at_the_first(
     assert (found.problems, found.warnings, found.first) == (0, len(warns), warns[0].id)
     plural = "" if len(warns) == 1 else "s"
     assert found.line == (
-        f"No problems, {len(warns)} warning{plural}. Check first: {warns[0].id}: {warns[0].message}"
+        f"{len(warns)} warning{plural}. Check first: {warns[0].id}: {warns[0].message}"
     )
     assert not found.setup
+
+
+# One builder counts the problems and warnings, in one wording, for every verdict line and
+# the interface's header (#456): no "No problems, " before warnings alone on one line only.
+def test_the_counts_have_one_wording() -> None:
+    def report(*statuses: str) -> doctor.Report:
+        return doctor.Report(tuple(doctor.Check(f"c{i}", s, "m") for i, s in enumerate(statuses)))
+
+    assert doctor.counts(report(doctor.OK, doctor.INFO)) == ""
+    assert doctor.counts(report(doctor.WARN)) == "1 warning"
+    assert doctor.counts(report(doctor.FAIL, doctor.FAIL)) == "2 problems"
+    assert doctor.counts(report(doctor.FAIL, doctor.WARN, doctor.WARN)) == "1 problem, 2 warnings"
+    warned = _verdict(("espanso", doctor.WARN, "Espanso is not running"))
+    assert warned.line == "1 warning. Check first: espanso: Espanso is not running"
 
 
 def test_one_failure_is_fixed_first() -> None:

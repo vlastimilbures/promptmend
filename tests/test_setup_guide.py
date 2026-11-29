@@ -259,6 +259,15 @@ def test_smoke_intro_and_result_name_the_trigger() -> None:
     )
 
 
+# A run with nothing to run is not run, never failed, as headless setup lists it (#456).
+def test_smoke_outcome() -> None:
+    assert setup_guide.smoke_outcome([True, True]) is True
+    assert setup_guide.smoke_outcome([None]) is None
+    assert setup_guide.smoke_outcome([True, None]) is None
+    assert setup_guide.smoke_outcome([False, None]) is False
+    assert setup_guide.smoke_outcome([]) is None  # nothing ran: never a pass
+
+
 def test_output_step() -> None:
     intro = setup_guide.output_intro(_settings())
     assert intro.startswith(

@@ -467,6 +467,11 @@ class Settings:
     # Not a setting either: the --timeout of one call (the -if- popup passes it); None when
     # the limit came from PROMPT_TIMEOUT_SECONDS or PROMPT_PRO_TIMEOUT_SECONDS.
     call_timeout: float | None = field(default=None)
+    # Not a setting either: the keys set and empty in the real environment while a settings
+    # file below it holds one (ConfigLayers.hidden_by_empty_env()). The empty value still wins
+    # (the layering is documented); this lets the missing-key marker say why (#456). Names
+    # only, never a value.
+    hidden_keys: tuple[str, ...] = field(default=())
 
     @classmethod
     def load(cls) -> Settings:
@@ -773,12 +778,28 @@ class ConfigLayers:
         return cls(tuple(layers), entries, tuple(findings))
 
     def settings(self) -> Settings:
-        """Settings built from the effective values."""
+        """Settings built from the effective values, with the keys an empty environment
+        value hides (hidden_keys)."""
         return Settings(
             **{
                 f.name: parse_setting(
                     f.metadata["env"], f.metadata["parse"], self.entries[f.metadata["env"]].value
                 )
                 for f in setting_fields()
-            }
+            },
+            hidden_keys=tuple(n for n in secret_names() if self.hidden_by_empty_env(n)),
+        )
+
+    def hidden_by_empty_env(self, name: str) -> bool:
+        """Whether ``name`` is set and empty (or only whitespace, which a key's str.strip
+        parse makes empty) in the real environment while a settings file below it (the
+        secrets file, or the .env PROMPTMEND_ENV names) holds a value that is not blank: the
+        empty value wins, so that saved value is not used (#456)."""
+        entry = self.entries.get(name)
+        if entry is None or entry.value.strip() or entry.source != ENV_SOURCE:
+            return False
+        return any(
+            layer.values.get(name, "").strip()
+            for layer in self.layers
+            if layer.source in entry.shadows
         )

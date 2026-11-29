@@ -268,6 +268,62 @@ def test_config_set_refuses_in_legacy_mode(tmp_path: Path) -> None:
     assert not paths.settings_file().exists()
 
 
+# The legacy-mode refusal quotes the path PROMPTMEND_ENV names, redacted as other quoted
+# values are: a key typed into it is described, an ordinary path shown as it is (#456).
+def test_legacy_refusal_redacts_a_key_in_the_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(paths.ENV_FILE_VAR, f"{tmp_path}/{KEY}/.env")
+    result = _run("config", "set", "PROMPT_PROFILE", "general")
+    assert result.exit_code == 1
+    assert "PROMPTMEND_ENV is set (<redacted, " in result.stderr
+    assert KEY not in result.stderr
+    monkeypatch.setenv(paths.ENV_FILE_VAR, f"{tmp_path}/legacy.env")
+    with pytest.raises(settings_service.ServiceError, match=r"legacy\.env"):
+        settings_service.refuse_in_legacy_mode("config.toml")
+
+
+# Headless setup's smoke step and the wizard's Done row judge the runs alike (#456):
+# setup fails exactly when smoke_outcome() is False, and lists a run left to do exactly when
+# it is None (not run), the printed lines unchanged.
+@pytest.mark.parametrize(
+    ("oks", "outcome"),
+    [([True], True), ([False], False), ([None], None), ([True, None], None)],
+    ids=["passed", "failed", "not-run", "passed-and-not-run"],
+)
+def test_headless_smoke_step_agrees_with_the_wizard(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    oks: list[bool | None],
+    outcome: bool | None,
+) -> None:
+    from promptmend.commands import setup as setup_cmd
+
+    runs = [
+        setup_guide.SmokeRun("-i-", "openrouter")
+        if ok is not None
+        else setup_guide.SmokeRun(None, None)
+        for ok in oks
+    ]
+    results = iter(ok for ok in oks if ok is not None)
+    monkeypatch.setattr(setup_guide, "smoke_runs", lambda *_: runs)
+    monkeypatch.setattr(
+        smoke, "run", lambda provider: smoke.SmokeResult(next(results), "", 1, "stub said so")
+    )
+    steps = setup_cmd._Steps()
+    setup_cmd._smoke_step(steps, "both")
+    assert setup_guide.smoke_outcome(oks) is outcome
+    assert bool(steps.failed) is (outcome is False)
+    assert bool(steps.todo) is (None in oks)
+    shown = capsys.readouterr()
+    if True in oks:
+        assert "  ok: -i- (openrouter): passed: stub said so\n" in shown.out
+    if False in oks:
+        assert shown.err == "  failed: -i- (openrouter): failed: stub said so\n"
+    if None in oks:
+        assert "  local: not run: no trigger stays on this computer" in shown.out
+
+
 # A .env in the user config folder is no longer read (#275), so saving config.toml cannot
 # orphan it: `config set` saves, and `config validate` reports the unread file.
 def test_config_set_saves_beside_an_unread_dotenv(saved: Path) -> None:

@@ -180,18 +180,22 @@ def _one_of(value: str | None, option: str, allowed: Sequence[str]) -> None:
 
 
 def _smoke_step(steps: _Steps, use: str) -> None:
-    """One run per path of the answer's triggers (setup_guide.smoke_runs())."""
+    """One run per path of the answer's triggers (setup_guide.smoke_runs()), each judged by
+    setup_guide.smoke_step() as the wizard's: not run is left to do, never a failure."""
     settings = settings_service.load_layers()[1]
     for run in setup_guide.smoke_runs(use, assets.triggers(), settings):
-        if run.provider is None:  # local, but no trigger stays on this computer
-            steps.later(setup_guide.smoke_result(run, False, ""))
-            continue
-        result = smoke.run(run.provider)
-        line = setup_guide.smoke_result(run, result.ok, result.message)
-        if result.ok:
+        passed, line = setup_guide.smoke_step(run, _smoke_call)
+        if passed is None:  # local, but no trigger stays on this computer
+            steps.later(line)
+        elif passed:
             typer.echo(f"  ok: {line}")
         else:
             steps.fail("smoke test", line)
+
+
+def _smoke_call(provider: str) -> tuple[bool, str]:
+    result = smoke.run(provider)
+    return result.ok, result.message
 
 
 @app.command(

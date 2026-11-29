@@ -16,7 +16,7 @@ from pathlib import Path
 
 from . import config_files, config_store, paths
 from .config import ConfigLayers, Settings, env_names
-from .redaction import looks_like_a_key, safe_repr
+from .redaction import looks_like_a_key, redact_words, safe_repr
 
 # The user's own credential patterns: its value may match itself, so it is never hidden or
 # refused by them.
@@ -81,12 +81,15 @@ def history_off(*, legacy: bool) -> str:
 
 
 def refuse_in_legacy_mode(what: str) -> None:
-    """Raise ServiceError when PROMPTMEND_ENV means ``what`` would not be read."""
+    """Raise ServiceError when PROMPTMEND_ENV means ``what`` would not be read. Its path
+    is quoted as commands.common.redacted() quotes a path (a ServiceError's own text is
+    shown unredacted): a key typed into it is described, never echoed (#456)."""
     path = legacy_env()
     if path:
         name = paths.ENV_FILE_VAR
+        shown = redact_words(path, secrets_only=True)
         raise ServiceError(
-            f"{name} is set ({path}), so {what} would not be read; edit that file, "
+            f"{name} is set ({shown}), so {what} would not be read; edit that file, "
             f"or unset {name} and save the settings with `promptmend setup`"
         )
 

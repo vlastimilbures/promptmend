@@ -9,7 +9,7 @@ match files (assets.triggers()), never a list kept here."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -453,6 +453,29 @@ def smoke_result(run: SmokeRun, ok: bool, message: str) -> str:
         )
     who = f"{run.trigger} ({run.provider})" if run.trigger else run.provider
     return f"{who}: {'passed' if ok else 'failed'}: {message}"
+
+
+def smoke_step(run: SmokeRun, call: Callable[[str], tuple[bool, str]]) -> tuple[bool | None, str]:
+    """One run of the test step, for the wizard and `setup --non-interactive` alike: True
+    passed, False failed, None not run (no provider: no trigger stays on this computer,
+    left to do, never a failure), with its result line. ``call`` runs the stub test for a
+    provider (smoke.run()) and gives whether it passed and its message."""
+    if run.provider is None:
+        return None, smoke_result(run, False, "")
+    ok, message = call(run.provider)
+    return ok, smoke_result(run, ok, message)
+
+
+def smoke_outcome(results: Sequence[bool | None]) -> bool | None:
+    """The test step's result from each run's (smoke_step()): False when one failed, else
+    None when one did not run or nothing ran, else True. The Done row's ``test``
+    (done_rows()); headless setup fails on the same False and lists the same None as left to
+    do, so the two agree (#456)."""
+    if False in results:
+        return False
+    if None in results or not results:
+        return None
+    return True
 
 
 def next_step(use: str, triggers: Sequence[assets.Trigger], settings: Settings) -> str:

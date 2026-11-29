@@ -717,24 +717,21 @@ class SetupScreen(Screen[None]):
 
     @work(thread=True, group="setup-action", exit_on_error=False)
     def _run_test(self, runs: list[setup_guide.SmokeRun]) -> None:
-        results = []
-        for run in runs:
-            if run.provider is None:  # local, but no trigger stays on this computer
-                results.append((False, setup_guide.smoke_result(run, False, "")))
-                continue
+        def call(provider: str) -> tuple[bool, str]:
             try:
-                result = smoke.run(run.provider)
-                ok, message = result.ok, result.message
+                result = smoke.run(provider)
             except Exception as exc:
-                ok, message = False, error_message(exc)
-            results.append((ok, setup_guide.smoke_result(run, ok, message)))
+                return False, error_message(exc)
+            return result.ok, result.message
+
+        # As headless setup judges each run (smoke_step(): no provider is not run).
+        results = [setup_guide.smoke_step(run, call) for run in runs]
         self.app.call_from_thread(self._tested, results)
 
-    def _tested(self, results: list[tuple[bool, str]]) -> None:
+    def _tested(self, results: list[tuple[bool | None, str]]) -> None:
         self.working = False
-        ok = all(passed for passed, _ in results)
-        self.tested = ok
-        self.report("\n".join(line for _, line in results), error=not ok)
+        self.tested = setup_guide.smoke_outcome([passed for passed, _ in results])
+        self.report("\n".join(line for _, line in results), error=self.tested is False)
         self._repaint()
 
     # The last step.
