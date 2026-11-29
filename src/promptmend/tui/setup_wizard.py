@@ -106,6 +106,8 @@ class SetupScreen(Screen[None]):
         self.keys: list[setup_guide.KeyRow] = []
         # The Cloud or local step's answer, once Next was pressed on it.
         self.use: str | None = None
+        # The setting `setup --profile` prefills (_prefill_setting()), fixed at the first fill.
+        self.prefill_for: str | None = None
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -144,7 +146,7 @@ class SetupScreen(Screen[None]):
                             self._button("setup-save-keys", "Save keys"), classes="buttons"
                         )
                     with VerticalScroll(id="setup-profile"):
-                        yield Static(setup_guide.PROFILE_INTRO, classes="note", markup=False)
+                        yield Static("", id="setup-profile-intro", classes="note", markup=False)
                         yield OptionList(id="setup-profiles")
                     with VerticalScroll(id="setup-output"):
                         yield Static("", id="setup-output-intro", classes="note", markup=False)
@@ -260,11 +262,7 @@ class SetupScreen(Screen[None]):
             )
         )
         self._fill("#setup-uses", setup_guide.use_choices(state.triggers, saved), self.options.use)
-        self._fill(
-            "#setup-profiles",
-            setup_guide.profile_choices(saved, state.profiles),
-            self.options.profile,
-        )
+        self._show_profiles(state)
         self.query_one("#setup-output-intro", Static).update(
             setup_guide.output_intro(state.settings)
         )
@@ -296,6 +294,40 @@ class SetupScreen(Screen[None]):
         # Each stage of a reload comes here: the person's place (a typed key field, a
         # button) keeps the focus; it moves only when nothing in this step has it.
         self.go(self.at, refocus=not self._focus_in_step())
+
+    def _profile_setting(self) -> str:
+        """The setting the Profile step saves: PROMPT_LOCAL_PROFILE after the answer local,
+        else PROMPT_PROFILE (setup_flow.profile_setting())."""
+        state = self.manage.state
+        use = self.use if state is None else self.answer(state.settings)
+        return setup_flow.profile_setting(use)
+
+    def _prefill_setting(self, settings: config.Settings) -> str:
+        """The setting `setup --profile` was given for: the one of `--use`'s answer, else of
+        the answer saved when the wizard opened, fixed then, so a changed answer never
+        carries the prefill onto the other setting's list."""
+        if self.prefill_for is None:
+            use = self.options.use or setup_flow.current_use(setup_flow.saved_settings(settings))
+            self.prefill_for = setup_flow.profile_setting(use)
+        return self.prefill_for
+
+    def _show_profiles(self, state: State, *, fresh: bool = False) -> None:
+        """The Profile step for the answer: its intro and the choices of the setting it saves,
+        that setting's value current. ``fresh`` (the answer changed) drops the highlight
+        kept from the other setting's list."""
+        name = self._profile_setting()
+        self.query_one("#setup-profile-intro", Static).update(
+            setup_guide.profile_intro(self.answer(state.settings), state.triggers, state.settings)
+        )
+        if fresh:
+            self.query_one("#setup-profiles", OptionList).highlighted = None
+        saved = setup_flow.saved_settings(state.settings)
+        prefill = self.options.profile if name == self._prefill_setting(state.settings) else None
+        self._fill(
+            "#setup-profiles",
+            setup_guide.profile_choices(saved, state.profiles, name),
+            prefill,
+        )
 
     def _show_keys(self, state: State) -> None:
         """The keys as the answer sets PROMPT_LOCAL_ONLY (setup_guide.as_answered()): after
@@ -483,7 +515,7 @@ class SetupScreen(Screen[None]):
             return
         if self.at == "keys" and not self._save_keys():
             return
-        if self.at == "profile" and not self._save_picked("PROMPT_PROFILE", "#setup-profiles"):
+        if self.at == "profile" and not self._save_profile():
             return
         if self.at == "output" and not self._save_picked("PROMPT_OUTPUT", "#setup-outputs"):
             return
@@ -513,6 +545,8 @@ class SetupScreen(Screen[None]):
         option = self.query_one("#setup-uses", OptionList).highlighted_option
         if option is None or option.id is None:
             return True
+        # Before the save, whose reload already reads the saved answer back.
+        before = self._profile_setting()
         if not self._save_picked(setup_flow.LOCAL_ONLY, "#setup-uses", setup_flow.local_only_value):
             return False
         if option.id != self.use:
@@ -521,7 +555,22 @@ class SetupScreen(Screen[None]):
         if self.manage.state is not None:
             self._show_test_intro(self.manage.state)
             self._show_keys(self.manage.state)
+            # Local's Profile step sets another setting: its list starts on that one's value.
+            self._show_profiles(self.manage.state, fresh=self._profile_setting() != before)
         return True
+
+    def _save_profile(self) -> bool:
+        """The Profile step: the picked profile in the answer's setting. An empty
+        PROMPT_LOCAL_PROFILE stays empty when the pick is what it resolves to
+        (setup_flow.profile_choice())."""
+        name = self._profile_setting()
+        state = self.manage.state
+        if state is None:
+            return self._save_picked(name, "#setup-profiles")
+        saved = setup_flow.saved_settings(state.settings)
+        return self._save_picked(
+            name, "#setup-profiles", lambda picked: setup_flow.profile_choice(name, picked, saved)
+        )
 
     def _save_picked(self, name: str, selector: str, value_of: Callable[[str], str] = str) -> bool:
         option = self.query_one(selector, OptionList).highlighted_option

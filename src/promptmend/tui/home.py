@@ -131,11 +131,14 @@ def trigger_provider(cfg: Settings, tier: str, named: str | None) -> Resolved:
 def trigger_profile(cfg: Settings, tier: str, provider: str, named: str | None) -> Resolved:
     """The profile a trigger on ``tier`` and ``provider`` runs: the one its command line
     names, else what Settings.for_call() applies, and the setting it came from:
+    PROMPT_LOCAL_PROFILE when set, on a local provider (uses_local_profile()),
     PROMPT_PRO_PROFILE when set, on the pro tier of a provider that has one (tier_preset()),
     else PROMPT_PROFILE."""
     if named:
         return Resolved(named)
     profile = cfg.for_call(tier, provider=provider).profile
+    if cfg.uses_local_profile(provider):
+        return Resolved(profile, "PROMPT_LOCAL_PROFILE")
     pro = cfg.tier_preset(tier, provider) is not None and bool(cfg.pro_profile)
     return Resolved(profile, "PROMPT_PRO_PROFILE" if pro else "PROMPT_PROFILE")
 

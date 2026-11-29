@@ -7,6 +7,14 @@ All notable changes to this project are documented here. The format follows
 ## Unreleased
 
 ### Added
+- `PROMPT_LOCAL_PROFILE` (#404), default `general`: the profile of an Ollama or LM Studio
+  call that names no `--profile`, so the local triggers no longer have `general` fixed in
+  their command line and `promptmend config set PROMPT_LOCAL_PROFILE default` gives them the
+  golden template. It goes by the provider's name, so an Ollama `cloud` model or a server on
+  another computer uses it too. Empty means `PROMPT_PROFILE`. `config validate`, `doctor`
+  (the `profiles` check, and the new key `local_profile` in `doctor --json`; `schema_version`
+  stays 1) and the persona check read it as they read `PROMPT_PROFILE`; `profiles list`, the
+  Profiles tab and the Settings tab (under Advanced) show it.
 - `doctor` ends with a verdict (#402): one last line that counts the problems (the failed
   checks, which make it exit 4) and warnings and names the first to fix, as
   `N problems, M warnings. Fix first: <check>: <its message>` (with warnings only,
@@ -41,6 +49,25 @@ All notable changes to this project are documented here. The format follows
   removed, the deploy record is not changed and Espanso is not restarted.
 
 ### Changed
+- `-il-` and `-ilm-` no longer pass `--profile general`: they follow `PROMPT_LOCAL_PROFILE`
+  (#404), whose default is `general`, so they rewrite as before. Run `promptmend espanso
+  deploy` to get the new match file; one deployed by an earlier release keeps passing
+  `--profile general` and works unchanged. The Triggers tab shows `PROMPT_LOCAL_PROFILE`
+  under their profile.
+- A bare `promptmend improve --provider ollama` (or `lmstudio`) and the Try tab on Ollama or
+  LM Studio now use `PROMPT_LOCAL_PROFILE` (`general`) instead of `PROMPT_PROFILE` when no
+  `--profile` is given (#404). An explicit `--profile` still wins.
+- The commented-out `-ic-` no longer passes `--profile general` (#404): like `-io-`, it
+  follows `PROMPT_PROFILE` (`default`, the golden template).
+- Setup's Profile step after the answer local saves `PROMPT_LOCAL_PROFILE` instead of
+  `PROMPT_PROFILE`, and says which triggers it is for (#404); `setup --profile X` likewise
+  whenever the answer in force is local (`--use local`, or a saved local answer). After cloud
+  or both it saves `PROMPT_PROFILE` as before, and `setup --non-interactive` also names the
+  profile `-il-` and `-ilm-` keep. Picking the default still writes nothing, and an empty
+  `PROMPT_LOCAL_PROFILE` stays empty when the pick is the `PROMPT_PROFILE` it follows. A
+  `--profile` prefill applies only to the list of the answer it was given with.
+- Docs: README and docs/usage.md say what `-risk-` is: the example static snippet, yours to
+  edit or delete (#404).
 - Windows one-command install: the closing check prints only `doctor`'s verdict line, read
   from `doctor --no-clipboard --json` (#402), instead of every check row and
   `doctor found something to do (expected before the first setup)`, so a new install no

@@ -70,15 +70,33 @@ LOCAL_ONLY = "PROMPT_LOCAL_ONLY"
 _CHOICES: dict[str, Callable[[config.Settings], str]] = {
     LOCAL_ONLY: lambda settings: str(settings.local_only).lower(),
     "PROMPT_PROVIDER": lambda settings: settings.provider,
-    "PROMPT_PROFILE": lambda settings: settings.profile,
+    setup_guide.PROFILE: lambda settings: settings.profile,
+    setup_guide.LOCAL_PROFILE: lambda settings: settings.local_profile,
     "PROMPT_OUTPUT": lambda settings: settings.output,
 }
 
 
 def choice_value(name: str, settings: config.Settings) -> str:
-    """The value of PROMPT_LOCAL_ONLY, PROMPT_PROVIDER, PROMPT_PROFILE or PROMPT_OUTPUT in
-    ``settings``, as config.toml holds it."""
+    """The value of PROMPT_LOCAL_ONLY, PROMPT_PROVIDER, PROMPT_PROFILE, PROMPT_LOCAL_PROFILE
+    or PROMPT_OUTPUT in ``settings``, as config.toml holds it."""
     return _CHOICES[name](settings)
+
+
+def profile_setting(use: str | None) -> str:
+    """The setting the Profile step saves for the answer ``use`` (setup_guide's, which the
+    Done rows share): PROMPT_LOCAL_PROFILE after local, the setting the local triggers follow;
+    PROMPT_PROFILE after cloud or both."""
+    return setup_guide.profile_setting(use)
+
+
+def picked_profile(use: str, saved: config.Settings, given: str | None) -> str:
+    """The profile `setup --non-interactive` saves for the answer ``use``: ``given``
+    (--profile), else what config.toml holds for profile_setting() (``saved`` is
+    saved_settings()), so no option means no change. That may be an empty
+    PROMPT_LOCAL_PROFILE (PROMPT_PROFILE then applies), which save_choice() keeps."""
+    if given is not None:
+        return given
+    return choice_value(profile_setting(use), saved)
 
 
 def current_choice(name: str) -> str:
@@ -109,7 +127,8 @@ def saved_choice(name: str) -> str:
 
 
 def saved_settings(settings: config.Settings) -> config.Settings:
-    """``settings`` with PROMPT_LOCAL_ONLY, PROMPT_PROFILE and PROMPT_OUTPUT as saved_choice()
+    """``settings`` with PROMPT_LOCAL_ONLY, PROMPT_PROFILE, PROMPT_LOCAL_PROFILE and
+    PROMPT_OUTPUT as saved_choice()
     gives them: what setup shows as current (the "(current)" mark, the starting highlight, the
     answer read back, the Done rows and the next step) and keeps when nothing is given. Every
     other field stays effective; in legacy mode it is ``settings``."""
@@ -123,17 +142,18 @@ def saved_settings(settings: config.Settings) -> config.Settings:
     return replace(
         settings,
         local_only=text(LOCAL_ONLY).lower() == "true",
-        profile=text("PROMPT_PROFILE"),
+        profile=text(setup_guide.PROFILE),
+        local_profile=text(setup_guide.LOCAL_PROFILE),
         output=text("PROMPT_OUTPUT"),
     )
 
 
 def env_overrides(layers: config.ConfigLayers, saved: config.Settings) -> dict[str, str]:
-    """The profile and output an environment variable makes differ from what setup shows
+    """The profiles and output an environment variable makes differ from what setup shows
     (saved_settings()): {name: effective value}, for the line or row showing that choice.
     PROMPT_LOCAL_ONLY has its own line (use_problem())."""
     found = {}
-    for name in ("PROMPT_PROFILE", "PROMPT_OUTPUT"):
+    for name in (setup_guide.PROFILE, setup_guide.LOCAL_PROFILE, "PROMPT_OUTPUT"):
         entry = layers.entries[name]
         if entry.source == config.ENV_SOURCE and entry.value != choice_value(name, saved):
             found[name] = entry.value
@@ -201,8 +221,31 @@ def use_for_provider(provider: str) -> str:
     return setup_guide.CLOUD if spec is None or spec.cloud else setup_guide.LOCAL
 
 
-def check_profile(name: str, overrides: tuple[str, ...]) -> None:
-    """Raise ValueError when ``name`` is no profile (`setup --profile`, either flow)."""
+def profile_choice(name: str, picked: str, saved: config.Settings) -> str:
+    """The value the Profile step saves for ``picked`` in the setting ``name``
+    (profile_setting()); ``saved`` is saved_settings(). An empty PROMPT_LOCAL_PROFILE
+    (PROMPT_PROFILE then applies) stays empty when ``picked`` is what it resolves to, so a
+    plain Next never turns "follow PROMPT_PROFILE" into a fixed value; any other pick is
+    saved as it is."""
+    if name == setup_guide.LOCAL_PROFILE and not saved.local_profile and picked == saved.profile:
+        return ""
+    return picked
+
+
+def with_profile(settings: config.Settings, name: str, value: str) -> config.Settings:
+    """``settings`` with the profile setting ``name`` (profile_setting()) set to ``value``."""
+    if name == setup_guide.LOCAL_PROFILE:
+        return replace(settings, local_profile=value)
+    return replace(settings, profile=value)
+
+
+def check_profile(
+    name: str, overrides: tuple[str, ...], setting: str = setup_guide.PROFILE
+) -> None:
+    """Raise ValueError when ``name`` is no profile (`setup --profile`, either flow). An empty
+    PROMPT_LOCAL_PROFILE (``setting``) passes: it means PROMPT_PROFILE."""
+    if setting == setup_guide.LOCAL_PROFILE and not name:
+        return
     system_prompt(name, "", overrides)
 
 

@@ -116,7 +116,8 @@ DATA_KEYS = {
     ),
     "sqlite": ("version", "wal_reset_bug", "journal_mode"),
     "clipboard": ("read", "length", "concealed", "error"),
-    "profiles": ("profile", "pro_profile", "user"),
+    # local_profile added in #404, last, so schema_version stays 1.
+    "profiles": ("profile", "pro_profile", "user", "local_profile"),
     "folders": ("config_dir", "data_dir", "legacy", "conflicts"),
     "local_servers": ("servers", "deployed", "slow_localhost"),
     "tls": ("verified_against", "ca_variable"),
@@ -926,9 +927,10 @@ def _profiles_check(settings: config.Settings) -> Check:
     data: dict[str, Any] = {
         "profile": settings.profile,
         "pro_profile": settings.pro_profile,
+        "local_profile": settings.local_profile,
         "user": [{"name": p.name, "status": p.status} for p in found],
     }
-    for name in dict.fromkeys(filter(None, (settings.profile, settings.pro_profile))):
+    for name in settings.configured_profiles():
         try:
             system_prompt(name, "", settings.profile_overrides)
         except ValueError as exc:

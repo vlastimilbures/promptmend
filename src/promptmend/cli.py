@@ -161,8 +161,8 @@ def improve(
     profile: str | None = typer.Option(
         None,
         help=(
-            "Defaults to PROMPT_PROFILE (PROMPT_PRO_PROFILE, if set, with --tier pro on the pro "
-            "model)"
+            "Defaults to PROMPT_PROFILE (PROMPT_LOCAL_PROFILE, if set, on Ollama and LM Studio; "
+            "PROMPT_PRO_PROFILE, if set, with --tier pro on the pro model)"
         ),
     ),
     model: str | None = typer.Option(

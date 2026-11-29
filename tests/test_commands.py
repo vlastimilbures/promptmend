@@ -37,7 +37,7 @@ from promptmend import (
 )
 from promptmend.cli import app
 from promptmend.commands import common
-from promptmend.config import secret_names
+from promptmend.config import Settings, secret_names
 from promptmend.history import HistoryStore
 
 if TYPE_CHECKING:
@@ -364,10 +364,28 @@ def test_config_validate_unknown_profile(monkeypatch: pytest.MonkeyPatch) -> Non
     assert "Unknown profile" in result.stdout
 
 
+# PROMPT_LOCAL_PROFILE (#404): an unknown name is a problem, empty is valid (PROMPT_PROFILE),
+# and a local profile that sends a flagged persona is flagged as PROMPT_PROFILE's would be.
+def test_config_validate_checks_the_local_profile(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PROMPT_LOCAL_PROFILE", "nosuch")
+    result = _run("config", "validate")
+    assert result.exit_code == common.PROBLEMS
+    assert "problem: Unknown profile: 'nosuch'" in result.stdout
+    monkeypatch.setenv("PROMPT_LOCAL_PROFILE", "")
+    assert _run("config", "validate").exit_code == 0
+    from promptmend.settings_checks import persona_problem
+
+    address = "jane.doe" + "@" + "example.com"
+    flagged = Settings(persona=f"Mail {address}", profile="general", local_profile="default")
+    assert persona_problem(flagged) is not None
+    plain = Settings(persona=f"Mail {address}", profile="general", local_profile="general")
+    assert persona_problem(plain) is None
+
+
 # The retired `default-pro` (an alias of default from 0.14.0 until #414) is now an unknown
 # profile like any other: `config set` saves it, as it saves any name (a profile of yours may
 # be added later), and `config validate` and doctor report it, naming the valid profiles.
-@pytest.mark.parametrize("name", ["PROMPT_PROFILE", "PROMPT_PRO_PROFILE"])
+@pytest.mark.parametrize("name", ["PROMPT_PROFILE", "PROMPT_PRO_PROFILE", "PROMPT_LOCAL_PROFILE"])
 def test_retired_default_pro_is_an_unknown_profile(saved: Path, name: str) -> None:
     assert _run("config", "set", name, "default-pro").exit_code == 0
     result = _run("config", "validate")
@@ -1704,6 +1722,61 @@ def test_setup_help_marks_provider_deprecated_and_names_use() -> None:
     )
 
 
+# --profile is PROMPT_LOCAL_PROFILE whenever the answer in force is local, --use's or the saved
+# one (#404 review); the help says so.
+def test_setup_help_names_the_profile_setting() -> None:
+    out = " ".join(_plain(_run("setup", "--help").stdout).split())
+    assert (
+        "PROMPT_PROFILE, or PROMPT_LOCAL_PROFILE when the answer (--use, else the saved one) "
+        "is local" in out
+    )
+
+
+def test_setup_profile_follows_the_saved_answer(
+    saved: Path, espanso: Path, fake_run: FakeRunner, smoke_ok: list[str]
+) -> None:
+    args = ("--non-interactive", "--no-deploy", "--no-smoke-test")
+    assert _setup(espanso, *args, "--use", "local").exit_code == 0
+    result = _setup(espanso, *args, "--profile", "default")
+    assert result.exit_code == 0, result.output
+    assert "PROMPT_LOCAL_PROFILE=default saved in " in result.stdout
+    settings = settings_service.load_layers()[1]
+    assert (settings.profile, settings.local_profile) == ("default", "default")
+
+
+# After cloud or both the line names the profile the local triggers keep (PROMPT_LOCAL_PROFILE),
+# with their names from the match files (#404 review).
+@pytest.mark.parametrize("use", ["cloud", "both"])
+def test_setup_names_the_local_triggers_profile(
+    saved: Path, espanso: Path, fake_run: FakeRunner, smoke_ok: list[str], use: str
+) -> None:
+    args = ("--non-interactive", "--no-deploy", "--no-smoke-test")
+    result = _setup(espanso, *args, "--use", use, "--profile", "general")
+    assert result.exit_code == 0, result.output
+    assert (
+        f"  Triggers: {use}; profile: general; -il- and -ilm-: general (PROMPT_LOCAL_PROFILE); "
+        "output: paste"
+    ) in result.stdout
+    assert _run("config", "set", "PROMPT_LOCAL_PROFILE", "default").exit_code == 0
+    result = _setup(espanso, *args, "--use", use)
+    assert "-il- and -ilm-: default (PROMPT_LOCAL_PROFILE)" in result.stdout
+
+
+# A held empty PROMPT_LOCAL_PROFILE stays empty when --profile names what it resolves to
+# (PROMPT_PROFILE's value); another profile is saved (#404 review).
+def test_setup_keeps_an_empty_local_profile_for_its_own_value(
+    saved: Path, espanso: Path, fake_run: FakeRunner, smoke_ok: list[str]
+) -> None:
+    args = ("--non-interactive", "--no-deploy", "--no-smoke-test", "--use", "local")
+    assert _run("config", "set", "PROMPT_LOCAL_PROFILE", "").exit_code == 0
+    result = _setup(espanso, *args, "--profile", "default")
+    assert result.exit_code == 0, result.output
+    assert "PROMPT_LOCAL_PROFILE=" not in result.stdout
+    assert config_store.read_settings().values["PROMPT_LOCAL_PROFILE"] == ""
+    result = _setup(espanso, *args, "--profile", "general")
+    assert "PROMPT_LOCAL_PROFILE removed from " in result.stdout
+
+
 def test_setup_smoke_failure_exits_1(
     saved: Path, espanso: Path, fake_run: FakeRunner, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1959,7 +2032,8 @@ def test_setup_keeps_what_config_toml_holds_whatever_the_shell_says(
     assert (saved / "config.toml").read_text("utf-8") == 'PROMPT_OUTPUT = "clipboard"\n'
     assert (
         "Triggers: cloud; profile: default (the environment variable PROMPT_PROFILE overrides "
-        "it wherever it is set: general); output: clipboard (the environment variable "
+        "it wherever it is set: general); -il- and -ilm-: general (PROMPT_LOCAL_PROFILE); "
+        "output: clipboard (the environment variable "
         "PROMPT_OUTPUT overrides it wherever it is set: paste)" in " ".join(result.stdout.split())
     )
 
@@ -2186,7 +2260,9 @@ def test_setup_use_local_refuses_the_cloud_triggers(
 ) -> None:
     result = _setup(espanso, "--non-interactive", "--use", "local")
     assert result.exit_code == 0, result.output
-    assert "  Triggers: local; profile: default; output: paste" in result.stdout
+    assert (
+        "  Triggers: local; profile: general (PROMPT_LOCAL_PROFILE); output: paste"
+    ) in result.stdout
     # What local does is said, with the triggers from the match files.
     assert "-i-, -iok-, -ip- and -if- then paste a refusal instead of sending" in result.stdout
     assert "PROMPT_LOCAL_ONLY=true saved in " in result.stdout
@@ -2200,6 +2276,57 @@ def test_setup_use_local_refuses_the_cloud_triggers(
     assert "  Triggers: local;" in result.stdout
     assert settings_service.load_layers()[1].local_only
     assert smoke_ok == ["ollama", "ollama"]
+
+
+# --profile is PROMPT_LOCAL_PROFILE after local, PROMPT_PROFILE after cloud or both (#404); a
+# default is never pinned, and no --profile changes nothing.
+def test_setup_profile_follows_the_answer(
+    saved: Path, espanso: Path, fake_run: FakeRunner, smoke_ok: list[str]
+) -> None:
+    toml = saved / "config.toml"
+    args = ("--non-interactive", "--no-deploy", "--no-smoke-test")
+    result = _setup(espanso, *args, "--use", "local", "--profile", "default")
+    assert result.exit_code == 0, result.output
+    assert "PROMPT_LOCAL_PROFILE=default saved in " in result.stdout
+    assert "profile: default (PROMPT_LOCAL_PROFILE)" in result.stdout
+    held = toml.read_text("utf-8")
+    assert 'PROMPT_LOCAL_PROFILE = "default"' in held
+    assert "PROMPT_PROFILE" not in held.replace("PROMPT_LOCAL_PROFILE", "")
+    # No --profile: the saved local profile stays, nothing is written.
+    result = _setup(espanso, *args)
+    assert "profile: default (PROMPT_LOCAL_PROFILE)" in result.stdout
+    assert toml.read_text("utf-8") == held
+    # Its default is removed, not pinned.
+    result = _setup(espanso, *args, "--use", "local", "--profile", "general")
+    assert "PROMPT_LOCAL_PROFILE removed from " in result.stdout
+    assert "PROMPT_LOCAL_PROFILE" not in toml.read_text("utf-8")
+    for use in ("cloud", "both"):
+        result = _setup(espanso, *args, "--use", use, "--profile", "general")
+        assert result.exit_code == 0, result.output
+        assert "profile: general; -il- and -ilm-: general (PROMPT_LOCAL_PROFILE); " in (
+            result.stdout
+        )
+        settings = settings_service.load_layers()[1]
+        assert (settings.profile, settings.local_profile) == ("general", "general")
+        assert _setup(espanso, *args, "--use", use, "--profile", "default").exit_code == 0
+        assert "PROMPT_PROFILE" not in toml.read_text("utf-8")
+
+
+# An empty PROMPT_LOCAL_PROFILE (PROMPT_PROFILE then applies) is kept and shown as the
+# profile it gives; an unknown --profile after local is refused as after cloud.
+def test_setup_keeps_an_empty_local_profile(
+    saved: Path, espanso: Path, fake_run: FakeRunner, smoke_ok: list[str]
+) -> None:
+    args = ("--non-interactive", "--no-deploy", "--no-smoke-test")
+    assert _run("config", "set", "PROMPT_LOCAL_PROFILE", "").exit_code == 0
+    result = _setup(espanso, *args, "--use", "local")
+    assert result.exit_code == 0, result.output
+    assert "profile: default (PROMPT_LOCAL_PROFILE)" in result.stdout
+    assert "PROMPT_LOCAL_PROFILE" in (saved / "config.toml").read_text("utf-8")
+    assert settings_service.load_layers()[1].local_profile == ""
+    refused = _setup(espanso, *args, "--use", "local", "--profile", "nosuch")
+    assert refused.exit_code == 2
+    assert "Unknown profile: 'nosuch'" in _plain(refused.output)
 
 
 def test_setup_use_cloud_after_local_removes_local_only(

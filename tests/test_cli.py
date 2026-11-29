@@ -203,6 +203,55 @@ def test_output_has_no_trailing_newline(stub_provider: StubProvider) -> None:
     assert result.stdout == "clean output"
 
 
+# A bare `improve` on Ollama or LM Studio uses PROMPT_LOCAL_PROFILE (#404), as -il- and -ilm-
+# do; an explicit --profile wins, an empty one is PROMPT_PROFILE, a cloud provider ignores it.
+# The history records the profile sent.
+@pytest.mark.parametrize(
+    ("env", "args", "profile"),
+    [
+        ({}, ["--provider", "ollama"], "general"),
+        ({"PROMPT_LOCAL_PROFILE": "default"}, ["--provider", "lmstudio"], "default"),
+        (
+            {"PROMPT_LOCAL_PROFILE": "default"},
+            ["--provider", "ollama", "--profile", "general"],
+            "general",
+        ),
+        (
+            {"PROMPT_LOCAL_PROFILE": "", "PROMPT_PROFILE": "general"},
+            ["--provider", "ollama"],
+            "general",
+        ),
+        ({"PROMPT_LOCAL_PROFILE": "general"}, ["--provider", "openrouter"], "default"),
+        (
+            {
+                "PROMPT_PROVIDER": "ollama",
+                "PROMPT_LOCAL_PROFILE": "default",
+                "PROMPT_PROFILE": "general",
+            },
+            [],
+            "default",
+        ),
+    ],
+    ids=["default", "set", "explicit-wins", "empty", "cloud", "prompt-provider"],
+)
+def test_a_bare_local_call_uses_the_local_profile(
+    monkeypatch: pytest.MonkeyPatch,
+    stub_provider: StubProvider,
+    history_rows: HistoryRows,
+    env: dict[str, str],
+    args: list[str],
+    profile: str,
+) -> None:
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    result = improve(*args, "--source", "argument", "--text", "draft")
+    assert (result.exit_code, result.stdout) == (0, "improved")
+    (call,) = stub_provider.calls
+    assert call["system_prompt"] == system_prompt(profile)
+    (op,) = history_rows("operations")
+    assert op["profile_id"] == profile
+
+
 # A golden-template rewrite gets flash-lite's <CONTEXT>...</GOAL> slip repaired; any other
 # profile's output is pasted as returned.
 @pytest.mark.parametrize(

@@ -48,13 +48,14 @@ def _persona_stays_local(settings: config.Settings) -> bool:
 
 
 def persona_used(settings: config.Settings) -> bool:
-    """Whether PROMPT_PROFILE or PROMPT_PRO_PROFILE sends the persona: its template (built-in
-    or opted-in user file) holds {{PERSONA_RULE}}. A profile that cannot load sends nothing
-    (improve stops; the profiles check reports it). The triggers' only explicit --profile is
-    `general`, which has no persona."""
+    """Whether PROMPT_PROFILE, PROMPT_PRO_PROFILE or PROMPT_LOCAL_PROFILE sends the persona
+    (Settings.configured_profiles(); the local one too, since an Ollama cloud model or a
+    remote server sends it on): its template (built-in or opted-in user file) holds
+    {{PERSONA_RULE}}. A profile that cannot load sends nothing (improve stops; the profiles
+    check reports it). No shipped trigger names a --profile of its own."""
     from .prompt_builder import PERSONA_TOKEN, template
 
-    for name in dict.fromkeys(filter(None, (settings.profile, settings.pro_profile))):
+    for name in settings.configured_profiles():
         try:
             if PERSONA_TOKEN in template(name, settings.profile_overrides):
                 return True

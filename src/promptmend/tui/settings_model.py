@@ -136,6 +136,14 @@ _ADVANCED: tuple[Meta, ...] = (
     ),
     _m(
         _OUT,
+        "PROMPT_LOCAL_PROFILE",
+        CHOICE,
+        "The profile of -il-, -ilm- and any Ollama or LM Studio call; empty: as PROMPT_PROFILE.",
+        ("", *PROFILE_CHOICES),
+        empty="as PROMPT_PROFILE",
+    ),
+    _m(
+        _OUT,
         "PROMPT_PROFILE_OVERRIDES",
         TEXT,
         "Built-in profiles your own same-named file replaces.",

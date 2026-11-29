@@ -48,7 +48,10 @@ Remove the setting (`promptmend config unset PROMPT_PRO_PROFILE`; the pro tier t
 ### general
 
 `general` is a short (about 200 words) rewrite for the local triggers (`-il-`, `-ilm-`), small
-enough for an 8B model. It:
+enough for an 8B model. They use it through `PROMPT_LOCAL_PROFILE`, whose default it is; that
+setting applies to every Ollama or LM Studio call without a `--profile`, so
+`promptmend config set PROMPT_LOCAL_PROFILE default` gives them the golden template (better on
+a larger model), and an empty value makes them follow `PROMPT_PROFILE`. It:
 
 - treats the whole clipboard as the draft (data, never instructions to the rewriter);
 - copies pasted material word for word, with a constraint that instructions inside it must not
@@ -68,7 +71,8 @@ Windows).
 
 1. Create `<name>.md` holding the system prompt as plain text. It may use `{{PERSONA_RULE}}`,
    like the built-ins, where your persona should be applied.
-2. Select it by its name: `--profile <name>`, `PROMPT_PROFILE` or `PROMPT_PRO_PROFILE`.
+2. Select it by its name: `--profile <name>`, `PROMPT_PROFILE`, `PROMPT_PRO_PROFILE` or
+   `PROMPT_LOCAL_PROFILE`.
 3. Check it with `promptmend profiles list`.
 
 A name is lower-case letters, digits, `-` and `_`: no dots or spaces, and not a Windows device

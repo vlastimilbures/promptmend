@@ -395,6 +395,11 @@ class Settings:
     # Profile for the pro tier; empty (the default) uses PROMPT_PROFILE, so both tiers send
     # the same prompt. An escape hatch for a prompt tuned to OPENROUTER_PRO_MODEL.
     pro_profile: str = _env("PROMPT_PRO_PROFILE", "")
+    # Profile for a call to a local provider (one that is not ``cloud`` in the registry:
+    # Ollama, LM Studio) that names no --profile: -il-, -ilm-, a bare `improve --provider
+    # ollama` and the Try tab. Keyed on the provider, so an Ollama cloud model or a server on
+    # another computer follows it too. Empty uses PROMPT_PROFILE (uses_local_profile()).
+    local_profile: str = _env("PROMPT_LOCAL_PROFILE", "general")
     # Built-in profiles that a same-named file in the user profile directory replaces
     # (prompt_builder.user_profiles_dir()). Empty: such a file is ignored, never a silent swap.
     profile_overrides: tuple[str, ...] = _env("PROMPT_PROFILE_OVERRIDES", "", _builtin_profiles)
@@ -538,16 +543,39 @@ class Settings:
         output: str | None = None,
     ) -> Settings:
         """Settings for one CLI call on ``provider`` (provider_for() when None): for_tier(),
-        then the per-call overrides. A set PROMPT_PRO_PROFILE is meant for the pro tier's
+        then the per-call overrides. Its ``profile`` is what a call that names no --profile
+        sends (an explicit --profile always wins, pipeline.rewrite()): PROMPT_LOCAL_PROFILE on a
+        local provider (uses_local_profile()), else PROMPT_PROFILE, or on the pro tier
+        PROMPT_PRO_PROFILE when set. A set PROMPT_PRO_PROFILE is meant for the pro tier's
         model, so a pro call that runs another model (one picked in the -if- popup) uses
         PROMPT_PROFILE instead."""
+        name = provider or self.provider_for(tier)
         preset = self.tier_preset(tier, provider)
         cfg = self._with_preset(preset).with_overrides(
             model=model, effort=effort, max_tokens=max_tokens, timeout=timeout, output=output
         )
+        if self.uses_local_profile(name):
+            return replace(cfg, profile=self.local_profile)
         if preset is not None and PROVIDERS[preset.provider].model(cfg) != preset.model:
             return replace(cfg, profile=self.profile)
         return cfg
+
+    def uses_local_profile(self, provider: str) -> bool:
+        """Whether a call on ``provider`` that names no --profile sends PROMPT_LOCAL_PROFILE:
+        a provider that is not a cloud API (registry ``cloud`` False: Ollama, LM Studio), by
+        its name alone, so a cloud model or a remote base URL changes nothing, while
+        PROMPT_LOCAL_PROFILE is set (empty: PROMPT_PROFILE, as for any other call). Such a
+        provider has no pro tier, so PROMPT_PRO_PROFILE never applies to it."""
+        spec = PROVIDERS.get(provider)
+        return spec is not None and not spec.cloud and bool(self.local_profile)
+
+    def configured_profiles(self) -> tuple[str, ...]:
+        """The profiles the settings name (PROMPT_PROFILE, PROMPT_PRO_PROFILE and
+        PROMPT_LOCAL_PROFILE; an empty one falls back to PROMPT_PROFILE), each once, in that
+        order: what doctor and `config validate` check loads, and what may send the
+        persona."""
+        named = (self.profile, self.pro_profile, self.local_profile)
+        return tuple(dict.fromkeys(filter(None, named)))
 
     def with_overrides(
         self,

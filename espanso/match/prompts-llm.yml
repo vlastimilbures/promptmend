@@ -114,7 +114,7 @@ matches:
       - name: output
         type: script
         params:
-          args: ["__PROMPT_WORKFLOW__", "improve", "--trigger-id", "il", "--provider", "ollama", "--profile", "general", "--source", "clipboard"]
+          args: ["__PROMPT_WORKFLOW__", "improve", "--trigger-id", "il", "--provider", "ollama", "--source", "clipboard"]
 
   - trigger: "-ilm-"
     label: "PromptMend: rewrite locally (LM Studio)"
@@ -125,7 +125,7 @@ matches:
       - name: output
         type: script
         params:
-          args: ["__PROMPT_WORKFLOW__", "improve", "--trigger-id", "ilm", "--provider", "lmstudio", "--profile", "general", "--source", "clipboard"]
+          args: ["__PROMPT_WORKFLOW__", "improve", "--trigger-id", "ilm", "--provider", "lmstudio", "--source", "clipboard"]
 
   # Claude cloud trigger, disabled by default. It sends clipboard content
   # to the Anthropic API. Uncomment only if your organisation's policy permits, and note
@@ -139,7 +139,7 @@ matches:
   #     - name: output
   #       type: script
   #       params:
-  #         args: ["__PROMPT_WORKFLOW__", "improve", "--trigger-id", "ic", "--provider", "anthropic", "--profile", "general", "--source", "clipboard"]
+  #         args: ["__PROMPT_WORKFLOW__", "improve", "--trigger-id", "ic", "--provider", "anthropic", "--source", "clipboard"]
 
   # OpenAI cloud trigger, disabled by default. It sends clipboard content
   # to the OpenAI API. Uncomment only if your organisation's policy permits, and note

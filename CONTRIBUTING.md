@@ -617,9 +617,11 @@ later recognises a file this version wrote as its own (stale) rather than foreig
 argument), `force_mode`, and that the profile and provider exist. Add the trigger's expected
 provider, profile and tier to `EXPECTED` in `tests/test_triggers.py`, which replays every
 trigger's args through the CLI and also runs each as a real process against a local stub,
-expecting exit 0 and an empty stderr (on Windows CI too). Pass
-`--profile` only when the trigger needs a fixed profile: it overrides `PROMPT_PROFILE` and the
-pro tier's profile.
+expecting exit 0 and an empty stderr (on Windows CI too). No shipped match passes
+`--profile` (`test_yaml.py::test_no_match_names_a_profile`, commented-out matches included):
+the profile comes from the settings (`PROMPT_PROFILE`, `PROMPT_LOCAL_PROFILE` on Ollama and LM
+Studio, `PROMPT_PRO_PROFILE` on the pro tier). A match of your own may still pass one, which
+overrides all three.
 
 ### Add a setting
 

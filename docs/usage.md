@@ -24,16 +24,20 @@ match files it writes into Espanso. Read it after [installing](install.md) and r
 | `-ip-` | The same rewrite on the [pro tier](#the-pro-tier) (a reasoning model, slower) | `PROMPT_PRO_PROVIDER` (OpenRouter) | that provider's (`OPENROUTER_API_KEY`) | Yes, [gated](privacy.md#the-data-protection-gate) | `PROMPT_PRO_PROFILE`, else `PROMPT_PROFILE` |
 | `-if-` | The same rewrite; a [form](#the--if--form) picks model, effort, tokens and timeout | OpenRouter | `OPENROUTER_API_KEY` | Yes, [gated](privacy.md#the-data-protection-gate) | as `-ip-` |
 | `-iok-` | `-i-`, sent once despite a flagged label, ID, email or IBAN ([overriding a block](privacy.md#overriding-a-block)) | OpenRouter | `OPENROUTER_API_KEY` | Yes, gated, flagged soft findings let through | `PROMPT_PROFILE` |
-| `-il-` | General prompt improvement, fully local | Ollama | — | No (see below) | `general` |
-| `-ilm-` | General prompt improvement, fully local | LM Studio | — | No (see below) | `general` |
-| `-ic-` | General improvement through Claude (`ANTHROPIC_MODEL`, Claude Sonnet 5.5 at `ANTHROPIC_EFFORT` `low` by default; commented out by default) | Anthropic | `ANTHROPIC_API_KEY` | Yes, [gated](privacy.md#the-data-protection-gate) | `general` |
+| `-il-` | General prompt improvement, fully local | Ollama | — | No (see below) | `PROMPT_LOCAL_PROFILE` (`general`) |
+| `-ilm-` | General prompt improvement, fully local | LM Studio | — | No (see below) | `PROMPT_LOCAL_PROFILE` (`general`) |
+| `-ic-` | The golden-template rewrite through Claude (`ANTHROPIC_MODEL`, Claude Sonnet 5.5 at `ANTHROPIC_EFFORT` `low` by default; commented out by default) | Anthropic | `ANTHROPIC_API_KEY` | Yes, [gated](privacy.md#the-data-protection-gate) | `PROMPT_PROFILE` (`default`) |
 | `-io-` | The golden-template rewrite through OpenAI directly (commented out by default) | OpenAI | `OPENAI_API_KEY` | Yes, [gated](privacy.md#the-data-protection-gate) | `PROMPT_PROFILE` (`default`) |
 | `-p-` | An empty golden template to fill in, opening with your persona | — | — | No | — |
-| `-risk-` | A static risk-analysis prompt scaffold to fill in | — | — | No | — |
+| `-risk-` | A static risk-analysis prompt scaffold to fill in: the example static snippet, yours to edit or delete | — | — | No | — |
 
 `PROMPT_PRO_PROFILE` is empty by default, so `-ip-` and `-if-` use `PROMPT_PROFILE` too. In
 `-if-`, a model other than `OPENROUTER_PRO_MODEL` always gets `PROMPT_PROFILE`. The local
-triggers always use `general`. See [Profiles](profiles.md) for what each profile does.
+triggers use `PROMPT_LOCAL_PROFILE` (`general` by default; empty means `PROMPT_PROFILE`), as
+does every Ollama or LM Studio call that names no `--profile`, whatever its model or address. An
+`-il-` or `-ilm-` deployed by an earlier release still passes `--profile general` and keeps
+working; `promptmend espanso deploy` updates it to follow the setting. See
+[Profiles](profiles.md) for what each profile does.
 
 "Gated" means the [data-protection gate](privacy.md#the-data-protection-gate) scans the draft
 first and blocks keys, tokens, passwords, cards, IDs, confidentiality labels and your own

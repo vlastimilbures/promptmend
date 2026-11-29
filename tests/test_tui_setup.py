@@ -167,7 +167,14 @@ def test_wizard_walks_every_step_and_saves(
         )
         await press(app, pilot, "#setup-next-step")
         assert wizard.at == "profile"
-        await _pick(app, pilot, "#setup-profiles", "general")
+        # After local the step sets PROMPT_LOCAL_PROFILE, for the local triggers (#404).
+        assert _text(app, "#setup-profile-intro") == (
+            "The profile is how a draft is rewritten. This step sets PROMPT_LOCAL_PROFILE, for "
+            "-il- and -ilm-; -i-, -iok-, -ip- and -if- keep PROMPT_PROFILE."
+        )
+        assert _marked(app, "#setup-profiles") == ["general"]
+        assert _highlighted(app, "#setup-profiles") == "general"
+        await _pick(app, pilot, "#setup-profiles", "default")
         assert wizard.at == "output"
         assert "Espanso shows nothing while a rewrite runs" in _text(app, "#setup-output-intro")
         assert _marked(app, "#setup-outputs") == ["paste"]
@@ -194,7 +201,7 @@ def test_wizard_walks_every_step_and_saves(
         assert wizard.at == "done"
         summary = _text(app, "#setup-summary")
         assert "✓ Triggers: local (PROMPT_LOCAL_ONLY=true: the cloud triggers refuse)" in summary
-        assert "✓ Profile: general" in summary
+        assert "✓ Profile: default (PROMPT_LOCAL_PROFILE, for the local triggers)" in summary
         assert "✓ Output: clipboard" in summary
         assert "OPENROUTER_API_KEY" not in summary
         assert "✓ Match files: deployed" in summary
@@ -206,19 +213,108 @@ def test_wizard_walks_every_step_and_saves(
     app = drive(scenario, setup=_options(espanso))
     assert app.return_code == 0
     settings = settings_service.load_layers()[1]
-    assert (settings.local_only, settings.profile, settings.output) == (
+    assert (settings.local_only, settings.local_profile, settings.output) == (
         True,
-        "general",
+        "default",
         "clipboard",
     )
+    assert settings.profile == "default"  # PROMPT_PROFILE is not this answer's
+    assert "PROMPT_PROFILE" not in config_store.read_settings().values
     assert settings.provider == "openrouter"  # never asked
     commands = [entry.command for entry in app.session]
     assert commands[:3] == [
         "promptmend config set PROMPT_LOCAL_ONLY true",
-        "promptmend config set PROMPT_PROFILE general",
+        "promptmend config set PROMPT_LOCAL_PROFILE default",
         "promptmend config set PROMPT_OUTPUT clipboard",
     ]
     assert "promptmend espanso deploy" in commands
+
+
+# The Profile step follows the answer (#404): cloud lists PROMPT_PROFILE's value as current, local
+# PROMPT_LOCAL_PROFILE's, and a changed answer starts the list on the new setting's value.
+def test_wizard_profile_step_follows_the_answer(saved: Path, espanso: FakeRunner) -> None:
+    saved.mkdir(parents=True, exist_ok=True)
+    (saved / "config.toml").write_text(
+        'PROMPT_PROFILE = "general"\nPROMPT_LOCAL_PROFILE = "default"\n', "utf-8"
+    )
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        wizard = _wizard(app)
+        await press(app, pilot, "#setup-next-step")
+        await _pick(app, pilot, "#setup-uses", "cloud")
+        await press(app, pilot, "#setup-next-step")
+        assert wizard.at == "profile"
+        assert "This step sets PROMPT_PROFILE" in _text(app, "#setup-profile-intro")
+        assert _marked(app, "#setup-profiles") == ["general"]
+        assert _highlighted(app, "#setup-profiles") == "general"
+        await press(app, pilot, "#setup-back")
+        await press(app, pilot, "#setup-back")
+        assert wizard.at == "use"
+        await _pick(app, pilot, "#setup-uses", "local")
+        await press(app, pilot, "#setup-next-step")
+        assert wizard.at == "profile"
+        assert "This step sets PROMPT_LOCAL_PROFILE" in _text(app, "#setup-profile-intro")
+        assert _marked(app, "#setup-profiles") == ["default"]
+        assert _highlighted(app, "#setup-profiles") == "default"
+        # A plain Next keeps both as they are.
+        await press(app, pilot, "#setup-next-step")
+        assert wizard.at == "output"
+        held = config_store.read_settings().values
+        assert (held["PROMPT_PROFILE"], held["PROMPT_LOCAL_PROFILE"]) == ("general", "default")
+
+    drive(scenario, setup=_options(espanso))
+
+
+# An empty PROMPT_LOCAL_PROFILE (PROMPT_PROFILE then applies) survives a plain Next: the choice
+# marked current is PROMPT_PROFILE's value, and picking it writes nothing; another pick is
+# saved as for any other value (#404 review).
+@pytest.mark.parametrize(("pick", "held"), [(None, ""), ("general", None)])
+def test_wizard_keeps_an_empty_local_profile(
+    saved: Path, espanso: FakeRunner, pick: str | None, held: str | None
+) -> None:
+    saved.mkdir(parents=True, exist_ok=True)
+    (saved / "config.toml").write_text(
+        'PROMPT_LOCAL_ONLY = true\nPROMPT_LOCAL_PROFILE = ""\n', "utf-8"
+    )
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        wizard = _wizard(app)
+        while wizard.at != "profile":
+            await press(app, pilot, "#setup-next-step")
+        assert _marked(app, "#setup-profiles") == ["default"]
+        if pick is None:
+            await press(app, pilot, "#setup-next-step")
+        else:
+            await _pick(app, pilot, "#setup-profiles", pick)
+        assert wizard.at == "output"
+
+    app = drive(scenario, setup=_options(espanso))
+    assert config_store.read_settings().values.get("PROMPT_LOCAL_PROFILE") == held
+    commands = [entry.command for entry in app.session]
+    assert not any("PROMPT_LOCAL_PROFILE default" in c for c in commands)
+    if pick is not None:
+        assert "promptmend config unset PROMPT_LOCAL_PROFILE" in commands
+
+
+# `setup --use cloud --profile X` prefills PROMPT_PROFILE's list only: a switch to local starts
+# PROMPT_LOCAL_PROFILE's list on its own value, not X (#404 review).
+@pytest.mark.parametrize("answer", ["cloud", "local"])
+def test_wizard_profile_prefill_stays_with_its_answer(
+    saved: Path, espanso: FakeRunner, answer: str
+) -> None:
+    saved.mkdir(parents=True, exist_ok=True)
+    (saved / "config.toml").write_text('PROMPT_LOCAL_PROFILE = "default"\n', "utf-8")
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        wizard = _wizard(app)
+        await press(app, pilot, "#setup-next-step")
+        await _pick(app, pilot, "#setup-uses", answer)
+        await press(app, pilot, "#setup-next-step")
+        assert wizard.at == "profile"
+        expected = "general" if answer == "cloud" else "default"
+        assert _highlighted(app, "#setup-profiles") == expected
+
+    drive(scenario, setup=_options(espanso, use="cloud", profile="general"))
 
 
 def test_wizard_both_asks_for_the_key_and_tests_both_paths(
@@ -233,6 +329,10 @@ def test_wizard_both_asks_for_the_key_and_tests_both_paths(
         app.screen.query_one("#setup-key-OPENROUTER_API_KEY", Input).value = KEY
         await press(app, pilot, "#setup-next-step")
         assert wizard.at == "profile"
+        assert _text(app, "#setup-profile-intro") == (
+            "The profile is how a draft is rewritten. This step sets PROMPT_PROFILE, for -i-, "
+            "-iok-, -ip- and -if-; -il- and -ilm- follow PROMPT_LOCAL_PROFILE."
+        )
         assert app.screen.query_one("#setup-key-OPENROUTER_API_KEY", Input).value == ""
         wizard.go("test")
         await settle(pilot)
@@ -520,7 +620,8 @@ def test_wizard_clipboard_output_passes_the_test_and_leaves_the_clipboard(
 def test_wizard_a_carried_warning_never_hides_the_choice_enter_picks(
     saved: Path, espanso: FakeRunner, monkeypatch: pytest.MonkeyPatch, size: tuple[int, int]
 ) -> None:
-    monkeypatch.setenv("PROMPT_PROFILE", "default")
+    # After local the step saves PROMPT_LOCAL_PROFILE (#404): its variable is the one that warns.
+    monkeypatch.setenv("PROMPT_LOCAL_PROFILE", "general")
 
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
         wizard = _wizard(app)
@@ -528,10 +629,10 @@ def test_wizard_a_carried_warning_never_hides_the_choice_enter_picks(
         await _pick(app, pilot, "#setup-uses", "local")
         while wizard.at != "profile":
             await press(app, pilot, "#setup-next-step")
-        await _pick(app, pilot, "#setup-profiles", "general")
+        await _pick(app, pilot, "#setup-profiles", "default")
         assert wizard.at == "output"
         result = str(wizard.query_one(".result", Static).render())
-        assert "the environment variable PROMPT_PROFILE is set and overrides" in result
+        assert "the environment variable PROMPT_LOCAL_PROFILE is set and overrides" in result
         assert "saved in" not in result
         assert app.screen.focused is wizard.query_one("#setup-outputs", OptionList)
         assert _row_visible(app, "output", "#setup-outputs")
@@ -712,7 +813,8 @@ def test_wizard_moves_on_in_legacy_env_mode(espanso: FakeRunner) -> None:
         field.value = KEY
         await press(app, pilot, "#setup-next-step")
         assert wizard.at == "profile"
-        await _pick(app, pilot, "#setup-profiles", "default")  # unchanged: no note
+        # After local, PROMPT_LOCAL_PROFILE, whose default is general: unchanged, no note.
+        await _pick(app, pilot, "#setup-profiles", "general")
         await _pick(app, pilot, "#setup-outputs", "clipboard")
         assert wizard.at == "espanso"
         # The answer was not saved: Done says so, with what to add to that file.
@@ -852,7 +954,10 @@ def test_setup_on_a_terminal_opens_the_wizard(
     monkeypatch.setattr(smoke, "run", lambda p: smoke.SmokeResult(True, "", 1, "ok"))
     result = CliRunner().invoke(app, ["setup", "--plain"])
     assert result.exit_code == 0, result.output
-    assert "Triggers: cloud; profile: default; output: paste" in result.stdout
+    assert (
+        "Triggers: cloud; profile: default; -il- and -ilm-: general (PROMPT_LOCAL_PROFILE); "
+        "output: paste"
+    ) in result.stdout
     assert len(opened) == 2
 
 
@@ -875,9 +980,9 @@ def test_wizard_options_prefill_and_skip_steps(
         assert wizard.at == "output"
         assert _highlighted(app, "#setup-outputs") == "clipboard"
         await press(app, pilot, "#setup-next-step")
+        # --profile general after local is PROMPT_LOCAL_PROFILE's default: not pinned.
         assert config_store.read_settings().values == {
             "PROMPT_LOCAL_ONLY": "true",
-            "PROMPT_PROFILE": "general",
             "PROMPT_OUTPUT": "clipboard",
         }
         wizard.go("done")

@@ -390,6 +390,7 @@ _ROUND_TRIP = {
     "PROMPT_PRO_TIMEOUT_SECONDS": "90",
     "PROMPT_PRO_PROVIDER": "openai",
     "PROMPT_PRO_PROFILE": "general",
+    "PROMPT_LOCAL_PROFILE": "default",
     "PROMPT_PROFILE_OVERRIDES": "general,default",
     "LMSTUDIO_BASE_URL": "http://127.0.0.1:1300/v1",
     "LMSTUDIO_MODEL": "qwen3-8b",

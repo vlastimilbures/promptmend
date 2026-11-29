@@ -501,6 +501,42 @@ def test_the_send_dialog_names_the_pro_profile_as_configured(
     assert fake_http.requests == []
 
 
+# On Ollama or LM Studio "as configured" is PROMPT_LOCAL_PROFILE (#404), as for -il- and -ilm-;
+# a cloud provider keeps PROMPT_PROFILE. A key-like value is withheld as for the others.
+def test_the_send_dialog_names_the_local_profile_as_configured(
+    cloud: None, fake_http: FakeHttp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PROMPT_PROFILE", "general")
+    monkeypatch.setenv("PROMPT_LOCAL_PROFILE", "default")
+    notes: list[str] = []
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        for provider in ("ollama", "lmstudio", "openrouter"):
+            await run(app, pilot, DRAFT, provider=provider, target=REAL)
+            assert isinstance(app.screen, ConfirmModal)
+            notes.append(app.screen.preview)
+            await pilot.press("escape")
+            await settle(pilot)
+
+    drive(scenario)
+    assert "Profile: default (as configured)" in notes[0]
+    assert "Profile: default (as configured)" in notes[1]
+    assert "Profile: general (as configured)" in notes[2]
+    monkeypatch.setenv("PROMPT_LOCAL_PROFILE", KEY)
+    notes.clear()
+
+    async def withheld(app: ManageApp, pilot: Pilot[int]) -> None:
+        await run(app, pilot, DRAFT, provider="ollama", target=REAL)
+        assert isinstance(app.screen, ConfirmModal)
+        notes.append(app.screen.preview)
+        await pilot.press("escape")
+        await settle(pilot)
+
+    drive(withheld)
+    assert "Profile: <set> (as configured)" in notes[0]
+    assert fake_http.requests == []
+
+
 # "as configured" names a free setting (#394): it is shown as Model and Base URL are, so a
 # key-like value is withheld and a control character is quoted, never drawn raw, whichever
 # of PROMPT_PROFILE and PROMPT_PRO_PROFILE applied.

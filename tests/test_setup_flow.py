@@ -240,6 +240,44 @@ def test_choice_value_and_profile() -> None:
         setup_flow.check_profile("nosuch", ())
 
 
+# The Profile step's setting follows the answer (#404): PROMPT_LOCAL_PROFILE after local, where
+# empty is valid (PROMPT_PROFILE then applies), PROMPT_PROFILE after cloud or both.
+def test_profile_setting_follows_the_answer(saved: Path) -> None:
+    assert setup_flow.profile_setting(setup_guide.LOCAL) == "PROMPT_LOCAL_PROFILE"
+    assert setup_flow.profile_setting(setup_guide.CLOUD) == "PROMPT_PROFILE"
+    assert setup_flow.profile_setting(setup_guide.BOTH) == "PROMPT_PROFILE"
+    assert setup_flow.profile_setting(None) == "PROMPT_PROFILE"
+    setup_flow.check_profile("", (), "PROMPT_LOCAL_PROFILE")
+    with pytest.raises(ValueError, match="Unknown profile"):
+        setup_flow.check_profile("", ())
+    with pytest.raises(ValueError, match="nosuch"):
+        setup_flow.check_profile("nosuch", (), "PROMPT_LOCAL_PROFILE")
+    saved.mkdir(parents=True, exist_ok=True)
+    _settings_file().write_text('PROMPT_LOCAL_PROFILE = "default"\n', "utf-8")
+    shown = setup_flow.saved_settings(settings_service.load_layers()[1])
+    assert (shown.profile, shown.local_profile) == ("default", "default")
+    assert setup_flow.picked_profile(setup_guide.LOCAL, shown, None) == "default"
+    assert setup_flow.picked_profile(setup_guide.LOCAL, shown, "general") == "general"
+    assert setup_flow.picked_profile(setup_guide.CLOUD, shown, None) == "default"
+    local = setup_flow.with_profile(shown, "PROMPT_LOCAL_PROFILE", "x")
+    assert (local.profile, local.local_profile) == ("default", "x")
+    cloud = setup_flow.with_profile(shown, "PROMPT_PROFILE", "x")
+    assert (cloud.profile, cloud.local_profile) == ("x", "default")
+    # Saving its default removes it; another value is saved under its own name only.
+    message, argv = setup_flow.save_choice("PROMPT_LOCAL_PROFILE", "general")
+    assert argv == ["unset", "PROMPT_LOCAL_PROFILE"]
+    assert message is not None
+    assert "PROMPT_LOCAL_PROFILE" not in config_store.read_settings().values
+    assert setup_flow.save_choice("PROMPT_LOCAL_PROFILE", "general") == (None, [])
+
+
+def test_env_overrides_name_the_local_profile(saved: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PROMPT_LOCAL_PROFILE", "default")
+    layers, settings = settings_service.load_layers()
+    over = setup_flow.env_overrides(layers, setup_flow.saved_settings(settings))
+    assert over == {"PROMPT_LOCAL_PROFILE": "default"}
+
+
 def test_keys(saved: Path) -> None:
     assert setup_flow.stdin_key("openrouter") == "OPENROUTER_API_KEY"
     assert setup_flow.stdin_key("ollama") is None
@@ -332,7 +370,7 @@ def test_setup_reports_a_failed_settings_step(saved: Path, monkeypatch: pytest.M
         return real(*args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(config_store, "save_settings", second_fails)
-    args = ["--use", "local", "--profile", "general", "--no-deploy", "--no-smoke-test"]
+    args = ["--use", "local", "--profile", "default", "--no-deploy", "--no-smoke-test"]
     result = CliRunner().invoke(app, ["setup", "--non-interactive", *args])
     assert result.exit_code == 1, result.output
     assert "  PROMPT_LOCAL_ONLY=true saved in " in result.stdout

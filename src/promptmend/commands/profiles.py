@@ -30,6 +30,7 @@ def profiles_list() -> None:
     common.show_findings(layers)
     typer.echo(f"PROMPT_PROFILE: {settings.profile}")
     typer.echo(f"PROMPT_PRO_PROFILE: {settings.pro_profile or '(empty: PROMPT_PROFILE)'}")
+    typer.echo(f"PROMPT_LOCAL_PROFILE: {settings.local_profile or '(empty: PROMPT_PROFILE)'}")
     typer.echo("Built in:")
     for name in PROFILES:
         typer.echo(f"  {name}")

@@ -199,6 +199,15 @@ def test_cli_args_use_known_profiles() -> None:
         assert profile is None or profile in PROFILES, f"{trigger}: unknown profile {profile!r}"
 
 
+# No match, commented-out ones included, names a --profile (#404): -il- and -ilm- follow
+# PROMPT_LOCAL_PROFILE, the others (-ic- and -io- too) PROMPT_PROFILE or PROMPT_PRO_PROFILE.
+def test_no_match_names_a_profile() -> None:
+    found = dict(_script_args())
+    assert {"-il-", "-ilm-", "-ic-", "-io-"} <= set(found)
+    for trigger, args in found.items():
+        assert "--profile" not in args, trigger
+
+
 # Every --provider passed to the CLI is a name make_provider() accepts.
 def test_cli_args_use_known_providers() -> None:
     for trigger, args in _script_args():

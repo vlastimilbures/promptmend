@@ -113,6 +113,7 @@ def test_for_call_pro_tier_not_on_local_providers(
     monkeypatch: pytest.MonkeyPatch, provider: str
 ) -> None:
     monkeypatch.setenv("PROMPT_PRO_PROFILE", "general")
+    monkeypatch.setenv("PROMPT_LOCAL_PROFILE", "")
     settings = resolved_settings()
     assert settings.for_call("pro", provider=provider) == settings
     assert settings.tier_preset("pro", provider) is None
@@ -121,6 +122,76 @@ def test_for_call_pro_tier_not_on_local_providers(
     assert (pro.profile, pro.timeout) == ("general", settings.pro_timeout)
     with pytest.raises(ValueError, match="Unknown tier"):
         settings.for_call("ultra", provider=provider)
+
+
+# PROMPT_LOCAL_PROFILE (#404): a call on a local provider (registry ``cloud`` False) that names
+# no --profile sends it, keyed on the provider's name alone; empty falls back to
+# PROMPT_PROFILE; the cloud providers and their pro tier are unaffected.
+def test_local_profile_default_is_general() -> None:
+    assert config.Settings().local_profile == "general"
+    assert resolved_settings().for_call("standard", provider="ollama").profile == "general"
+    assert resolved_settings().for_call("standard", provider="openrouter").profile == "default"
+
+
+@pytest.mark.parametrize("provider", ["ollama", "lmstudio"])
+def test_local_profile_on_local_providers(monkeypatch: pytest.MonkeyPatch, provider: str) -> None:
+    monkeypatch.setenv("PROMPT_PROFILE", "general")
+    monkeypatch.setenv("PROMPT_LOCAL_PROFILE", "default")
+    settings = resolved_settings()
+    call = settings.for_call("standard", provider=provider)
+    assert call == replace(settings, profile="default")
+    assert settings.uses_local_profile(provider)
+    # The per-call overrides still apply; a pro call there has no preset, the same profile.
+    assert settings.for_call("standard", provider=provider, model="m").profile == "default"
+    assert settings.for_call("pro", provider=provider).profile == "default"
+    # PROMPT_PROVIDER naming it counts too: the rule is on the provider that runs.
+    monkeypatch.setenv("PROMPT_PROVIDER", provider)
+    assert resolved_settings().for_call("standard").profile == "default"
+
+
+def test_an_empty_local_profile_is_prompt_profile(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PROMPT_PROFILE", "general")
+    monkeypatch.setenv("PROMPT_LOCAL_PROFILE", "")
+    settings = resolved_settings()
+    assert not settings.uses_local_profile("ollama")
+    assert settings.for_call("standard", provider="ollama").profile == "general"
+    assert settings.configured_profiles() == ("general",)
+
+
+# Keyed on the name: an Ollama cloud model or a remote base URL, which leave this machine,
+# still take PROMPT_LOCAL_PROFILE.
+def test_local_profile_follows_the_name_not_the_address(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PROMPT_LOCAL_PROFILE", "default")
+    monkeypatch.setenv("PROMPT_PROFILE", "general")
+    monkeypatch.setenv("OLLAMA_MODEL", "gpt-oss:120b-cloud")
+    monkeypatch.setenv("LMSTUDIO_BASE_URL", "https://lm.example.com/v1")
+    settings = resolved_settings()
+    assert settings.for_call("standard", provider="ollama").profile == "default"
+    assert settings.for_call("standard", provider="lmstudio").profile == "default"
+
+
+@pytest.mark.parametrize("provider", ["openrouter", "anthropic", "openai"])
+def test_local_profile_leaves_cloud_providers_alone(
+    monkeypatch: pytest.MonkeyPatch, provider: str
+) -> None:
+    monkeypatch.setenv("PROMPT_LOCAL_PROFILE", "general")
+    monkeypatch.setenv("PROMPT_PRO_PROFILE", "mine")
+    settings = resolved_settings()
+    assert not settings.uses_local_profile(provider)
+    assert settings.for_call("standard", provider=provider).profile == "default"
+    assert settings.for_call("pro", provider=provider).profile == "mine"
+    # An unknown name is left to make_provider(): nothing changes here.
+    assert not settings.uses_local_profile("nosuch")
+    assert settings.for_call("standard", provider="nosuch").profile == "default"
+
+
+def test_configured_profiles_lists_each_named_profile_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert config.Settings().configured_profiles() == ("default", "general")
+    monkeypatch.setenv("PROMPT_PRO_PROFILE", "mine")
+    monkeypatch.setenv("PROMPT_LOCAL_PROFILE", "default")
+    assert resolved_settings().configured_profiles() == ("default", "mine")
 
 
 # The pro tier on Anthropic or OpenAI directly (#278): that provider's own model, effort and

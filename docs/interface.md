@@ -54,7 +54,7 @@ time.
 | Welcome | Read what setup does and what the usage history keeps, and which `.env` it no longer reads, if one is left |
 | Cloud or local | Say which triggers you will use: cloud (`-i-`, `-iok-`, `-ip-`, `-if-` on OpenRouter), local (`-il-` on Ollama, `-ilm-` on LM Studio) or both. Each choice names the providers its triggers run on with your settings (an Ollama on another computer counts as cloud). Local saves `PROMPT_LOCAL_ONLY=true`, so the cloud triggers paste a refusal instead of sending the draft; the step names them before you press Next. Cloud or both remove `PROMPT_LOCAL_ONLY` again |
 | API keys | Paste each key the triggers need (hidden); the step names the triggers each key is for, and after local says that none is needed |
-| Profile | Pick the default profile; each line says how it rewrites |
+| Profile | Pick the profile; each line says how it rewrites. After cloud or both it sets `PROMPT_PROFILE`, for the cloud triggers; after local it sets `PROMPT_LOCAL_PROFILE` (preselected: its current value, `general` by default), which `-il-` and `-ilm-` follow. The step names the triggers it is for. An empty `PROMPT_LOCAL_PROFILE` (it follows `PROMPT_PROFILE`) stays empty when you keep the profile it gives |
 | Output | Paste (the rewrite replaces the trigger) or clipboard (`PROMPT_OUTPUT`: the rewrite waits on the clipboard; see [Output](usage.md#output-paste-or-clipboard)) |
 | Espanso | See the match folder and each file in words (not deployed yet, up to date, you edited it), then deploy them; a file you edited is kept |
 | Test | Run `improve` against a stub on `127.0.0.1` on the path your triggers take: `-i-`'s for cloud, the first trigger that stays on this computer for local (`-il-`'s on Ollama), both for both; no provider is called, and with no local trigger nothing runs |
@@ -201,11 +201,11 @@ The two lines are not settings: the cursor skips them.
 
 The settings few people change (base URLs, token caps, efforts, temperatures, endpoint pins,
 the profile overrides and the like) sit behind the **Advanced** fold, the list's last line
-(`▸ Advanced: 29 more settings`). Enter or Space on it shows them below it, each under its
+(`▸ Advanced: 30 more settings`). Enter or Space on it shows them below it, each under its
 group, and again hides them; the fold stays open or closed while the interface runs (a save, a
 reload or another tab keeps it) and starts closed. With the fold closed, the list fits two
 screens of an 80x24 terminal when the tab opens. The count on the right says how many
-settings are shown (`19 of 48 settings`, or `48 settings` with the fold open).
+settings are shown (`19 of 49 settings`, or `49 settings` with the fold open).
 
 Each setting's row has a dot, the name, the value and where the value comes
 from (`config.toml`, `secrets.toml`, `.env`, `environment` or `default`):
@@ -237,7 +237,7 @@ The list has the focus when the tab opens. Its keys:
 | Space | Switch a true/false setting, saved at once. On the fold line, show or hide the advanced settings |
 | Enter | On the fold line, show or hide the advanced settings. Elsewhere: switch a true/false setting; pick from a list (the current value and the default marked `(current)` and `(default)`); type a value (prefilled, the persona too), checked as the CLI reads it: a rejected value or one that looks like a key stays in the dialog with the reason, and nothing is saved. Both dialogs have a **Use default** button, the same as `u`. On a key's row, the Set key dialog |
 | `u` | Back to the default (`config unset`). On a key's row, the Remove key dialog; on the fold line, nothing. Only while the list has the focus |
-| `/` | Filter by name or group. The filter searches all 48 settings, the advanced ones too, whether the fold is open or not, and shows the count as `N of 48`; the fold line and the two Triggers lines are hidden while it holds text. Escape clears it and goes back to the list, the fold as it was |
+| `/` | Filter by name or group. The filter searches all 49 settings, the advanced ones too, whether the fold is open or not, and shows the count as `N of 49`; the fold line and the two Triggers lines are hidden while it holds text. Escape clears it and goes back to the list, the fold as it was |
 
 Every change is saved in `config.toml` as `promptmend config set` saves it (keys in the secrets
 file), and shows and logs its command (`$ promptmend config set PROMPT_OUTPUT clipboard`,
@@ -260,8 +260,9 @@ result before a trigger pastes one.
 
 1. Type the draft.
 2. Pick the provider, the profile, the tier and where it runs (Real provider or Dry run).
-   The profile starts at "as configured", which uses `PROMPT_PROFILE` (or `PROMPT_PRO_PROFILE`,
-   if set, on the pro tier) exactly as a trigger does. A long profile name is cut in the
+   The profile starts at "as configured", which uses `PROMPT_PROFILE` (`PROMPT_LOCAL_PROFILE`,
+   if set, on Ollama or LM Studio; `PROMPT_PRO_PROFILE`, if set, on the pro tier) exactly as a
+   trigger does. A long profile name is cut in the
    closed picker; its list and the Send dialog show it whole.
 3. Press Run. One run at a time.
 

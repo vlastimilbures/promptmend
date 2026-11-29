@@ -1443,6 +1443,29 @@ def test_profiles_check(monkeypatch: pytest.MonkeyPatch) -> None:
     assert {"name": "general", "status": "shadowed"} in check.data["user"]
 
 
+# PROMPT_LOCAL_PROFILE (#404) is checked as PROMPT_PROFILE is, and doctor --json carries it as
+# the profiles check's new key local_profile (schema_version stays 1).
+def test_profiles_check_reads_the_local_profile() -> None:
+    check = doctor._profiles_check(Settings())
+    assert (check.status, check.data["local_profile"]) == ("ok", "general")
+    assert doctor.DATA_KEYS["profiles"] == ("profile", "pro_profile", "user", "local_profile")
+    bad = doctor._profiles_check(Settings(local_profile="nosuch"))
+    assert bad.status == "fail"
+    assert bad.message.startswith("Unknown profile: 'nosuch'")
+    assert bad.data["local_profile"] == "nosuch"
+    assert doctor._profiles_check(Settings(local_profile="")).status == "ok"
+
+
+# The persona check reads PROMPT_LOCAL_PROFILE too: a local profile that sends the persona
+# flags it (an Ollama cloud model or a remote server passes it on).
+def test_persona_check_reads_the_local_profile() -> None:
+    address = "jane.doe" + "@" + "example.com"
+    plain = Settings(persona=f"Mail {address}", profile="general", local_profile="general")
+    assert doctor._persona_check(plain).status == "info"
+    local = Settings(persona=f"Mail {address}", profile="general", local_profile="default")
+    assert doctor._persona_check(local).status == "warn"
+
+
 def test_a_check_that_raises_is_reported(
     no_clipboard: None, espanso: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
