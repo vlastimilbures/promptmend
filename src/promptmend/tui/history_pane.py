@@ -82,7 +82,7 @@ class HistoryPane(Pane):
             "Tok out",
             "Cost",
         )
-        self.query_one("#runs", DataTable).add_columns(*usage.LAST_COLUMNS)
+        self.query_one("#runs", DataTable).add_columns(*usage.TAB_COLUMNS)
 
     def show(self, state: State) -> None:
         self.query_one("#disclosure", Static).update("\n".join(usage.disclosure(state.settings)))
@@ -95,7 +95,8 @@ class HistoryPane(Pane):
             note = "Reading the usage history…" if state.failed is None else "Not read."
         elif not note and not state.stats:
             note = "No usage recorded yet."
-        note = "\n".join(filter(None, (note, stats_failed, runs_error)))
+        unreadable = usage.unreadable_note(state.stats_unreadable) if state.full else ""
+        note = "\n".join(filter(None, (note, unreadable, stats_failed, runs_error)))
         self.query_one("#stats-note", Static).update(note)
 
     def _show_stats(self, stats: list[history.StatsRow]) -> str | None:
@@ -124,17 +125,17 @@ class HistoryPane(Pane):
         return None
 
     def _show_runs(self, runs: list[history.LastRun]) -> str | None:
-        """Fill the Last runs table (`history last`'s cells, the time without the year);
-        the error line to show when that fails, so a failure here never stops the tab from
-        being painted and its buttons gated, nor the tabs painted after it."""
+        """Fill the Last runs table (usage.tab_rows(): `history last`'s cells without the
+        provider, fitted to 80 columns); the error line to show when that fails, so a failure
+        here never stops the tab from being painted and its buttons gated, nor the tabs
+        painted after it."""
         table = self.query_one("#runs", DataTable)
         table.clear()
         try:
-            for run in runs:
-                cells = usage.last_cells(run, compact=True)
+            for cells in usage.tab_rows(runs):
                 table.add_row(
                     *(
-                        Text(cell, justify="right" if i == usage.LAST_LATENCY else "left")
+                        Text(cell, justify="right" if i == usage.TAB_LATENCY else "left")
                         for i, cell in enumerate(cells)
                     )
                 )
@@ -207,11 +208,11 @@ class HistoryPane(Pane):
     def _ask_prune(self, values: dict[str, str] | None) -> None:
         if values is None:
             return
-        found = usage.AGE.fullmatch(values["days"].strip())
+        found = usage.whole_number(values["days"], "d")
         if found is None:
             self.report("error: enter a number of days, e.g. 30", error=True)
             return
-        days = int(found.group(1))
+        days = found
         cutoff = history.HistoryStore.cutoff(timedelta(days=days))[:16].replace("T", " ")
 
         def prune() -> str:

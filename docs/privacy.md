@@ -391,7 +391,8 @@ file of its own; doctor adds them up. A data folder that takes no new file at al
 disk, missing permissions) loses the count; doctor reports such a folder when it can see that
 it is not writable. `promptmend history reset` deletes the spool and these files too, and the
 `history.lost.<pid>.tmp` and `history.spool.<pid>.tmp` files a write killed halfway leaves
-behind; `promptmend stats`, `history last`, `history export` and `doctor` delete those once
+behind, and the stale-lock claim and moved-aside locks a killed process left
+([Files and folders](configuration.md#files-and-folders)); `promptmend stats`, `history last`, `history export` and `doctor` delete those once
 they are a minute old. Only a
 disk the operating system itself stalls (a hung network drive) can hold a write up longer.
 

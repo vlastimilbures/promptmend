@@ -98,6 +98,17 @@ _STORED_TIME = "%Y-%m-%dT%H:%M:%S.%fZ"
 _COUNT = re.compile(r"[0-9]{1,6}")
 
 
+def whole_number(text: str, unit: str = "") -> int | None:
+    """``text`` (stripped) as a whole number of up to six ASCII digits, optionally followed
+    by ``unit`` (`30d`); None otherwise. ASCII only: int(), str.isdigit() and \\d also take
+    other scripts' digits (fullwidth, Arabic-Indic). `history last -n` and `history prune
+    --older-than` (and the History tab's prune form) read their numbers through it."""
+    text = text.strip()
+    if unit:
+        text = text.removesuffix(unit)
+    return int(text) if _COUNT.fullmatch(text) else None
+
+
 def local_zone() -> tzinfo | None:
     """The zone `history last` and the History tab show times in: None, this machine's own.
     Tests pin it."""
@@ -115,21 +126,21 @@ def _stand_in(value: object) -> str:
 
 
 def local_time(utc: object, *, short: bool = False) -> str:
-    """A stored UTC time (``occurred_at_utc``) in local time, to the second (``short``:
-    month-day only). Never raises: a value of another shape is its _stand_in()."""
+    """A stored UTC time (``occurred_at_utc``) in local time, to the second (``short``, the
+    History tab: month-day and minute, #455). Never raises: a value of another shape is its
+    _stand_in()."""
     try:
         if not isinstance(utc, str):
             raise TypeError("not a time")
         when = datetime.strptime(utc, _STORED_TIME).replace(tzinfo=UTC)
-        shape = "%m-%d %H:%M:%S" if short else "%Y-%m-%d %H:%M:%S"
+        shape = "%m-%d %H:%M" if short else "%Y-%m-%d %H:%M:%S"
         return when.astimezone(local_zone()).strftime(shape)
     except (ValueError, TypeError, OverflowError, OSError):
         return _stand_in(utc)
 
 
-# The longest latency (ms, about 11.5 days) and identifier shown as they are; history.py
-# keeps a model id to 200 characters and the other identifiers shorter.
-_LATENCY_MAX = 1e9
+# The longest identifier shown as it is; history.py keeps a model id to 200 characters and
+# the other identifiers shorter. A latency is shown as it is up to history.LATENCY_MAX_MS.
 _WORD_MAX = 200
 
 
@@ -137,7 +148,7 @@ def _latency(value: object) -> str:
     if (
         isinstance(value, int | float)
         and not isinstance(value, bool)
-        and 0 <= value <= _LATENCY_MAX
+        and 0 <= value <= history.LATENCY_MAX_MS
     ):
         return ms(value)
     return "-" if value is None else _stand_in(value)
@@ -162,7 +173,12 @@ def last_cells(run: history.LastRun, *, compact: bool = False) -> tuple[str, ...
     """One run's cells, in LAST_COLUMNS' order; a missing value is `-`. Never raises:
     history.py validates what it writes, but a row edited by another tool shows as a
     stand-in instead of hiding the other runs. ``compact`` (the History tab): the time
-    without the year, and `(none)` for a direct call, as the tab's stats table says."""
+    without the year or the seconds, `(none)` for a direct call, as the tab's stats table
+    says, and the model's last path segment (`gemini-3.5-flash-lite`), checked as a whole
+    model id is (the whole id when that segment is empty, `vendor/`)."""
+    model = run.requested_model
+    if compact and isinstance(model, str):
+        model = model.rsplit("/", 1)[-1] or model
     return (
         local_time(run.occurred_at_utc, short=compact),
         _word(run.trigger_id, "(none)" if compact else NO_TRIGGER),
@@ -170,8 +186,56 @@ def last_cells(run: history.LastRun, *, compact: bool = False) -> tuple[str, ...
         _word(run.error_kind),
         _latency(run.latency_ms),
         _word(run.provider),
-        _word(run.requested_model),
+        _word(model),
     )
+
+
+# The History tab's "Last runs" (#455): LAST_COLUMNS without the provider, in TAB_WIDTH cells,
+# so the table fits an 80-column terminal with no sideways scroll; `history last` has it all.
+TAB_COLUMNS = tuple(c for c in LAST_COLUMNS if c != "Provider")
+TAB_LATENCY = TAB_COLUMNS.index("ms")
+# The table's width in an 80-column terminal (the tab's border and scroll bar take 4).
+TAB_WIDTH = 76
+# The most cells each column before the model shows, cut with an ellipsis past it, so the
+# model keeps at least 16 cells and the default one (`gemini-3.5-flash-lite`) is whole beside
+# the usual outcomes and error kinds. Cut there: the outcomes validation_failed,
+# clipboard_failed, concealed_refused and unexpected_error, the error kind invalid_header,
+# and a long stand-in (tests/test_tui.py pins the list). DataTable pads each cell by one on
+# both sides.
+_TAB_CAPS = (11, 7, 12, 12, 6)
+_TAB_PADDING = 2
+
+
+def _cut(cell: str, width: int) -> str:
+    """``cell`` in at most ``width`` terminal cells (a wide character takes two), cut with
+    an ellipsis."""
+    from rich.cells import cell_len  # only the interface calls tab_rows()
+
+    if cell_len(cell) <= width:
+        return cell
+    while cell and cell_len(cell) > width - 1:
+        cell = cell[:-1]
+    return cell + "…"
+
+
+def tab_rows(runs: list[history.LastRun]) -> list[tuple[str, ...]]:
+    """The History tab's "Last runs" rows, in TAB_COLUMNS' order: last_cells(compact=True)
+    without the provider, each column before the model at most its _TAB_CAPS, and the model
+    in what is left of TAB_WIDTH, cut with an ellipsis; measured in terminal cells."""
+    from rich.cells import cell_len  # only the interface calls it
+
+    provider = LAST_COLUMNS.index("Provider")
+    rows = [
+        tuple(c for i, c in enumerate(last_cells(run, compact=True)) if i != provider)
+        for run in runs
+    ]
+    widths = [
+        min(cap, max(cell_len(row[i]) for row in [TAB_COLUMNS, *rows]))
+        for i, cap in enumerate(_TAB_CAPS)
+    ]
+    model = TAB_WIDTH - sum(w + _TAB_PADDING for w in widths) - _TAB_PADDING
+    widths.append(model)
+    return [tuple(_cut(cell, w) for cell, w in zip(row, widths, strict=True)) for row in rows]
 
 
 def last_lines(runs: list[history.LastRun]) -> list[str]:
@@ -211,6 +275,15 @@ def _row_text(row: history.StatsRow) -> list[str]:
     ]
 
 
+def unreadable_note(count: int) -> str:
+    """The line `stats` and the History tab show for the operations stats left out
+    (history.HistoryStore.stored_stats()); empty with none. `history last` shows such a
+    record as a stand-in."""
+    if not count:
+        return ""
+    return f"{count} record(s) could not be read and are not counted (edited by another tool?)."
+
+
 def _row_json(row: history.StatsRow) -> dict[str, Any]:
     data = dataclasses.asdict(row)
     for key in ("reported", "estimated"):
@@ -240,7 +313,8 @@ def stats(
         )
     layers, settings = settings_service.load_layers()
     common.show_findings(layers)
-    rows = store(settings).stats(by)
+    found = store(settings).stored_stats(by)
+    rows = found.rows
     if as_json:
         common.json_dump(
             {
@@ -253,6 +327,7 @@ def stats(
                     "retention_days": settings.history_retention_days,
                 },
                 "rows": [_row_json(row) for row in rows],
+                "unreadable_operations": found.unreadable_operations,
             }
         )
         return
@@ -265,13 +340,16 @@ def stats(
     else:
         typer.echo(summary(settings))
     typer.echo("")
+    note = unreadable_note(found.unreadable_operations)
     if not rows:
         typer.echo("No usage recorded yet.")
-        return
-    typer.echo(f"By {by}, most recent first:")
-    for row in rows:
-        for line in _row_text(row):
-            typer.echo(line)
+    else:
+        typer.echo(f"By {by}, most recent first:")
+        for row in rows:
+            for line in _row_text(row):
+                typer.echo(line)
+    if note:
+        typer.echo(note)
 
 
 @history_app.command("last", short_help="The newest runs, one line each.")
@@ -285,8 +363,7 @@ def history_last(
     """The newest runs first, one line each: when (local time), trigger, outcome, error kind,
     latency, provider and model. After a retry, the provider, model and error kind are the
     last request's. --json gives the times in UTC, as stored."""
-    found = _COUNT.fullmatch(count.strip())
-    n = int(found.group(0)) if found else 0
+    n = whole_number(count) or 0
     if not 1 <= n <= LAST_MAX:
         raise typer.BadParameter(
             f"-n must be a whole number from 1 to {LAST_MAX}, got {safe_repr(count)}"
@@ -348,9 +425,6 @@ def history_export(
     typer.echo(f"Exported {count} call(s) to {path}")
 
 
-AGE = re.compile(r"(\d{1,6})d?")
-
-
 @history_app.command("prune", short_help="Delete the records older than the given age.")
 @guard
 def history_prune(
@@ -366,12 +440,12 @@ def history_prune(
     PROMPT_HISTORY_RETENTION_DAYS asks first (--yes skips)."""
     age = None
     if older_than is not None:
-        found = AGE.fullmatch(older_than.strip())
-        if found is None:
+        days = whole_number(older_than, "d")
+        if days is None:
             raise typer.BadParameter(
                 f"--older-than must be a number of days, got {safe_repr(older_than)}"
             )
-        age = timedelta(days=int(found.group(1)))
+        age = timedelta(days=days)
     _, settings = settings_service.load_layers()
     if age is not None and age.days < settings.history_retention_days:
         common.confirm(

@@ -45,6 +45,16 @@ CLIPBOARD_FAILED = "clipboard_failed"
 CONCEALED_REFUSED = "concealed_refused"
 # Anything else (the marker says "unexpected error").
 UNEXPECTED_ERROR = "unexpected_error"
+# Every outcome a run records (the History tab's column widths are checked against them).
+OUTCOMES = (
+    OK,
+    ERROR_MARKER,
+    GATE_BLOCKED,
+    VALIDATION_FAILED,
+    CLIPBOARD_FAILED,
+    CONCEALED_REFUSED,
+    UNEXPECTED_ERROR,
+)
 
 
 def attribution(trigger_id: str | None) -> tuple[str, str | None]:

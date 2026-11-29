@@ -97,6 +97,9 @@ UNITS = ("credits", "USD")
 TOKEN_FIELDS = ("input_uncached", "cache_read", "cache_write", "output", "reasoning")
 SERVER_FIELDS = ("server_total_ms", "server_load_ms", "server_input_ms", "server_output_ms")
 GROUP_BY = ("trigger", "provider", "model", "day")
+# The longest latency (ms, about 11.5 days) stats count and `history last` shows as it is; one
+# outside 0..LATENCY_MAX_MS is a row another tool edited.
+LATENCY_MAX_MS = 1e9
 
 # Every column, by table. tests/test_history.py fails when the schema has any other.
 OPERATION_COLUMNS = (
@@ -524,6 +527,14 @@ class StatsRow:
     estimated: Mapping[str, Decimal] = field(default_factory=dict)
     unknown_cost_attempts: int = 0
     not_applicable_attempts: int = 0
+
+
+@dataclass(frozen=True)
+class Stats:
+    """stored_stats(): the rows, and how many operations were left out as unreadable."""
+
+    rows: list[StatsRow]
+    unreadable_operations: int = 0
 
 
 @dataclass(frozen=True)
@@ -962,13 +973,30 @@ class HistoryStore(history_spool.SpoolFiles):
         """Counts, last use, latency percentiles, token sums and costs per group, most
         recently used first. ``trigger`` and ``day`` (UTC) group operations, with their
         latency; ``provider`` and ``model`` (the requested model) group attempts, with theirs,
-        so an operation that made no request (persona, a blocked draft) is not in them."""
+        so an operation that made no request (persona, a blocked draft) is not in them. An
+        operation stored_stats() cannot read is left out (see there)."""
+        return self.stored_stats(group_by).rows
+
+    def stored_stats(self, group_by: str = "trigger") -> Stats:
+        """stats()' rows, and how many operations were left out of them because a value of
+        theirs (or of one of their attempts) is not of a type history.py writes: a row
+        another tool edited, a time stored as a blob, say (#455). Such an operation is left
+        out whole, with its attempts, so every total counts the same operations; `history
+        last` shows it as a stand-in instead."""
         from decimal import Decimal
 
         if group_by not in GROUP_BY:
             raise ValueError(f"group_by must be one of {', '.join(GROUP_BY)}")
         self.replay()
         ops, attempts = self._read_all()
+        unreadable = {op_id for op_id, op in ops.items() if not _readable_operation(op)}
+        unreadable.update(
+            at["operation_id"]
+            for at in attempts
+            if at["operation_id"] in ops and not _readable_attempt(at)
+        )
+        ops = {op_id: op for op_id, op in ops.items() if op_id not in unreadable}
+        attempts = [at for at in attempts if at["operation_id"] in ops]
         by_op: dict[str, list[dict[str, Any]]] = {}
         for at in attempts:
             by_op.setdefault(at["operation_id"], []).append(at)
@@ -1022,7 +1050,8 @@ class HistoryStore(history_spool.SpoolFiles):
                     ),
                 )
             )
-        return sorted(rows, key=lambda row: row.last_used_utc, reverse=True)
+        rows.sort(key=lambda row: row.last_used_utc, reverse=True)
+        return Stats(rows, len(unreadable))
 
     def export(self, out: IO[str], fmt: Literal["csv", "json"] = "json") -> int:
         """Write every record to ``out``, metadata only: JSON as {"schema_version",
@@ -1102,7 +1131,8 @@ class HistoryStore(history_spool.SpoolFiles):
 
     def reset(self) -> None:
         """Delete every record (spooled ones too), compact the file and clear the lost-write
-        marker, the drop files and the temp files a killed write left. Rows are deleted
+        marker, the drop files, the temp files a killed write left and the stale-lock claim
+        and moved-aside locks a killed breaker left (#455). Rows are deleted
         rather than the file, so a writer holding it open (or Windows, which cannot delete an
         open file) does not stop it."""
         if self.path.is_file():
@@ -1130,6 +1160,7 @@ class HistoryStore(history_spool.SpoolFiles):
                     drop.unlink(missing_ok=True)
                 # Under the lock, where every write makes its temp file: any one is left over.
                 self._sweep_temp()
+                self._clear_lock_leftovers()
         except (OSError, TimeoutError) as exc:
             raise HistoryError(f"cannot clear {self.spool_path} or {self.lost_path}") from exc
 
@@ -1217,6 +1248,65 @@ def _error_kind(exc: Exception) -> str:
     if "readonly" in text or "read-only" in text:
         return "read-only"
     return "unreadable"
+
+
+def _is_latency(value: object) -> bool:
+    """A latency stats can use: None, or a number (not a bool) from 0 to LATENCY_MAX_MS, the
+    range `history last` shows as it is (so never inf or NaN, which JSON cannot carry)."""
+    if value is None:
+        return True
+    return (
+        isinstance(value, int | float)
+        and not isinstance(value, bool)
+        and 0 <= value <= LATENCY_MAX_MS
+    )
+
+
+def _is_count(value: object) -> bool:
+    """A token count as history.py writes it: a whole number (not a bool) or None."""
+    return value is None or (isinstance(value, int) and not isinstance(value, bool))
+
+
+def _is_text(value: object) -> bool:
+    return value is None or isinstance(value, str)
+
+
+def _is_cost(value: object, unit: object) -> bool:
+    """A cost as history.py writes it: none, or finite decimal text with one of UNITS (the
+    schema's CHECK holds the unit there, but a tool can switch the checks off)."""
+    from decimal import Decimal, InvalidOperation
+
+    if value is None:
+        return True
+    if not isinstance(value, str) or unit not in UNITS:
+        return False
+    try:
+        return Decimal(value).is_finite()
+    except InvalidOperation:
+        return False
+
+
+def _readable_operation(op: Mapping[str, Any]) -> bool:
+    """Whether stats can use an operation: its time is text (a group's last use, a day's
+    key) and its trigger and latency are of the types history.py writes."""
+    return (
+        isinstance(op["occurred_at_utc"], str)
+        and _is_text(op["trigger_id"])
+        and _is_latency(op["latency_ms"])
+    )
+
+
+def _readable_attempt(at: Mapping[str, Any]) -> bool:
+    """Whether stats can use an attempt: its group keys, latency, tokens and costs are of
+    the types history.py writes."""
+    return (
+        _is_text(at["provider"])
+        and _is_text(at["requested_model"])
+        and _is_latency(at["latency_ms"])
+        and all(_is_count(at[name]) for name in TOKEN_FIELDS)
+        and _is_cost(at["charged_amount"], at["charged_unit"])
+        and _is_cost(at["estimated_amount"], at["estimated_unit"])
+    )
 
 
 def _percentile(values: list[float], pct: int) -> float | None:

@@ -3652,6 +3652,10 @@ def test_history_stats_export_prune_reset(
         await press(app, pilot, "#prune")
         await fill(app, pilot, days="soon")
         assert "number of days" in history_pane.last_message
+        # Arabic-Indic twelve: ASCII digits only, as `history prune --older-than` (#455).
+        await press(app, pilot, "#prune")
+        await fill(app, pilot, days=chr(0x0661) + chr(0x0662))
+        assert "number of days" in history_pane.last_message
         await press(app, pilot, "#prune")
         await fill(app, pilot, days="30")
         await press(app, pilot, "#confirm")
@@ -3737,8 +3741,10 @@ def test_history_last_runs_table(
     size: tuple[int, int],
 ) -> None:
     """#400: under the stats, the newest LAST_RUNS runs as `history last` lists them (local
-    time, here without the year); the buttons below stay reachable by Tab at 80x24 and
-    70x24, the pane scrolling to the focused one; Reset empties the table."""
+    time, here without the year or the seconds); the buttons below stay reachable by Tab at
+    80x24 and 70x24, the pane scrolling to the focused one; Reset empties the table. #455:
+    at 80 columns the table fits with no sideways scroll: no provider column, the model's
+    last path segment, whole with the default model."""
     from textual.widgets import DataTable
 
     from promptmend.commands import usage
@@ -3747,7 +3753,7 @@ def test_history_last_runs_table(
     _plus_two(monkeypatch)
     _seed_runs(seed_history, LAST_RUNS + 2)
     stored = history.HistoryStore(history.history_path()).last(LAST_RUNS)
-    expected = [usage.last_cells(run, compact=True) for run in stored]
+    expected = usage.tab_rows(stored)
 
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
         await pilot.press("5")
@@ -3758,22 +3764,27 @@ def test_history_last_runs_table(
         assert rows == expected
         assert len(rows) == LAST_RUNS
         assert rows[0] == (
-            "11-28 11:00:06",
+            "11-28 11:00",
             "-i-",
             "error_marker",
             "non_2xx",
             "1006",
-            "openrouter",
-            "google/gemini-3.5-flash-lite",
+            "gemini-3.5-flash-lite",
         )
-        assert [str(c.label) for c in table.columns.values()] == list(usage.LAST_COLUMNS)
-        # Every column but the model is whole at 80 and at 70 columns; only the model is cut
-        # (docs/interface.md says so: this notices when it fits and the sentence is stale).
+        assert [str(c.label) for c in table.columns.values()] == [
+            "Local time",
+            "Trigger",
+            "Outcome",
+            "Error",
+            "ms",
+            "Model",
+        ]
         widths = [column.get_render_width(table) for column in table.columns.values()]
         assert table.virtual_size.width == sum(widths)
-        assert widths[0] == len("11-28 11:00:06") + 2  # the short time, with its padding
-        assert sum(widths[:-1]) <= table.size.width
-        assert sum(widths) > table.size.width
+        assert widths[0] == len("11-28 11:00") + 2  # the short time, with its padding
+        if size[0] == 80:
+            assert table.size.width == usage.TAB_WIDTH
+            assert sum(widths) <= table.size.width  # no sideways scroll
         # Tab to the last button and press it: the pane scrolls it on screen.
         await _tab_to(app, pilot, "reset")
         await pilot.press("enter")
@@ -3802,7 +3813,8 @@ def test_history_last_runs_wait_for_the_full_state(
         assert "Reading the usage history" in _rendered(pane(app, "history"), "#stats-note")
         blocked.release.set()
         await settle(pilot)
-        assert [row[0] for row in _runs(app)] == ["11-28 11:00:01", "11-28 11:00:00"]
+        assert [row[0] for row in _runs(app)] == ["11-28 11:00", "11-28 11:00"]
+        assert [row[4] for row in _runs(app)] == ["1001", "1000"]  # newest first
 
     drive(scenario, settled=False, loader=blocked)
 
@@ -3860,16 +3872,22 @@ def test_odd_stored_rows_never_break_the_history_tab(
         await pilot.press("5")
         await settle(pilot)
         rows = _runs(app)
+        # A long stand-in is cut to the column's width (#455); `history last` shows it whole.
         assert [row[0] for row in rows] == [
             "?",
-            "'9999-12-31T23:59:59.999999Z'",
-            "'2027-01-01 00:00:00'",
-            "12-01 02:00:00",
-            "11-28 11:00:00",
+            "'9999-12-3…",
+            "'2027-01-0…",
+            "12-01 02:00",
+            "11-28 11:00",
         ]
         assert rows[3][1] == "(none)"
         assert rows[3][4] == "'soon'"
-        assert rows[4][-1] == "google/gemini-3.5-flash-lite"
+        assert rows[4][-1] == "gemini-3.5-flash-lite"
+        # The blob time and the text latency are left out of the stats and counted (#455).
+        note = _rendered(pane(app, "history"), "#stats-note")
+        assert note.strip() == (
+            "2 record(s) could not be read and are not counted (edited by another tool?)."
+        )
         reset = await _tab_to(app, pilot, "reset")
         assert not reset.disabled
         await pilot.press("6")
@@ -3887,9 +3905,10 @@ def test_odd_stored_rows_never_break_the_history_tab(
 def test_a_single_blob_row_never_breaks_the_stats_table(
     espanso: FakeRunner, when: object, trigger: object
 ) -> None:
-    """Review of #400: on a history of one hand-edited row, stats() returns a key or a last
-    use that is not text; the stats table says it cannot be shown, in one line, and the tab
-    is still painted, gated and reachable."""
+    """Review of #400: a history of one hand-edited row whose key or last use is not text.
+    Since #455 the stats leave it out and the note counts it, as `stats` does (it was an
+    `error: the stats cannot be shown (TypeError)` line); the tab is still painted, gated and
+    reachable, and the runs table still lists the row."""
     import sqlite3
 
     store = history.HistoryStore(history.history_path())
@@ -3912,7 +3931,11 @@ def test_a_single_blob_row_never_breaks_the_stats_table(
         history_tab = pane(app, "history")
         assert history_tab.query_one("#stats", DataTable).row_count == 0
         note = _rendered(history_tab, "#stats-note")
-        assert "error: the stats cannot be shown (TypeError)" in note
+        assert "error" not in note
+        assert note.splitlines() == [
+            "No usage recorded yet.",
+            "1 record(s) could not be read and are not counted (edited by another tool?).",
+        ]
         assert len(_runs(app)) == 1
         reset = await _tab_to(app, pilot, "reset")
         assert not reset.disabled
@@ -3950,6 +3973,104 @@ def test_a_failure_drawing_the_runs_is_one_line(
     drive(scenario)
 
 
+def test_the_last_runs_rows_always_fit_the_table_width() -> None:
+    """#455: whatever is stored (the longest outcome and error kind, stand-ins, a long or
+    key-like model), the tab's cells take at most usage.TAB_WIDTH cells, padding included;
+    the model is its last path segment, checked for a key as a whole model id is."""
+    from rich.cells import cell_len
+
+    from promptmend.commands import usage
+
+    key = "sk-or-v1-" + "ab12" * 16
+
+    def run(**changes: Any) -> history.LastRun:
+        values: dict[str, Any] = {
+            "occurred_at_utc": "2026-11-28T09:00:00.000000Z",
+            "origin": "direct",
+            "trigger_id": "-iok-",
+            "kind": "improve",
+            "profile_id": None,
+            "outcome": "clipboard_failed",
+            "latency_ms": 120000.0,
+            "attempts": 1,
+            "provider": "openrouter",
+            "requested_model": "hf.co/" + "x" * 150,
+            "error_kind": "invalid_header",
+        }
+        return history.LastRun(**{**values, **changes})
+
+    runs = [
+        run(),
+        run(trigger_id="x" * 60, outcome="o" * 60, error_kind=b"\x00e" * 40, latency_ms=1e300),
+        run(requested_model=f"vendor/{key}"),
+        run(requested_model="qwen3:8b", occurred_at_utc=b"\x00"),
+        # Wide characters take two cells each (#455 review).
+        run(requested_model="模型" * 30, outcome="結果" * 10),
+        run(requested_model="vendor/"),  # no last segment: the whole id, not `-`
+    ]
+    rows = usage.tab_rows(runs)
+    widths = [
+        max(cell_len(cell) for cell in column)
+        for column in zip(usage.TAB_COLUMNS, *rows, strict=True)
+    ]
+    assert sum(w + 2 for w in widths) <= usage.TAB_WIDTH
+    assert widths[-1] >= 16  # the model keeps room
+    assert rows[4][-1].startswith("模型")
+    assert rows[4][-1].endswith("…")
+    assert cell_len(rows[4][-1]) <= widths[-1]
+    assert rows[4][2].endswith("…")
+    assert rows[5][-1] == "vendor/"
+    assert rows[0][2:4] == ("clipboard_f…", "invalid_hea…")
+    assert rows[0][-1].startswith("x")
+    assert rows[0][-1].endswith("…")
+    assert key not in "".join(rows[2])
+    assert rows[2][-1].startswith("<redacted")
+    assert rows[3][0] == "?"
+    assert rows[3][-1] == "qwen3:8b"
+    assert usage.tab_rows([]) == []
+
+
+def test_the_last_runs_caps_cut_only_the_outcomes_usage_names() -> None:
+    """#455 review: the outcome and error columns cannot take the longest recorded values
+    and keep the default model whole in 76 cells, so they are cut; usage.py's comment and
+    docs/interface.md name the ones cut. This fails when that list goes stale."""
+    from promptmend import recorder
+    from promptmend.commands import usage
+
+    def run(outcome: str, error_kind: str | None) -> history.LastRun:
+        return history.LastRun(
+            "2026-11-28T09:00:00.000000Z",
+            "espanso_managed",
+            "-i-",
+            "improve",
+            "default",
+            outcome,
+            1000.0,
+            1,
+            "openrouter",
+            "google/gemini-3.5-flash-lite",
+            error_kind,
+        )
+
+    # The default model stays whole beside the usual outcomes and error kinds...
+    for outcome, error in (("ok", None), ("error_marker", "non_2xx"), ("gate_blocked", None)):
+        assert usage.tab_rows([run(outcome, error)])[0][-1] == "gemini-3.5-flash-lite"
+    # ...and these are the ones cut there (each on its own row: the widest column wins).
+    cut_outcomes = {o for o in recorder.OUTCOMES if usage.tab_rows([run(o, None)])[0][2] != o}
+    assert cut_outcomes == {
+        "validation_failed",
+        "clipboard_failed",
+        "concealed_refused",
+        "unexpected_error",
+    }
+    cut_errors = {e for e in history.ERROR_KINDS if usage.tab_rows([run("ok", e)])[0][3] != e}
+    assert cut_errors == {"invalid_header"}
+    # Widening the two columns to hold them all would cut the default model.
+    longest = max(map(len, recorder.OUTCOMES)) + 2 + max(map(len, history.ERROR_KINDS)) + 2
+    others = len("11-28 11:00") + 2 + len("Trigger") + 2 + len("120000") + 2
+    assert usage.TAB_WIDTH - others - longest - 2 < len("gemini-3.5-flash-lite")
+
+
 def test_cost_badges() -> None:
     row = history.StatsRow(
         "m",
@@ -3981,7 +4102,7 @@ def test_history_unreadable_store(espanso: FakeRunner, monkeypatch: pytest.Monke
     def broken(self: HistoryStore, group_by: str = "trigger") -> None:
         raise history.HistoryError("the database is damaged")
 
-    monkeypatch.setattr(HistoryStore, "stats", broken)
+    monkeypatch.setattr(HistoryStore, "stored_stats", broken)
 
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
         await open_tab(app, pilot, "history")

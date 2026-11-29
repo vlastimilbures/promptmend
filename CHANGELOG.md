@@ -341,6 +341,31 @@ All notable changes to this project are documented here. The format follows
   `--stdin`, which `secrets remove` does not have). The refused save and the `config
   validate` finding (`OPENROUTER_API_KEY in config.toml is a secret; …`) now name both
   commands, and the save adds `until then nothing is saved in config.toml`.
+- `promptmend history reset` now leaves none of the history's own files behind (#455): it
+  also deletes the `history.lost.lock.break` claim a process killed while breaking a stale
+  lock left, and the `history.lost.lock.<32 hex digits>.stale` files 0.27.0 and earlier left
+  when killed at the same point. docs/configuration.md ("Files and folders") now lists every
+  lock, claim and temp file of the history, `config.toml` and `secrets.toml`, what it is and
+  when it goes.
+- `promptmend stats` no longer exits 1 on a record another tool edited (#455), such as a
+  time stored as a blob, a latency stored as text, infinite or negative (which `--json`
+  printed as `Infinity`, not JSON), or a cost with no unit. Such a record is left out of every
+  total, with its requests, and counted in a last line,
+  `N record(s) could not be read and are not counted (edited by another tool?).`, and in
+  the new `--json` key `unreadable_operations` (`schema_version` stays 1). `history last`
+  still lists it as a stand-in. The History tab shows the same line under its stats, where
+  it showed `error: the stats cannot be shown (TypeError)` and an empty table.
+- `promptmend history prune --older-than` takes ASCII digits only (#455), as `history last
+  -n` does: `١٢` or a fullwidth `３` is now a usage error (exit 2), not 12 or 3 days. The
+  History tab's Prune form reads the same way.
+- Interface: the History tab's "Last runs" table fits an 80-column terminal with no sideways
+  scroll (#455; it took 96 cells with the default model). It shows the time to the minute,
+  leaves out the provider column and shows the model as its last path segment
+  (`gemini-3.5-flash-lite`; the whole id when it ends in `/`). A value too long for its
+  column, measured in terminal cells, is cut with `…`, as are the longest outcomes
+  (`validation_failed`, `clipboard_failed`, `concealed_refused`, `unexpected_error`) and
+  the error kind `invalid_header`.
+  `promptmend history last` is unchanged and shows every value whole.
 - A key save can now be refused as stale (#413). When the interface and `secrets set` (or
   setup) saved two keys at the same moment, the later write replaced the file the other had
   just written and that key was lost without a message. A save or removal whose secrets file
