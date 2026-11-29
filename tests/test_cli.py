@@ -117,12 +117,12 @@ def test_cloud_blocked_on_sensitive_content(monkeypatch: pytest.MonkeyPatch, pro
     assert "Blocked cloud call" in result.stdout
 
 
-# ALLOW_CLOUD_OVERRIDE=true lets sensitive content through to the cloud provider.
+# PROMPT_GATE_OVERRIDE=true lets sensitive content through to the cloud provider.
 def test_anthropic_cloud_override_allows_sensitive_content(
     monkeypatch: pytest.MonkeyPatch, stub_provider: StubProvider
 ) -> None:
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
-    monkeypatch.setenv("ALLOW_CLOUD_OVERRIDE", "true")
+    monkeypatch.setenv("PROMPT_GATE_OVERRIDE", "true")
     draft = "customer data 4111 1111 1111 1111"
     result = improve("--provider", "anthropic", "--source", "argument", "--text", draft)
     assert result.stdout == "improved"
@@ -523,7 +523,7 @@ def test_improve_per_call_overrides(stub_provider: StubProvider) -> None:
     assert improve(*args).stdout == "improved"
     _, cfg = stub_provider.built[0]
     assert cfg.openrouter_model == "x/m"
-    assert (cfg.openrouter_provider, cfg.openrouter_reasoning_effort) == ("", "high")
+    assert (cfg.openrouter_endpoint, cfg.openrouter_reasoning_effort) == ("", "high")
     assert cfg.openrouter_max_tokens == 8000
     assert cfg.timeout == cfg.pro_timeout
 
@@ -1041,7 +1041,9 @@ def test_provider_options_refused(
     result = improve("--provider", provider, *args, "--source", "argument", "--text", "d")
     assert result.exit_code == 0
     hint = (
-        "; set ANTHROPIC_EFFORT instead" if provider == "anthropic" and "--effort" in args else ""
+        "; set ANTHROPIC_REASONING_EFFORT instead"
+        if provider == "anthropic" and "--effort" in args
+        else ""
     )
     assert result.stdout == f"[promptmend: {refusal}, not '{provider}'{hint}]"
     assert fake_http.requests == []
@@ -1063,7 +1065,8 @@ def test_provider_options_use_configured_provider(
     monkeypatch.setenv("PROMPT_PRO_PROVIDER", "anthropic")
     result = improve("--tier", "pro", "--effort", "low", "--source", "argument", "--text", "d")
     assert (
-        result.stdout == f"[promptmend: {_EFFORT}, not 'anthropic'; set ANTHROPIC_EFFORT instead]"
+        result.stdout
+        == f"[promptmend: {_EFFORT}, not 'anthropic'; set ANTHROPIC_REASONING_EFFORT instead]"
     )
     assert fake_http.requests == []
 
@@ -1085,7 +1088,7 @@ def test_bare_pro_call_runs_openrouter_pro(
     assert call["url"].startswith(cfg.openrouter_base_url)
     body = call["json"]
     assert body["model"] == cfg.openrouter_pro_model
-    assert body["provider"]["order"] == [cfg.openrouter_pro_provider]
+    assert body["provider"]["order"] == [cfg.openrouter_pro_endpoint]
     assert body["reasoning"] == {"effort": cfg.openrouter_pro_reasoning_effort, "exclude": True}
 
 

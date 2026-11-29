@@ -160,8 +160,14 @@ def read_secret(name: str, *, from_stdin: bool) -> str:
 # --- settings -----------------------------------------------------------------------------
 
 
-def show_findings(layers: ConfigLayers) -> None:
+def show_findings(layers: ConfigLayers, *, warnings: bool = False) -> None:
+    """Every finding on stderr. A ``warning`` (an old setting name that still works) only
+    when ``warnings`` (`config show`): a command run where the environment cannot change (a
+    CI job) is not told on every run; `config validate`, doctor and the interface show them
+    their own way."""
     for finding in layers.findings:
+        if finding.warning and not warnings:
+            continue
         warn(f"{source_label(finding.source)}: {finding.message}")
 
 

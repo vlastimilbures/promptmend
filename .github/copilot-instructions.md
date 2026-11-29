@@ -7,7 +7,7 @@ rules. The invariants below must never be broken:
 - The CLI prints only through `trigger.emit()` (no trailing newline); every failure is a
   `[promptmend: ...]` marker on stdout with exit code 0, never a traceback.
 - Build every provider with `factory.make_provider()`, which wraps any call that can leave the
-  machine in the data-protection gate. The only overrides are `ALLOW_CLOUD_OVERRIDE=true` and
+  machine in the data-protection gate. The only overrides are `PROMPT_GATE_OVERRIDE=true` and
   `--allow-flagged` (one call, soft findings only); never add a code path around the gate.
 - Every Espanso match that runs the CLI sets `force_mode: clipboard`, and every match sets
   `left_word: true`.

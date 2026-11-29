@@ -12,7 +12,7 @@ matches:
   # Rewrites the clipboard draft into the golden template (see prompts-template.yml).
   # This is the live cloud trigger: it runs on OpenRouter, so the clipboard
   # leaves the machine. The CLI's redaction gate blocks sensitive content
-  # unless ALLOW_CLOUD_OVERRIDE=true, but that gate is a heuristic, not a
+  # unless PROMPT_GATE_OVERRIDE=true, but that gate is a heuristic, not a
   # guarantee — only use this trigger where your organisation's policy permits.
   - trigger: "-i-"
     label: "PromptMend: rewrite the clipboard (OpenRouter)"
@@ -57,7 +57,7 @@ matches:
 
   # Same rewrite, but a popup picks the model and its settings for this one call.
   # Built on the pro tier, so "default" in each list means the OPENROUTER_PRO_* setting
-  # (for the model: OPENROUTER_PRO_MODEL with its OPENROUTER_PRO_PROVIDER pin). Its models
+  # (for the model: OPENROUTER_PRO_MODEL with its OPENROUTER_PRO_ENDPOINT pin). Its models
   # are OpenRouter's, so it names OpenRouter whatever PROMPT_PRO_PROVIDER says.
   # Each model carries its OpenRouter endpoint pin as model@endpoint (@auto = OpenRouter's
   # own routing), since one pin only serves one vendor's models. Every field is a fixed
@@ -129,7 +129,7 @@ matches:
 
   # Claude cloud trigger, disabled by default. It sends clipboard content
   # to the Anthropic API. Uncomment only if your organisation's policy permits, and note
-  # that the CLI still blocks sensitive content unless ALLOW_CLOUD_OVERRIDE=true.
+  # that the CLI still blocks sensitive content unless PROMPT_GATE_OVERRIDE=true.
   # - trigger: "-ic-"
   #   label: "PromptMend: rewrite (Anthropic)"
   #   left_word: true
@@ -143,7 +143,7 @@ matches:
 
   # OpenAI cloud trigger, disabled by default. It sends clipboard content
   # to the OpenAI API. Uncomment only if your organisation's policy permits, and note
-  # that the CLI still blocks sensitive content unless ALLOW_CLOUD_OVERRIDE=true.
+  # that the CLI still blocks sensitive content unless PROMPT_GATE_OVERRIDE=true.
   # - trigger: "-io-"
   #   label: "PromptMend: rewrite (OpenAI)"
   #   left_word: true

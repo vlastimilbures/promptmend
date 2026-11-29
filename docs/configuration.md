@@ -5,8 +5,21 @@ what every setting does. You need it to change a model or provider, set your per
 to clipboard output or local-only mode, or find a file. The settings reference at the end is
 the one complete list.
 
+## Start here
+
+Most people change only these. Everything else has a working default.
+
+| What | How | Does |
+|------|-----|------|
+| An API key | `promptmend secrets set OPENROUTER_API_KEY` | The key the cloud triggers need, kept in `secrets.toml` ([API keys](#api-keys), [OpenRouter](#openrouter)) |
+| Your persona | `promptmend config set PROMPT_PERSONA "I am …"` | Your role, which the `default` profile's rewrite opens with unless the draft names another ([Persona](profiles.md#persona)) |
+| Paste or clipboard | `promptmend config set PROMPT_OUTPUT clipboard` | Puts the rewrite on the clipboard instead of pasting it ([General](#general)) |
+| Local only | `promptmend config set PROMPT_LOCAL_ONLY true` | Refuses every provider that can send the draft off this machine ([Privacy and gate](#privacy-and-gate)) |
+| The model | `promptmend config set OPENROUTER_MODEL <slug>` | The model `-i-` runs on OpenRouter ([OpenRouter](#openrouter)) |
+
 ## Contents
 
+- [Start here](#start-here)
 - [Where settings live](#where-settings-live)
 - [Files and folders](#files-and-folders)
 - [Change a setting](#change-a-setting)
@@ -16,6 +29,7 @@ the one complete list.
 - [Proxies](#proxies)
 - [Settings reference](#settings-reference)
 - [Ollama context window](#ollama-context-window)
+- [Renamed settings](#renamed-settings)
 
 ## Where settings live
 
@@ -223,7 +237,7 @@ has no certificate of its own; the server's certificate behind it is checked as 
 |---------|---------|---------|
 | `OPENROUTER_API_KEY` | — | Required for OpenRouter |
 | `OPENROUTER_MODEL` | `google/gemini-3.5-flash-lite` | Model for `-i-`, `-iok-` and the bare CLI's standard tier (see the [benchmark](benchmark.md)) |
-| `OPENROUTER_PROVIDER` | `google-ai-studio/flex` | Pin a serving endpoint; empty = OpenRouter's own routing |
+| `OPENROUTER_ENDPOINT` | `google-ai-studio/flex` | Pin a serving endpoint; empty = OpenRouter's own routing |
 | `OPENROUTER_REASONING_EFFORT` | `minimal` | `none`…`high`; empty omits it (models without the control) |
 | `OPENROUTER_ALLOW_FALLBACKS` | `true` | `false` makes the pin binding |
 | `OPENROUTER_DATA_COLLECTION` | *(empty)* | `deny` routes every OpenRouter call (both tiers) only to endpoints that do not store or train on requests; `allow` permits them; empty sends nothing, so your OpenRouter account setting applies. See [Privacy](privacy.md#data-collection-preference) |
@@ -247,9 +261,9 @@ existed: OpenRouter, `openai/gpt-6-luna` on the `openai` endpoint at effort `low
 
 | Setting | Default | Purpose |
 |---------|---------|---------|
-| `PROMPT_PRO_PROVIDER` | `openrouter` | Which API a pro call that names no provider calls: `openrouter`, `anthropic` or `openai`; empty = `openrouter`. For `-ip-` it applies once the current match file is deployed (`promptmend doctor` warns while an older one still names OpenRouter). Not to be confused with `OPENROUTER_PRO_PROVIDER`, the endpoint pin inside OpenRouter. It sends the draft to that provider, [gated](privacy.md#the-data-protection-gate), and needs its key; `PROMPT_LOCAL_ONLY=true` refuses each of them |
+| `PROMPT_PRO_PROVIDER` | `openrouter` | Which API a pro call that names no provider calls: `openrouter`, `anthropic` or `openai`; empty = `openrouter`. For `-ip-` it applies once the current match file is deployed (`promptmend doctor` warns while an older one still names OpenRouter). It sends the draft to that provider, [gated](privacy.md#the-data-protection-gate), and needs its key; `PROMPT_LOCAL_ONLY=true` refuses each of them |
 | `OPENROUTER_PRO_MODEL` | `openai/gpt-6-luna` | Model for the pro tier on OpenRouter |
-| `OPENROUTER_PRO_PROVIDER` | `openai` | Endpoint pin for the pro tier on OpenRouter |
+| `OPENROUTER_PRO_ENDPOINT` | `openai` | Endpoint pin for the pro tier on OpenRouter |
 | `OPENROUTER_PRO_REASONING_EFFORT` | `low` | Reasoning effort for the pro tier on OpenRouter |
 | `OPENROUTER_PRO_MAX_TOKENS` | *(empty)* | Output cap for the pro tier on OpenRouter, whose reasoning counts against it; empty = `OPENROUTER_MAX_TOKENS` |
 | `PROMPT_PRO_TIMEOUT_SECONDS` | `45` | Time limit for one pro-tier call, retry included, on any provider |
@@ -262,7 +276,7 @@ existed: OpenRouter, `openai/gpt-6-luna` on the `openai` endpoint at effort `low
 | `ANTHROPIC_API_KEY` | — | Required for Anthropic |
 | `ANTHROPIC_MODEL` | `claude-sonnet-5-5` | Model (Claude Sonnet 5.5); `claude-sonnet-5` keeps Claude Sonnet 5 |
 | `ANTHROPIC_MAX_TOKENS` | `8000` | Output cap. Current Claude models think before they answer, and that thinking counts against the cap although its text is never shown, so the cap leaves room for both. Thinking is billed as output: the most one call can cost in output rose from 2,400 to 8,000 tokens (about $0.024 to $0.08 at Claude Sonnet 5.5's $10 per million output tokens), and a long reply may now end on the time-limit marker rather than the output-limit one |
-| `ANTHROPIC_EFFORT` | `low` | `low`, `medium`, `high`, `xhigh` or `max`, sent as `output_config.effort`: how much Claude thinks before it writes the rewrite. Claude Sonnet 5.5 rejects `thinking: disabled`; `low` is the low-latency setting this provider uses, with short or no thinking on a simple draft. Never sent to a model without an effort control: Claude Sonnet 4.5, Haiku 4.5, Opus 4.1, Opus 4, Sonnet 4 and every Claude 3 or 2 model (ids starting `claude-sonnet-4-5`, `claude-haiku-4-5`, `claude-opus-4-1`, `claude-opus-4-0`, `claude-opus-4-2025`, `claude-sonnet-4-0`, `claude-sonnet-4-2025`, `claude-3`, `claude-2`). A level the model does not take (`xhigh` on a 4.6 model, `xhigh` or `max` on Opus 4.5) is sent as set and comes back as HTTP 400. Empty omits it. `--effort` does not set it |
+| `ANTHROPIC_REASONING_EFFORT` | `low` | `low`, `medium`, `high`, `xhigh` or `max`, sent as `output_config.effort`: how much Claude thinks before it writes the rewrite. Claude Sonnet 5.5 rejects `thinking: disabled`; `low` is the low-latency setting this provider uses, with short or no thinking on a simple draft. Never sent to a model without an effort control: Claude Sonnet 4.5, Haiku 4.5, Opus 4.1, Opus 4, Sonnet 4 and every Claude 3 or 2 model (ids starting `claude-sonnet-4-5`, `claude-haiku-4-5`, `claude-opus-4-1`, `claude-opus-4-0`, `claude-opus-4-2025`, `claude-sonnet-4-0`, `claude-sonnet-4-2025`, `claude-3`, `claude-2`). A level the model does not take (`xhigh` on a 4.6 model, `xhigh` or `max` on Opus 4.5) is sent as set and comes back as HTTP 400. Empty omits it. `--effort` does not set it |
 | `ANTHROPIC_TEMPERATURE` | *(empty)* | Sampling temperature for Anthropic; empty sends none, since current Claude models (Opus 4.7, Sonnet 5 and later) return HTTP 400 for a temperature (most for any value, the rest for any but the default). A set value is sent as is, so set it only for a model that accepts one |
 | `ANTHROPIC_BASE_URL` | `https://api.anthropic.com` | API endpoint; must be `https://` |
 
@@ -313,7 +327,7 @@ See [Privacy](privacy.md) for what each one changes.
 | `PROMPT_GATE_LOCAL` | `false` | `true` runs the gate for Ollama / LM Studio on `localhost` too (a local relay to a cloud API, or an `ollama cp` alias of a cloud model) |
 | `PROMPT_EXTRA_PATTERNS` | *(empty)* | Your own `;`-separated regexes for the gate |
 | `PROMPT_GATE_PACKS` | `vn` | Comma-separated pattern packs the gate also scans with (`vn`: Vietnamese ID numbers and labels); empty turns them off and weakens the gate |
-| `ALLOW_CLOUD_OVERRIDE` | `false` | `true` lets flagged drafts reach cloud providers |
+| `PROMPT_GATE_OVERRIDE` | `false` | `true` lets flagged drafts reach cloud providers |
 
 ### Usage history
 
@@ -347,6 +361,38 @@ If rewrites through `--provider ollama` ignore the template, set `OLLAMA_NUM_CTX
 value the model supports. A larger window uses more memory, and changing it reloads the model.
 It applies to models Ollama runs on this machine; a cloud-tagged model uses its own context.
 For LM Studio, set the context length when loading the model.
+
+## Renamed settings
+
+Four settings have new names. The old names still work until 0.30.0.
+
+| Old name | New name | Works until |
+|----------|----------|-------------|
+| `OPENROUTER_PROVIDER` | `OPENROUTER_ENDPOINT` | 0.30.0 |
+| `OPENROUTER_PRO_PROVIDER` | `OPENROUTER_PRO_ENDPOINT` | 0.30.0 |
+| `ANTHROPIC_EFFORT` | `ANTHROPIC_REASONING_EFFORT` | 0.30.0 |
+| `ALLOW_CLOUD_OVERRIDE` | `PROMPT_GATE_OVERRIDE` | 0.30.0 |
+
+What to do:
+
+- **In `config.toml`:** nothing. The next save of the file (by `promptmend config set`, setup
+  or the interface) rewrites an old name to the new one. `promptmend config set` with an old
+  name saves the new one, and `promptmend config unset` with either name removes both.
+- **In a `.env` or a shell profile:** rename it yourself before 0.30.0.
+
+How an old name is read until then:
+
+- `config validate`, `config show`, `doctor` and the interface show a warning that gives the
+  new name. Other commands say nothing, and a trigger takes the old name silently.
+- When both names are in the same place, the new one wins there, even when its value is empty
+  or invalid (which is reported).
+- Between places the usual order holds: an old name in the environment still outranks a new
+  name in `config.toml`. `config set` warns when that happens.
+
+From 0.30.0 an old name in `config.toml` is reported as a name that is no setting and is not
+applied. One in a `.env` or the environment is ignored without a message, so the setting falls
+back to a lower layer or its default. For `ALLOW_CLOUD_OVERRIDE` that means the gate stays
+closed.
 
 ## See also
 

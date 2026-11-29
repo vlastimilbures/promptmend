@@ -119,7 +119,7 @@ def test_trigger_request(stub_provider: StubProvider, trigger: str) -> None:
     assert _profile(prompt) == profile
     if tier == "pro":
         assert cfg.openrouter_model == base.openrouter_pro_model
-        assert cfg.openrouter_provider == base.openrouter_pro_provider
+        assert cfg.openrouter_endpoint == base.openrouter_pro_endpoint
         assert cfg.openrouter_reasoning_effort == base.openrouter_pro_reasoning_effort
         assert cfg.timeout == base.pro_timeout
     else:
@@ -156,9 +156,9 @@ def test_ip_ignores_prompt_provider(
     base = resolved_settings()
     name, cfg, _ = _replay(stub_provider, "-ip-")
     assert name == "openrouter"
-    assert (cfg.openrouter_model, cfg.openrouter_provider) == (
+    assert (cfg.openrouter_model, cfg.openrouter_endpoint) == (
         base.openrouter_pro_model,
-        base.openrouter_pro_provider,
+        base.openrouter_pro_endpoint,
     )
     assert (cfg.openrouter_reasoning_effort, cfg.timeout) == ("low", base.pro_timeout)
 
@@ -197,10 +197,10 @@ def test_if_profile_follows_model(stub_provider: StubProvider, model: str, profi
     if model == "default":
         slug, endpoint = (
             resolved_settings().openrouter_pro_model,
-            resolved_settings().openrouter_pro_provider,
+            resolved_settings().openrouter_pro_endpoint,
         )
     assert cfg.openrouter_model == slug
-    assert cfg.openrouter_provider == ("" if endpoint == "auto" else endpoint)
+    assert cfg.openrouter_endpoint == ("" if endpoint == "auto" else endpoint)
 
 
 # The popup's `default` model keeps the OPENROUTER_PRO_* model and endpoint, whatever they are
@@ -209,10 +209,10 @@ def test_if_default_model_keeps_pro_settings(
     monkeypatch: pytest.MonkeyPatch, stub_provider: StubProvider
 ) -> None:
     monkeypatch.setenv("OPENROUTER_PRO_MODEL", "vendor/custom-model")
-    monkeypatch.setenv("OPENROUTER_PRO_PROVIDER", "custom-endpoint")
+    monkeypatch.setenv("OPENROUTER_PRO_ENDPOINT", "custom-endpoint")
     monkeypatch.setenv("PROMPT_PRO_PROFILE", "general")
     _, cfg, prompt = _replay(stub_provider, "-if-", model="default")
-    assert (cfg.openrouter_model, cfg.openrouter_provider) == (
+    assert (cfg.openrouter_model, cfg.openrouter_endpoint) == (
         "vendor/custom-model",
         "custom-endpoint",
     )

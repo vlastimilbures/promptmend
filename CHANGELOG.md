@@ -49,6 +49,24 @@ All notable changes to this project are documented here. The format follows
   removed, the deploy record is not changed and Espanso is not restarted.
 
 ### Changed
+- Four settings have consistent names (#403): `OPENROUTER_PROVIDER` is now `OPENROUTER_ENDPOINT`,
+  `OPENROUTER_PRO_PROVIDER` is `OPENROUTER_PRO_ENDPOINT`, `ANTHROPIC_EFFORT` is
+  `ANTHROPIC_REASONING_EFFORT` and `ALLOW_CLOUD_OVERRIDE` is `PROMPT_GATE_OVERRIDE`; values,
+  defaults and meaning are the same. Nothing to do now: the old names keep working (see
+  *Deprecated*). `promptmend config set` with an old name saves the new one and says so, any
+  save of `config.toml` (a `config set`, setup, the Settings tab) rewrites an old name there
+  to the new one, and `config unset` with either name removes both. A `.env` or a shell
+  profile that sets an old name needs a manual edit before 0.30.0. `config validate`,
+  `config show`, `doctor` and the interface name each old name they find, with its place and
+  its new name, as a warning: `config validate` shows it as a `note:` and both it and
+  `doctor` still exit 0 for it. Each finding in `doctor --json` (`config`'s `findings`) has a
+  new key `warning`, true only for such a note; `schema_version` stays 1. Other commands (`stats`, `history`, `config get`, setup) say
+  nothing about it, and a trigger takes an old name silently. When both names are in one
+  place, the new one decides there even when its value is broken or empty (it is reported,
+  and the old one never applies). After a save, the warning that an environment variable
+  overrides the saved value names an old name in the environment too. docs/configuration.md opens with a "Start here" table of the five
+  settings most people change, and ends with a "Renamed settings" table; the Settings tab's
+  filter finds a setting by its old name too.
 - `-il-` and `-ilm-` no longer pass `--profile general`: they follow `PROMPT_LOCAL_PROFILE`
   (#404), whose default is `general`, so they rewrite as before. Run `promptmend espanso
   deploy` to get the new match file; one deployed by an earlier release keeps passing
@@ -274,6 +292,16 @@ All notable changes to this project are documented here. The format follows
   (exit 1).
 
 ### Deprecated
+- The old names `OPENROUTER_PROVIDER`, `OPENROUTER_PRO_PROVIDER`, `ANTHROPIC_EFFORT` and
+  `ALLOW_CLOUD_OVERRIDE` (#403). They are still read in `config.toml`, in the `.env` that
+  `PROMPTMEND_ENV` names and in the environment; when a place sets both names the new one
+  wins there, and between places the usual order holds, so an old name in the environment
+  still outranks a new one in `config.toml`. 0.30.0 removes them, no sooner than 30 days
+  after 0.28.0. From then an old name in `config.toml` is reported as a name that is no
+  setting and is not applied; one in a `.env` or the environment is ignored without a
+  message, so the setting falls back to a lower layer or its default. For
+  `ALLOW_CLOUD_OVERRIDE` that means the gate stays closed. Rename an old name in a `.env` or
+  a shell profile before 0.30.0.
 - `setup --provider` (#390): with `--non-interactive` it still saves `PROMPT_PROVIDER` and
   `--api-key-stdin` reads that provider's key, with a note that no trigger reads it and that
   `--use cloud|local|both` chooses your triggers. On a terminal it opens the wizard, which has

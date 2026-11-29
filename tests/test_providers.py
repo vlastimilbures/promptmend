@@ -225,7 +225,7 @@ def test_anthropic_no_effort_models(fake_http: FakeHttp, model: str) -> None:
     "model",
     ["claude-sonnet-4-6", "claude-opus-4-5", "claude-opus-4-8", "claude-haiku-5-5", "claude-x-9"],
 )
-def test_anthropic_effort_models(fake_http: FakeHttp, model: str) -> None:
+def test_anthropic_reasoning_effort_models(fake_http: FakeHttp, model: str) -> None:
     fake_http.reply(_anthropic_body("ok"))
     AnthropicProvider("http://x/", model, "key", effort="xhigh").generate("draft", "sys")
     assert fake_http.calls[0]["json"]["output_config"] == {"effort": "xhigh"}
@@ -248,12 +248,12 @@ def test_anthropic_default_request_body(
     }
 
 
-# ANTHROPIC_EFFORT empty sends no output_config, for a model without an effort control.
+# ANTHROPIC_REASONING_EFFORT empty sends no output_config, for a model without an effort control.
 def test_anthropic_empty_effort_omits_output_config(
     fake_http: FakeHttp, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
-    monkeypatch.setenv("ANTHROPIC_EFFORT", "")
+    monkeypatch.setenv("ANTHROPIC_REASONING_EFFORT", "")
     fake_http.reply(_anthropic_body("ok"))
     make_provider("anthropic", resolved_settings()).generate("draft", "sys")
     assert "output_config" not in fake_http.calls[0]["json"]

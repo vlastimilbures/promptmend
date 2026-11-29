@@ -272,7 +272,27 @@ row when a change leaves something old working.
 | `setup --plain`, the old name of `--non-interactive` (#405) | `commands/setup.py` | 0.28.0 | 0.30.0, not before 30 days after 0.28.0 |
 | `setup --provider` (#390) | `commands/setup.py`, `setup_guide.PROVIDER_DEPRECATED` and `provider_not_saved()`, `settings_service.use_for_provider()`, the setup wizard | 0.28.0 | 0.30.0, not before 30 days after 0.28.0 |
 | `history export --output`, the old name of `--file` (#405) | `commands/usage.py` | 0.28.0 | 0.30.0, not before 30 days after 0.28.0 |
+| `OPENROUTER_PROVIDER`, the old name of `OPENROUTER_ENDPOINT` (#403) | `config.ALIASES`, read per layer by `ConfigLayers.resolve()`; `config_store.save_settings()` and `settings_service` (`config set` or `config unset` of an old name) | 0.28.0 | 0.30.0, not before 30 days after 0.28.0 |
+| `OPENROUTER_PRO_PROVIDER`, the old name of `OPENROUTER_PRO_ENDPOINT` (#403) | as above | 0.28.0 | 0.30.0, not before 30 days after 0.28.0 |
+| `ANTHROPIC_EFFORT`, the old name of `ANTHROPIC_REASONING_EFFORT` (#403) | as above | 0.28.0 | 0.30.0, not before 30 days after 0.28.0 |
+| `ALLOW_CLOUD_OVERRIDE`, the old name of `PROMPT_GATE_OVERRIDE` (#403) | as above | 0.28.0 | 0.30.0, not before 30 days after 0.28.0 |
 | `doctor --json` keys that are always empty: `folders.legacy`, `folders.conflicts` (#275) and `match_files.legacy` (#246) | `doctor._folders_check()`, `doctor._match_check()` | 0.26.0 and 0.25.0 | `schema_version` 2 |
+
+To remove the four renamed settings' aliases (#403): empty `config.ALIASES`. The alias
+machinery (`fold_aliases()`, `alias_finding()`, `Layer.spelled`, `Finding.warning`,
+`show_findings(warnings=)` and the `former_names()` lookups) stays for the next rename. Delete
+`tests/test_aliases.py`'s cases for these four names, `test_the_filter_matches_an_old_name`
+and `test_a_value_under_an_old_name_shows_on_the_new_row` in
+`tests/test_tui_settings_model.py`, and adjust `test_renamed_settings_table_is_the_aliases`
+in `tests/test_docs.py`. Delete docs/configuration.md "Renamed settings", the old-name
+sentence in docs/privacy.md, the row in docs/troubleshooting.md, the filter example in
+docs/interface.md and the two renamed-setting sentences in docs/commands.md (`config
+get`/`set`/`unset`, `config validate`).
+
+After that an old name in `config.toml` is reported as a name that is no setting and is not
+applied. One in a `.env` or the environment is ignored without a message, so the setting
+falls back to a lower layer or its default. For `ALLOW_CLOUD_OVERRIDE` that is the safe side:
+the gate stays closed for a user who never moved to `PROMPT_GATE_OVERRIDE`.
 
 Some old-release code has no horizon. `match_history.KNOWN_SOURCES` holds the hash of every
 match file a release shipped; before it compares, deploy strips the `# prompt-workflow` stamp

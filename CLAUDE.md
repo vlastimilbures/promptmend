@@ -112,7 +112,7 @@ tree, every link and anchor, README's PyPI safety and each page's skeleton (`DOC
   `scripts/bench_models.py` all use it). It wraps everything that can send the draft off the
   machine (`leaves_machine()`: OpenRouter, Anthropic and OpenAI always; Ollama/LM Studio on a
   non-loopback URL or an Ollama `cloud` model) in `gate.GatedProvider`, which runs
-  `redaction.scan_draft()` and blocks a flagged draft unless `ALLOW_CLOUD_OVERRIDE=true`.
+  `redaction.scan_draft()` and blocks a flagged draft unless `PROMPT_GATE_OVERRIDE=true`.
   Region-specific patterns are named packs (`redaction.GATE_PACKS`), switched by
   `PROMPT_GATE_PACKS` (default `vn`); a new pack keeps the default findings unchanged.
 - **A new provider that can leave the machine must return through `_gate()` and be reported by
@@ -144,6 +144,13 @@ tree, every link and anchor, README's PyPI safety and each page's skeleton (`DOC
   anything else). Strict mode (the triggers, the Try tab) fails closed with a marker; repair
   mode (`strict=False`, the management commands) reports findings and falls back a layer,
   and reports a `.env` earlier releases read (`paths.unread_env_files()`, #275).
+- Renamed settings live in `config.ALIASES` (old → new): the old names are read per layer
+  (the new name wins inside a layer; between layers the usual order holds), listed nowhere in
+  `env_names()`, taken silently by a trigger, reported as a warning `Finding` in repair mode
+  (shown only by `config validate`, `config show`, `doctor` and the interface; validate and
+  doctor still exit 0), and removed as CONTRIBUTING "Compatibility paths" says. A new name in
+  a layer, even a rejected value, always drops its old one there; anything that looks a
+  setting up in the environment by name also checks `config.former_names()`.
 - Legacy mode: with `PROMPTMEND_ENV` set (the conftest default) there is no `config.toml` and
   no secrets file, and `config set`/`secrets set` refuse.
 - What may be saved is decided once, in `settings_service.py` (`check_setting()`,

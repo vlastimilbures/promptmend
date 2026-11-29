@@ -1250,7 +1250,7 @@ def _call(
     bench_cfg = replace(
         cfg,
         openrouter_model=model,
-        openrouter_provider=pin,
+        openrouter_endpoint=pin,
         openrouter_allow_fallbacks=False,
         # The spec, not OPENROUTER_REASONING_EFFORT, decides: no ~effort means no field.
         openrouter_reasoning_effort=effort,

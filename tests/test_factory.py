@@ -47,7 +47,7 @@ def test_make_provider_lmstudio() -> None:
     assert provider.api_key is None
     assert provider.label == "LM Studio"
     # The title, body and response hook are OpenRouter's alone (bench_models.py passes them).
-    cfg = replace(resolved_settings(), openrouter_provider="x", openrouter_data_collection="deny")
+    cfg = replace(resolved_settings(), openrouter_endpoint="x", openrouter_data_collection="deny")
     provider = make_provider(
         "lmstudio", cfg, extra_body={"x": 1}, on_response=lambda _: None, title="T"
     )
@@ -70,7 +70,7 @@ def test_make_provider_openrouter(monkeypatch: pytest.MonkeyPatch) -> None:
 # endpoint degrades to blended routing instead of pasting an error into Espanso.
 def test_make_provider_openrouter_pins_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
-    monkeypatch.delenv("OPENROUTER_PROVIDER", raising=False)
+    monkeypatch.delenv("OPENROUTER_ENDPOINT", raising=False)
     monkeypatch.delenv("OPENROUTER_ALLOW_FALLBACKS", raising=False)
     provider = make_provider("openrouter", resolved_settings())
     assert _openrouter_inner(provider).extra_body == {
@@ -100,10 +100,10 @@ def test_make_provider_pro_tier(monkeypatch: pytest.MonkeyPatch) -> None:
     }
 
 
-# An empty OPENROUTER_PROVIDER restores OpenRouter's own blended routing.
+# An empty OPENROUTER_ENDPOINT restores OpenRouter's own blended routing.
 def test_make_provider_openrouter_no_pin(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
-    monkeypatch.setenv("OPENROUTER_PROVIDER", "")
+    monkeypatch.setenv("OPENROUTER_ENDPOINT", "")
     provider = make_provider("openrouter", resolved_settings())
     assert isinstance(provider, GatedProvider)
     assert isinstance(provider._inner, OpenAICompatibleProvider)
@@ -113,7 +113,7 @@ def test_make_provider_openrouter_no_pin(monkeypatch: pytest.MonkeyPatch) -> Non
 # OPENROUTER_ALLOW_FALLBACKS=false turns the preference into a hard pin.
 def test_make_provider_openrouter_hard_pin(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
-    monkeypatch.setenv("OPENROUTER_PROVIDER", "deepinfra/fp4")
+    monkeypatch.setenv("OPENROUTER_ENDPOINT", "deepinfra/fp4")
     monkeypatch.setenv("OPENROUTER_ALLOW_FALLBACKS", "false")
     provider = make_provider("openrouter", resolved_settings())
     assert _openrouter_inner(provider).extra_body["provider"] == {
@@ -545,7 +545,7 @@ def test_make_provider_openrouter_data_collection(
     monkeypatch: pytest.MonkeyPatch, policy: str
 ) -> None:
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
-    monkeypatch.delenv("OPENROUTER_PROVIDER", raising=False)
+    monkeypatch.delenv("OPENROUTER_ENDPOINT", raising=False)
     monkeypatch.setenv("OPENROUTER_DATA_COLLECTION", policy)
     standard = _openrouter_inner(make_provider("openrouter", resolved_settings())).extra_body[
         "provider"
@@ -568,7 +568,7 @@ def test_make_provider_openrouter_data_collection_unset(monkeypatch: pytest.Monk
         routing = _openrouter_inner(make_provider("openrouter", cfg)).extra_body.get("provider", {})
         assert isinstance(routing, dict)
         assert "data_collection" not in routing
-    monkeypatch.setenv("OPENROUTER_PROVIDER", "")
+    monkeypatch.setenv("OPENROUTER_ENDPOINT", "")
     assert (
         "provider"
         not in _openrouter_inner(make_provider("openrouter", resolved_settings())).extra_body
@@ -687,7 +687,7 @@ def test_gate_local_blocks_a_sensitive_draft(
     assert fake_http.calls == []
 
 
-# The same override rules apply: ALLOW_CLOUD_OVERRIDE and --allow-flagged for soft findings.
+# The same override rules apply: PROMPT_GATE_OVERRIDE and --allow-flagged for soft findings.
 def test_gate_local_follows_the_override_rules(
     monkeypatch: pytest.MonkeyPatch, fake_http: FakeHttp
 ) -> None:
@@ -695,7 +695,7 @@ def test_gate_local_follows_the_override_rules(
     flagged = make_provider("ollama", resolved_settings(), allow_flagged=True)
     with pytest.raises(ProviderError, match="a payment card number"):
         flagged.generate("card 4111 1111 1111 1111", "sys")
-    monkeypatch.setenv("ALLOW_CLOUD_OVERRIDE", "true")
+    monkeypatch.setenv("PROMPT_GATE_OVERRIDE", "true")
     overridden = make_provider("ollama", resolved_settings())
     assert isinstance(overridden, GatedProvider)
     assert overridden._allow_override is True

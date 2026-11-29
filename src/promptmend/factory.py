@@ -44,7 +44,7 @@ def openrouter_body(cfg: Settings) -> dict[str, object]:
     """
     body: dict[str, object] = {}
     routing = openrouter_routing(
-        cfg.openrouter_provider, cfg.openrouter_allow_fallbacks, cfg.openrouter_data_collection
+        cfg.openrouter_endpoint, cfg.openrouter_allow_fallbacks, cfg.openrouter_data_collection
     )
     if routing:
         body["provider"] = routing
@@ -199,7 +199,7 @@ def _gate(
     # ``remote=False`` is only for a loopback provider gated by PROMPT_GATE_LOCAL.
     return GatedProvider(
         inner,
-        allow_override=cfg.allow_cloud_override,
+        allow_override=cfg.gate_override,
         extra_patterns=compile_extra(cfg.extra_patterns),
         packs=cfg.gate_packs,
         allow_flagged=allow_flagged,
@@ -324,7 +324,7 @@ def _build(
             temperature=temperature,
             # Read directly, not through spec.reasoning_effort(): the spec has no `effort`, so
             # --effort (whose none/minimal Anthropic lacks) stays refused for it.
-            effort=cfg.anthropic_effort,
+            effort=cfg.anthropic_reasoning_effort,
             observer=observer,
             name=spec.name,
             label=spec.label,

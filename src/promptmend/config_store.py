@@ -71,9 +71,11 @@ class SavedSettings:
 
     @property
     def values(self) -> dict[str, str]:
-        """The settings in the file, as strings, keyed by env var name."""
+        """The settings in the file, as strings, keyed by env var name; an old name
+        (config.ALIASES) as its new one, unless the new name is there too."""
         known = env_names()
-        texts = {k: config.saved_text(k, v) for k, v in self.table.items() if k in known}
+        table, _ = config.fold_aliases(self.table)
+        texts = {k: config.saved_text(k, v) for k, v in table.items() if k in known}
         return {k: v for k, v in texts.items() if v is not None}
 
 
@@ -130,7 +132,7 @@ def toml_value(name: str, raw: str) -> Any:
 
 
 def _changed_keys(old: Mapping[str, Any], new: Mapping[str, Any]) -> tuple[str, ...]:
-    known = env_names()
+    known = (*env_names(), *config.ALIASES)
     changed = [k for k in {*old, *new} if old.get(k) != new.get(k)]
     return tuple(sorted(k if k in known else safe_repr(k) for k in changed))
 
@@ -149,7 +151,14 @@ def save_settings(snapshot: SavedSettings, changes: Mapping[str, str | None]) ->
     read (StaleEditError, naming the settings that differ). Settings this version does not
     know are kept unless a change removes one (None); comments are not (tomli-w writes
     plain TOML).
+
+    A renamed setting (config.ALIASES) is saved under its new name: a change may name the
+    old one, and every write moves a value the file holds under an old name to the new name
+    (dropped when the new name is there too, which wins as it does when read), so a change
+    or a removal of either name leaves no old one applying. An old name whose value is no
+    setting text (a section) is left where it is, reported as before.
     """
+    changes = {config.ALIASES.get(name, name): raw for name, raw in changes.items()}
     if snapshot.read_only:
         raise ReadOnlyConfigError(
             f"{snapshot.path.name} has an unknown {VERSION_KEY}; this version "
@@ -180,6 +189,10 @@ def save_settings(snapshot: SavedSettings, changes: Mapping[str, str | None]) ->
 
     table = {VERSION_KEY: CONFIG_VERSION}
     table |= {k: v for k, v in snapshot.table.items() if k != VERSION_KEY}
+    for old, new in config.ALIASES.items():
+        if old in table and config.saved_text(new, table[old]) is not None:
+            value = table.pop(old)
+            table.setdefault(new, value)
     for name, value in updates.items():
         if value is None:
             table.pop(name, None)

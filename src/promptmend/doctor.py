@@ -397,7 +397,9 @@ def _config_check(layers: ConfigLayers, strict_error: str | None) -> Check:
         mode = "saved"
     else:
         mode = "defaults"
-    findings = [{"source": f.source, "message": f.message} for f in layers.findings]
+    findings = [
+        {"source": f.source, "message": f.message, "warning": f.warning} for f in layers.findings
+    ]
     data = {"mode": mode, "files": files, "valid": strict_error is None, "findings": findings}
     if strict_error is not None:
         return Check("config", FAIL, f"improve would stop with: {strict_error}", data)

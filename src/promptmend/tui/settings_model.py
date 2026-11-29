@@ -17,6 +17,7 @@ from ..config import (
     DEFAULT_SOURCE,
     ENV_SOURCE,
     Entry,
+    former_names,
     setting_fields,
 )
 from ..factory import PROVIDER_NAMES
@@ -99,7 +100,7 @@ _BASIC: tuple[Meta, ...] = (
     _m(_OUT, "PROMPT_TIMEOUT_SECONDS", TEXT, "Seconds before a rewrite call gives up."),
     _m(_PRIV, "PROMPT_LOCAL_ONLY", BOOL, "Refuse every provider that sends the draft away."),
     _m(_PRIV, "PROMPT_GATE_LOCAL", BOOL, "Run the data-protection gate for local models too."),
-    _m(_PRIV, "ALLOW_CLOUD_OVERRIDE", BOOL, "Let a draft the gate flags reach a cloud provider."),
+    _m(_PRIV, "PROMPT_GATE_OVERRIDE", BOOL, "Let a draft the gate flags reach a cloud provider."),
     _m(_PRIV, "PROMPT_UPDATE_CHECK", BOOL, "Ask PyPI once a day for a newer release."),
     _m(_HIST, "PROMPT_HISTORY", BOOL, "Keep the local usage history (metadata only)."),
     _m(_ANT, "ANTHROPIC_API_KEY", KEY, "Anthropic's API key, kept in the secrets file."),
@@ -169,7 +170,7 @@ _ADVANCED: tuple[Meta, ...] = (
     _m(_OR, "OPENROUTER_BASE_URL", TEXT, "OpenRouter's API address (https)."),
     _m(
         _OR,
-        "OPENROUTER_PROVIDER",
+        "OPENROUTER_ENDPOINT",
         TEXT,
         "The OpenRouter endpoint pinned; empty: any endpoint.",
         empty="any endpoint",
@@ -186,7 +187,7 @@ _ADVANCED: tuple[Meta, ...] = (
     _m(_OR, "OPENROUTER_ALLOW_FALLBACKS", BOOL, "Let OpenRouter use another endpoint if down."),
     _m(
         _OR,
-        "OPENROUTER_PRO_PROVIDER",
+        "OPENROUTER_PRO_ENDPOINT",
         TEXT,
         "The pro tier's pinned endpoint; empty: any endpoint.",
         empty="any endpoint",
@@ -210,7 +211,7 @@ _ADVANCED: tuple[Meta, ...] = (
     _m(_ANT, "ANTHROPIC_MAX_TOKENS", INT, "Output cap of an Anthropic call, in tokens."),
     _m(
         _ANT,
-        "ANTHROPIC_EFFORT",
+        "ANTHROPIC_REASONING_EFFORT",
         CHOICE,
         "Anthropic's effort (how much Claude thinks); empty: not sent.",
         ("", *ANTHROPIC_EFFORTS),
@@ -326,10 +327,13 @@ def row(meta: Meta, entry: Entry) -> Row:
 
 
 def rows(state: State, query: str = "") -> list[Row]:
-    """The list's rows, in order, those whose name or group holds ``query`` (any case)."""
+    """The list's rows, in order, those whose name, old name (config.ALIASES) or group holds
+    ``query`` (any case)."""
     wanted = query.strip().lower()
     return [
         row(meta, state.layers.entries[meta.name])
         for meta in SETTINGS
-        if not wanted or wanted in meta.name.lower() or wanted in meta.group.lower()
+        if not wanted
+        or any(wanted in text.lower() for text in (meta.name, *former_names(meta.name)))
+        or wanted in meta.group.lower()
     ]

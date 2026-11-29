@@ -2789,6 +2789,6 @@ def test_config_show_marks_an_empty_value(saved: Path, monkeypatch: pytest.Monke
     for name in ("PROMPT_TEMPERATURE", "OPENROUTER_PRO_MAX_TOKENS"):
         line = next(x for x in lines if x.startswith(f"{name} "))
         assert line.split()[1:2] == ["(empty)"], line
-    line = next(x for x in lines if x.startswith("OPENROUTER_PROVIDER "))
+    line = next(x for x in lines if x.startswith("OPENROUTER_ENDPOINT "))
     assert "(empty)" not in line
     assert _run("config", "get", "PROMPT_TEMPERATURE").stdout == "\n"

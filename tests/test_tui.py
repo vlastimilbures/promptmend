@@ -2657,7 +2657,7 @@ def test_settings_filter(espanso: FakeRunner) -> None:
         assert list(settings.rows) == [
             "PROMPT_LOCAL_ONLY",
             "PROMPT_GATE_LOCAL",
-            "ALLOW_CLOUD_OVERRIDE",
+            "PROMPT_GATE_OVERRIDE",
             "PROMPT_UPDATE_CHECK",
             "PROMPT_EXTRA_PATTERNS",
             "PROMPT_GATE_PACKS",
