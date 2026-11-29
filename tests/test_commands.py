@@ -1397,6 +1397,16 @@ def test_history_last_count_is_bounded(value: str) -> None:
     assert "from 1 to 1000" in _plain(result.output)
 
 
+# #455: --older-than took any script's digits (\d and int() do); it takes -n's rule now.
+@pytest.mark.parametrize("value", [chr(0x0661) + chr(0x0662), chr(0xFF13) + "d", "-1", "d", "3dd"])
+def test_history_prune_takes_ascii_digits_only(value: str, record_ops: Callable[..., None]) -> None:
+    record_ops(1)
+    result = _run("history", "prune", "--older-than", value, "--yes")
+    assert result.exit_code == 2
+    assert "must be a number of days" in _plain(result.output)
+    assert len(json.loads(_run("history", "export").stdout)["operations"]) == 1
+
+
 def test_history_last_takes_the_upper_bound(record_ops: Callable[..., None]) -> None:
     record_ops(2)
     assert len(json.loads(_run("history", "last", "-n", "1000", "--json").stdout)["runs"]) == 2
@@ -1475,6 +1485,59 @@ def test_history_last_shows_odd_rows_as_stand_ins(
     data = json.loads(_run("history", "last", "--json").stdout)
     assert len(data["runs"]) == 5
     assert data["runs"][3]["latency_ms"] == "soon"
+
+
+@pytest.mark.parametrize("by", history.GROUP_BY)
+def test_stats_skips_odd_rows_and_says_how_many(by: str, record_ops: Callable[..., None]) -> None:
+    # #455: a blob time (and a text latency) made `stats` exit 1, where `history last`
+    # shows stand-ins. stats skips such a row and counts it, so its totals stay honest.
+    record_ops(1)
+    _odd_rows()
+    result = _run("stats", "--by", by)
+    assert result.exit_code == 0, result.output
+    assert result.stderr == ""
+    lines = result.stdout.splitlines()
+    assert "2 record(s) could not be read and are not counted (edited by another tool?)." in lines
+    data = json.loads(_run("stats", "--by", by, "--json").stdout)
+    assert data["unreadable_operations"] == 2
+    rows = data["rows"]
+    if by in ("trigger", "day"):
+        # The valid run and the two odd rows with a valid time and latency.
+        assert sum(row["operations"] for row in rows) == 3
+    else:
+        assert sum(row["attempts"] for row in rows) == 1  # the odd rows made no request
+    assert all(isinstance(row["last_used_utc"], str) for row in rows)
+
+
+def test_stats_json_stays_json_with_an_infinite_or_negative_latency(
+    record_ops: Callable[..., None],
+) -> None:
+    # #455 review: an inf latency printed `Infinity` (not JSON); outside 0..1e9 is unreadable.
+    import sqlite3
+
+    def no_constant(name: str) -> None:
+        raise AssertionError(f"not JSON: {name}")
+
+    record_ops(1)
+    with sqlite3.connect(history.history_path()) as conn:
+        for latency in (float("inf"), -5.0, float("nan")):  # SQLite stores NaN as NULL
+            conn.execute(
+                "INSERT INTO operations VALUES (?, '2026-12-01T00:00:00.000000Z', 'direct',"
+                " '-i-', 'improve', NULL, 'ok', ?, '1.0')",
+                (history.new_operation_id(), latency),
+            )
+    conn.close()
+    result = _run("stats", "--json")
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.stdout, parse_constant=no_constant)
+    assert data["unreadable_operations"] == 2
+    assert sum(row["operations"] for row in data["rows"]) == 2  # the valid run and the NULL
+
+
+def test_stats_counts_no_unreadable_row_on_a_clean_history(record_ops: Callable[..., None]) -> None:
+    record_ops(2)
+    assert "could not be read" not in _run("stats").stdout
+    assert json.loads(_run("stats", "--json").stdout)["unreadable_operations"] == 0
 
 
 def test_history_last_never_prints_a_key_a_huge_value_or_latency(

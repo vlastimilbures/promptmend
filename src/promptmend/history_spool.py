@@ -52,6 +52,13 @@ _STALE_TEMP = 6 * _STALE_LOCK
 # A drop file of _count_dropped(): a random id and the positive number of writes it counts.
 _DROP_NAME = re.compile(re.escape(LOST_NAME) + r"\.[0-9a-f]{32}\.([1-9][0-9]{0,9})\.drop")
 
+# The sidecar lock, and the claim _break_stale() takes before it breaks a stale one.
+LOCK_NAME = f"{LOST_NAME}.lock"
+CLAIM_NAME = f"{LOCK_NAME}.break"
+# A stale lock that 0.27.0 and earlier renamed aside before deleting it
+# (`history.lost.lock.<32 hex>.stale`); a breaker killed between the two steps left one.
+_GRAVE_NAME = re.compile(re.escape(LOCK_NAME) + r"\.[0-9a-f]{32}\.stale")
+
 # One record as database rows: the operation row and its attempt rows.
 _Spooled = tuple[tuple[object, ...], list[tuple[object, ...]]]
 
@@ -164,6 +171,18 @@ class SpoolFiles:
                     if older_than is None or time.time() - temp.stat().st_mtime > older_than:
                         temp.unlink()
 
+    def _clear_lock_leftovers(self) -> None:
+        """Remove the stale-lock claim (CLAIM_NAME) and the moved-aside locks an earlier
+        release's breaker left (_GRAVE_NAME); reset()'s step, under the sidecar lock. A claim
+        is then a leftover even when fresh: a breaker checks the lock's age again under its
+        claim, and the lock held now is fresh, so it breaks nothing. Never raises."""
+        folder = self.lost_path.parent
+        with contextlib.suppress(OSError):
+            for name in os.listdir(folder):
+                if name == CLAIM_NAME or _GRAVE_NAME.fullmatch(name):
+                    with contextlib.suppress(OSError):
+                        (folder / name).unlink()
+
     def _load_spool(self) -> list[object]:
         """The spool's entries as written, [] with no spool; OSError when it cannot be read,
         ValueError when it is not a valid spool (too large, not JSON, unknown version)."""
@@ -255,7 +274,7 @@ class SpoolFiles:
         """Hold the sidecar's lock file, which holds a random nonce: only the holder whose
         nonce is in it removes it. One left by a killed process is broken after _STALE_LOCK.
         Tries at least once, however little time is left."""
-        lock = self.lost_path.with_name(f"{LOST_NAME}.lock")
+        lock = self.lost_path.with_name(LOCK_NAME)
         lock.parent.mkdir(parents=True, exist_ok=True)
         nonce = uuid.uuid4().hex
         while True:

@@ -1558,6 +1558,92 @@ def test_reset_deletes_every_record_and_the_marker(store: HistoryStore) -> None:
         path.unlink()
 
 
+@pytest.mark.parametrize(
+    ("table", "column", "value"),
+    [
+        ("operations", "occurred_at_utc", b"2026-10-02T09:00:00.000000Z"),
+        ("operations", "trigger_id", b"-i-"),
+        ("operations", "latency_ms", "soon"),
+        ("attempts", "provider", b"openrouter"),
+        ("attempts", "requested_model", b"m"),
+        ("attempts", "latency_ms", "soon"),
+        ("attempts", "output", 1.5),
+        ("attempts", "charged_amount", "lots"),
+        ("attempts", "charged_amount", "NaN"),
+        ("attempts", "charged_amount", b"0.001"),
+        # With the schema's checks switched off (below), as another tool can.
+        ("attempts", "charged_unit", None),
+        ("attempts", "charged_unit", "EUR"),
+        ("attempts", "estimated_amount", "0.1"),  # its unit is NULL
+        ("operations", "latency_ms", float("inf")),
+        ("operations", "latency_ms", -1.0),
+        ("operations", "latency_ms", history.LATENCY_MAX_MS + 1),
+        ("attempts", "latency_ms", float("-inf")),
+    ],
+)
+@pytest.mark.parametrize("group_by", history.GROUP_BY)
+def test_stats_leave_out_an_unreadable_operation_whole(
+    store: HistoryStore, group_by: str, table: str, column: str, value: object
+) -> None:
+    # #455: a value of a type history.py never writes (a row another tool edited) raised a
+    # TypeError (or a decimal error) out of stats(); the operation is now left out, with its
+    # attempts, and counted. So is a latency `history last` shows as a stand-in (outside
+    # 0..LATENCY_MAX_MS: inf would print as `Infinity`, not JSON) and a cost with no unit.
+    # (A NaN latency cannot be stored: SQLite keeps NULL instead.)
+    _seed(store)
+    clean = store.stats(group_by)
+    sql = f"UPDATE {table} SET {column} = ? WHERE rowid = (SELECT MAX(rowid) FROM {table})"  # noqa: S608
+    with contextlib.closing(sqlite3.connect(store.path)) as conn, conn:
+        conn.execute("PRAGMA ignore_check_constraints = ON")
+        if table == "attempts":
+            # The first operation's second attempt (charged): its first goes with it.
+            sql = sql.replace("(SELECT MAX(rowid) FROM attempts)", "2")
+        conn.execute(sql, (value,))
+    found = store.stored_stats(group_by)
+    assert found.unreadable_operations == 1
+    assert store.stats(group_by) == found.rows
+    if group_by in ("trigger", "day"):
+        assert sum(r.operations for r in found.rows) == sum(r.operations for r in clean) - 1
+    left_out = 2 if table == "attempts" else 0  # the edited operation is the persona run
+    assert sum(r.attempts for r in found.rows) == sum(r.attempts for r in clean) - left_out
+    assert all(isinstance(row.last_used_utc, str) for row in found.rows)
+    assert all(row.key is None or isinstance(row.key, str) for row in found.rows)
+    assert store.stored_stats(group_by).unreadable_operations == 1
+    assert HistoryStore(store.path.with_name("none.db")).stored_stats() == history.Stats([], 0)
+
+
+def test_reset_leaves_none_of_the_history_files_behind(store: HistoryStore) -> None:
+    # #455: a stale-lock claim a killed breaker left, and a lock moved aside by an earlier
+    # release's breaker (`history.lost.lock.<hex>.stale`), stayed in the data folder for good.
+    _seed(store)
+    lock = store.lost_path.with_name(f"{history_spool.LOST_NAME}.lock")
+    claim = lock.with_name(f"{lock.name}.break")
+    claim.touch()
+    old = time.time() - 60
+    os.utime(claim, (old, old))
+    grave = lock.with_name(f"{lock.name}.{'0' * 32}.stale")
+    grave.write_text("dead", "ascii")
+    fresh_claim_like = store.path.with_name("notes.break")  # not ours
+    fresh_claim_like.touch()
+    other_stale = lock.with_name(f"{lock.name}.not-hex.stale")  # not of our shape
+    other_stale.touch()
+    store.reset()
+    names = sorted(p.name for p in store.path.parent.iterdir())
+    assert names == sorted([store.path.name, "notes.break", other_stale.name])
+
+
+def test_reset_clears_a_fresh_claim_under_the_sidecar_lock(store: HistoryStore) -> None:
+    # Reset holds the (fresh) sidecar lock: a breaker's claim then decides nothing, as the
+    # breaker checks the lock's age again under it, so even a fresh one is a leftover.
+    store.path.parent.mkdir(parents=True)
+    lock = store.lost_path.with_name(f"{history_spool.LOST_NAME}.lock")
+    claim = lock.with_name(f"{lock.name}.break")
+    claim.touch()
+    store.reset()
+    assert not claim.exists()
+    assert not lock.exists()
+
+
 # -- estimated costs (D-HIST-1) ------------------------------------------------------------
 
 PRICES = """

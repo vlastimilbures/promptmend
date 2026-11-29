@@ -77,6 +77,8 @@ class State:
     # why they could not be read.
     runs: list[history.LastRun] = field(default_factory=list)
     runs_error: str | None = None
+    # The operations the stats left out as unreadable (`stats`' note, #455).
+    stats_unreadable: int = 0
 
     @property
     def full(self) -> bool:
@@ -246,11 +248,14 @@ def gather(group_by: str = "trigger", first: State | None = None) -> State:
     stats: list[history.StatsRow] = []
     runs: list[history.LastRun] = []
     stats_error = runs_error = None
-    # Read apart, so stats that cannot be summed (a time another tool stored as a blob is a
-    # TypeError there) still leave the runs on screen, and the other way round.
+    stats_unreadable = 0
+    # Read apart, so stats that cannot be read (a corrupt database) still leave the runs on
+    # screen, and the other way round. A row another tool edited is no error: stats leave it
+    # out and count it (#455), so a programming error is not caught here.
     try:
-        stats = store(settings).stats(group_by)
-    except (history.HistoryError, OSError, ValueError, TypeError) as exc:
+        found_stats = store(settings).stored_stats(group_by)
+        stats, stats_unreadable = found_stats.rows, found_stats.unreadable_operations
+    except (history.HistoryError, OSError, ValueError) as exc:
         stats_error = str(exc) or type(exc).__name__
     try:
         runs = store(settings).last(LAST_RUNS, replay=False)  # stats() replayed the spool
@@ -265,6 +270,7 @@ def gather(group_by: str = "trigger", first: State | None = None) -> State:
         runs=runs,
         runs_error=runs_error,
         stats_error=stats_error,
+        stats_unreadable=stats_unreadable,
         update=CHECKING,
         pending=pending,
         stage=FULL,
