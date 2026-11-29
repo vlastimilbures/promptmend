@@ -609,7 +609,7 @@ requires-dist = [
     { name = "textual", specifier = ">=8.2.8,<9" },
     { name = "tomli-w", specifier = ">=1.2,<2" },
     { name = "truststore", specifier = ">=0.10.5,<1" },
-    { name = "typer", specifier = ">=0.28.0,<1" },
+    { name = "typer", specifier = ">=0.28.0,<0.29" },
 ]
 
 [package.metadata.requires-dev]

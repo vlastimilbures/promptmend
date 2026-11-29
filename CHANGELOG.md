@@ -292,6 +292,9 @@ All notable changes to this project are documented here. The format follows
   pin, and Home and the Triggers tab show the triggers as the current release ships them.
 
 ### Fixed
+- Installing or upgrading no longer pulls in Typer 0.29 and Pydantic. Typer 0.29 loads
+  Pydantic on every trigger, which makes each one start slower, and it changes the help
+  text. Typer is held below 0.29 (#453).
 - A key save can now be refused as stale (#413). When the interface and `secrets set` (or
   setup) saved two keys at the same moment, the later write replaced the file the other had
   just written and that key was lost without a message. A save or removal whose secrets file

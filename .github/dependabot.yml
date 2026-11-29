@@ -22,8 +22,13 @@ updates:
     # "Releasing"); Dependabot can raise only `build-system.requires`, and the pin then fails
     # `uv sync --locked`. So no Dependabot security PRs for hatchling either: it is build-only,
     # watch its releases by hand.
+    #
+    # Typer 0.29 and later require Pydantic, which would land on every trigger's import path
+    # (#453); `pyproject.toml` holds Typer below 0.29 until #458 lifts the cap.
     ignore:
       - dependency-name: hatchling
+      - dependency-name: typer
+        versions: [">=0.29"]
     groups:
       python:
         patterns: ["*"]
