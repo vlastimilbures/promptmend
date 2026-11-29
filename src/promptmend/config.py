@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import Field, dataclass, field, fields, replace
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 from . import config_files
@@ -42,6 +43,61 @@ from .redaction import compile_extra, safe_repr, set_user_patterns
 
 _EXTRA = "PROMPT_EXTRA_PATTERNS"
 
+# Renamed settings (#403), old name -> new name: the only place src/ spells an old name. Every
+# layer that takes settings by name (config.toml, the legacy .env, the real environment) also
+# reads the old one, as the new name's value in that layer; when both are in one layer the new
+# name wins there. Between layers the usual order holds. A trigger takes an old name silently;
+# repair mode reports each one (alias_finding()), as a warning, never a failure. No old name is
+# in env_names(), and any save of config.toml writes the new name (config_store). Removed in
+# ALIASES_REMOVED_IN, no sooner than 30 days after 0.28.0 (CONTRIBUTING.md, "Compatibility
+# paths"); after that an old name is a leftover that is not applied.
+ALIASES: Mapping[str, str] = MappingProxyType(
+    {
+        "OPENROUTER_PROVIDER": "OPENROUTER_ENDPOINT",
+        "OPENROUTER_PRO_PROVIDER": "OPENROUTER_PRO_ENDPOINT",
+        "ANTHROPIC_EFFORT": "ANTHROPIC_REASONING_EFFORT",
+        "ALLOW_CLOUD_OVERRIDE": "PROMPT_GATE_OVERRIDE",
+    }
+)
+ALIASES_REMOVED_IN = "0.30.0"
+
+
+def former_names(name: str) -> tuple[str, ...]:
+    """The old names (ALIASES) of setting ``name``; empty for most."""
+    return tuple(old for old, new in ALIASES.items() if new == name)
+
+
+def fold_aliases[T](
+    values: Mapping[str, T], present: Collection[str] | None = None
+) -> tuple[dict[str, T], dict[str, str]]:
+    """``values`` (one layer's, by name) with each old name's value under its new name, unless
+    the new name is there too (it wins), and no old name left; and, for each value taken from
+    an old name, the new name -> the old one (the name a rejected value is reported under).
+    ``present`` (default: the keys of ``values``) are the names the layer holds at all, a
+    rejected value's included: a new name there, valid or not, always drops its old one, so
+    a broken PROMPT_GATE_OVERRIDE never lets an old ALLOW_CLOUD_OVERRIDE apply."""
+    present = values.keys() if present is None else present
+    folded = {k: v for k, v in values.items() if k not in ALIASES}
+    spelled = {}
+    for old, new in ALIASES.items():
+        if old in values and new not in present:
+            folded[new] = values[old]
+            spelled[new] = old
+    return folded, spelled
+
+
+def alias_finding(old: str, where: str, *, both: bool) -> str:
+    """Repair mode's warning about the old name ``old`` found ``where`` ("in config.toml",
+    "in the environment"); ``both``: the new name is set there too, so the old one is
+    ignored there. Names only, never a value."""
+    new = ALIASES[old]
+    if both:
+        return (
+            f"{old} {where} is now {new}, which is set there too, so {old} is ignored there; "
+            f"remove {old}"
+        )
+    return f"{old} {where} is now {new}; the old name works until {ALIASES_REMOVED_IN}"
+
 
 def secret_in_settings_file(key: str, file: str) -> str:
     """What to do about secret ``key`` found in config.toml (``file``, its name): the one
@@ -57,17 +113,18 @@ def _saved_layer(
     path: Path,
     fail: Callable[..., None],
     note: Callable[[str, str], None],
-) -> Layer | None:
-    """The settings in config.toml, or None when it does not exist. A file that exists but
-    cannot be parsed still returns a layer (an empty one), so saved mode stays on and a .env
-    never steps in for a broken config.toml."""
+) -> tuple[Layer, frozenset[str]] | None:
+    """The settings in config.toml and every name the file holds (a rejected value's too,
+    for fold_aliases()), or None when it does not exist. A file that exists but cannot be
+    parsed still returns a layer (an empty one), so saved mode stays on and a .env never
+    steps in for a broken config.toml."""
     source = f"file:{path}"
     name = config_files.SETTINGS_FILE
     try:
         loaded = config_files.load_toml(path)
     except ConfigFileError as exc:
         fail(source, str(exc))
-        return Layer(source, {})
+        return Layer(source, {}), frozenset()
     if loaded is None:
         if config_files.lexists(path):
             note(source, f"{name} is not a file; it was ignored")
@@ -82,7 +139,7 @@ def _saved_layer(
             f"{name} has {VERSION_KEY} {version}, newer than this version reads "
             f"({CONFIG_VERSION}); it is read-only here",
         )
-    known, secrets = env_names(), secret_names()
+    known, secrets = (*env_names(), *ALIASES), secret_names()
     values = {}
     for key, value in table.items():
         if key == VERSION_KEY:
@@ -90,14 +147,15 @@ def _saved_layer(
         if key not in known:
             note(source, f"{safe_repr(key)} in {name} is not a setting; it was ignored")
             continue
-        text = saved_text(key, value)
+        text = saved_text(ALIASES.get(key, key), value)
         if text is None:
-            fail(source, f"{key} in {name} must be text, a number or true/false", (key,))
+            affects = (ALIASES.get(key, key),)
+            fail(source, f"{key} in {name} must be text, a number or true/false", affects)
             continue
         if key in secrets:
             note(source, secret_in_settings_file(key, name))
         values[key] = text
-    return Layer(source, values)
+    return Layer(source, values), frozenset(table)
 
 
 def _secrets_layer(
@@ -133,7 +191,7 @@ def _merged_lines(pairs: Mapping[str, str]) -> list[str]:
     `UPPER_CASE` name, then `=`): a .env saved without the newline between two lines, whose
     rest would otherwise become part of this setting's value. PROMPT_EXTRA_PATTERNS is
     exempt, since a user regex may well match such text."""
-    known = "|".join(re.escape(name) for name in env_names())
+    known = "|".join(re.escape(name) for name in (*env_names(), *ALIASES))
     assignment = re.compile(rf"(?:(?i:{known})|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\s*=")
     return [
         key
@@ -145,7 +203,7 @@ def _merged_lines(pairs: Mapping[str, str]) -> list[str]:
 def _merged_line_error(key: str) -> str:
     # An unknown key is shown only through safe_repr: a key line merged in front of it
     # would otherwise be repeated.
-    shown = key if key in env_names() else safe_repr(key)
+    shown = key if key in env_names() or key in ALIASES else safe_repr(key)
     return f"{shown} in .env runs into the next line; add the missing newline"
 
 
@@ -267,7 +325,7 @@ def check_provider_options(provider: str, tier: str, effort: str | None) -> None
         ]
         # Anthropic's effort has its own levels, so it is a setting, never --effort.
         hint = (
-            "; set ANTHROPIC_EFFORT instead"
+            "; set ANTHROPIC_REASONING_EFFORT instead"
             if provider == "anthropic" and refused[-1][0] == "--effort"
             else ""
         )
@@ -365,7 +423,7 @@ class Settings:
     # OpenRouter routes one model slug across many hosts, and the host drives latency,
     # cost and template fidelity (see docs/benchmark.md). Pin one
     # endpoint tag; empty string restores OpenRouter's own blended routing.
-    openrouter_provider: str = _env("OPENROUTER_PROVIDER", "google-ai-studio/flex")
+    openrouter_endpoint: str = _env("OPENROUTER_ENDPOINT", "google-ai-studio/flex")
     # OpenRouter `reasoning.effort` (none/minimal/low/medium/high); empty omits the field
     # for models without a reasoning control. Gemini 3.x cannot switch thinking off, and
     # minimal keeps the inline rewrite at ~2 s.
@@ -380,7 +438,7 @@ class Settings:
     # The `pro` tier (-ip-): a reasoning model for hard, multi-part drafts. It
     # swaps in these OpenRouter settings; everything else is shared with the default tier.
     openrouter_pro_model: str = _env("OPENROUTER_PRO_MODEL", "openai/gpt-6-luna")
-    openrouter_pro_provider: str = _env("OPENROUTER_PRO_PROVIDER", "openai")
+    openrouter_pro_endpoint: str = _env("OPENROUTER_PRO_ENDPOINT", "openai")
     openrouter_pro_reasoning_effort: str = _env("OPENROUTER_PRO_REASONING_EFFORT", "low", _effort)
     # Output cap for the pro tier, whose reasoning counts against it; empty (the default)
     # uses OPENROUTER_MAX_TOKENS, so both tiers share one cap.
@@ -415,7 +473,7 @@ class Settings:
     # `output_config.effort`. Claude Sonnet 5.5 rejects thinking `disabled` (HTTP 400), so low
     # keeps a rewrite's thinking short, or skips it, for the trigger's latency (#277). Empty
     # omits the field; it is never sent to a model in anthropic.NO_EFFORT_MODELS.
-    anthropic_effort: str = _env("ANTHROPIC_EFFORT", "low", _anthropic_effort)
+    anthropic_reasoning_effort: str = _env("ANTHROPIC_REASONING_EFFORT", "low", _anthropic_effort)
     # Current Claude models (Opus 4.7, Sonnet 5 and later) return HTTP 400 for a temperature
     # (most for any value, the rest for any but the default), so empty (the default)
     # sends none; a set value is sent as is, for a model that accepts one.
@@ -433,7 +491,8 @@ class Settings:
     # OpenAI's reasoning models return HTTP 400 for any temperature but the default, so empty
     # (the default) sends none; a set value is sent as is, for a model that accepts one.
     openai_temperature: float | None = _env("OPENAI_TEMPERATURE", "", _temperature)
-    allow_cloud_override: bool = _env("ALLOW_CLOUD_OVERRIDE", "false", _bool)
+    # Let a draft the data-protection gate flags leave this machine anyway, for every call.
+    gate_override: bool = _env("PROMPT_GATE_OVERRIDE", "false", _bool)
     # Refuse every provider that can send the draft off this machine (factory.make_provider),
     # whatever --provider a trigger passes.
     local_only: bool = _env("PROMPT_LOCAL_ONLY", "false", _bool)
@@ -506,7 +565,7 @@ class Settings:
                 self.openrouter_pro_model,
                 self.openrouter_pro_reasoning_effort,
                 self.openrouter_pro_max_tokens or self.openrouter_max_tokens,
-                self.openrouter_pro_provider,
+                self.openrouter_pro_endpoint,
                 self.pro_timeout,
                 profile,
             )
@@ -533,7 +592,7 @@ class Settings:
         if preset.cap is not None and spec.cap:
             changes[spec.cap] = preset.cap
         if preset.endpoint is not None:
-            changes["openrouter_provider"] = preset.endpoint
+            changes["openrouter_endpoint"] = preset.endpoint
         return replace(self, **changes)
 
     def for_call(
@@ -605,7 +664,7 @@ class Settings:
         if slug:
             changes |= dict.fromkeys((spec.model_field for spec in PROVIDERS.values()), slug)
         if endpoint is not None:
-            changes["openrouter_provider"] = endpoint
+            changes["openrouter_endpoint"] = endpoint
         if effort not in (None, KEEP):
             changes |= dict.fromkeys(
                 [spec.effort for spec in PROVIDERS.values() if spec.effort], effort
@@ -628,10 +687,13 @@ ENV_SOURCE = "env"
 
 @dataclass(frozen=True)
 class Layer:
-    """One source of setting values, as unparsed strings, keyed by env var name."""
+    """One source of setting values, as unparsed strings, keyed by env var name (the new name
+    of a renamed setting, ALIASES). ``spelled`` maps a name whose value this layer took from
+    an old name to that old name, which a rejected value is reported under."""
 
     source: str
     values: Mapping[str, str] = field(repr=False)
+    spelled: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -649,10 +711,13 @@ class Entry:
 
 @dataclass(frozen=True)
 class Finding:
-    """A problem repair mode skipped instead of raising; ``message`` is strict mode's error."""
+    """A problem repair mode skipped instead of raising; ``message`` is strict mode's error.
+    A ``warning`` is no problem: an old setting name (ALIASES) that still works, which strict
+    mode takes silently and `config validate` shows as a note, never a failure."""
 
     source: str
     message: str
+    warning: bool = False
 
 
 @dataclass(frozen=True)
@@ -684,13 +749,15 @@ class ConfigLayers:
         .env is ever read: repair mode reports one left in the user config dir. The
         secrets file (secrets.toml) is read outside legacy mode.
 
-        Only env_names() keys are taken from either source: any other key (HTTP_PROXY,
-        SSL_CERT_FILE, ...) would change how httpx connects, which is not what a settings
-        file is for. Strict mode (``improve``, ``persona``) raises the first problem as a
-        ValueError. Repair mode records each as a Finding instead and falls back to the next
-        lower layer, so management commands still run on a broken config. Repair mode also
-        notes what strict mode skips silently: a .env that exists but cannot be read, a line
-        without `=` (by number, never its text), and the unread .env.
+        Only env_names() keys are taken from either source, and the old names in ALIASES, each
+        read as its new name's value in that layer (the new name wins there): any other key
+        (HTTP_PROXY, SSL_CERT_FILE, ...) would change how httpx connects, which is not what a
+        settings file is for. Repair mode reports each old name as a warning Finding. Strict
+        mode (``improve``, ``persona``) raises the first problem as a ValueError. Repair mode
+        records each as a Finding instead and falls back to the next lower layer, so
+        management commands still run on a broken config. Repair mode also notes what strict
+        mode skips silently: a .env that exists but cannot be read, a line without `=` (by
+        number, never its text), and the unread .env.
 
         With ``only`` (a setting name), strict mode raises only the problems that can change
         that setting: an unreadable settings file, or its own value. Another setting's bad
@@ -718,7 +785,7 @@ class ConfigLayers:
             # one set in the real environment, which no file problem can change.
             if strict and (
                 only is None
-                or (affects is None and only not in environ)
+                or (affects is None and not set_in_environ(only))
                 or (affects is not None and only in affects)
             ):
                 raise ValueError(message)
@@ -727,14 +794,31 @@ class ConfigLayers:
         def fail_secrets(source: str, message: str) -> None:
             fail(source, message, secret_names())
 
+        def unaliased(layer: Layer, where: str, present: Collection[str]) -> Layer:
+            # The old names (ALIASES) in ``layer``: each under its new name, or dropped when
+            # the layer holds the new name at all (``present``: every name it holds, a
+            # rejected value's too); repair mode names each one.
+            for old in [old for old in ALIASES if old in layer.values]:
+                if not strict:
+                    both = ALIASES[old] in present
+                    message = alias_finding(old, where, both=both)
+                    findings.append(Finding(layer.source, message, warning=True))
+            values, spelled = fold_aliases(layer.values, present)
+            return Layer(layer.source, values, spelled)
+
+        def set_in_environ(name: str) -> bool:
+            return any(n in environ for n in (name, *former_names(name)))
+
         known = env_names()
+        readable = (*known, *ALIASES)
         defaults = {f.metadata["env"]: f.metadata["default"] for f in setting_fields()}
         layers = [Layer(DEFAULT_SOURCE, defaults)]
         named = env_file_override(environ)
         if named is None:
-            saved = _saved_layer(settings_file(environ), fail, note)
-            if saved is not None:
-                layers.append(saved)
+            if (saved := _saved_layer(settings_file(environ), fail, note)) is not None:
+                table_layer, present = saved
+                where = f"in {config_files.SETTINGS_FILE}"
+                layers.append(unaliased(table_layer, where, present))
             for unread in [] if strict else unread_env_files(environ):
                 note(
                     f"file:{unread}",
@@ -747,10 +831,11 @@ class ConfigLayers:
             source = f"file:{path}"
             merged = _merged_lines(pairs)
             for key in merged:
-                fail(source, _merged_line_error(key), (key,))
-            values = {k: v for k, v in pairs.items() if k in known and k not in merged}
-            layers.append(Layer(source, values))
-        layers.append(Layer(ENV_SOURCE, {k: environ[k] for k in known if k in environ}))
+                fail(source, _merged_line_error(key), (ALIASES.get(key, key),))
+            values = {k: v for k, v in pairs.items() if k in readable and k not in merged}
+            layers.append(unaliased(Layer(source, values), "in .env", pairs.keys()))
+        real = Layer(ENV_SOURCE, {k: environ[k] for k in readable if k in environ})
+        layers.append(unaliased(real, "in the environment", environ.keys()))
 
         entries: dict[str, Entry] = {}
         # PROMPT_EXTRA_PATTERNS first: once it is known, every other rejected value that
@@ -763,7 +848,7 @@ class ConfigLayers:
             for index, layer in enumerate(setters):
                 raw = layer.values[name]
                 try:
-                    parse_setting(name, f.metadata["parse"], raw)
+                    parse_setting(layer.spelled.get(name, name), f.metadata["parse"], raw)
                 except ValueError as exc:
                     fail(layer.source, str(exc), (name,))
                     rejected.append(layer.source)

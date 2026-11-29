@@ -13,7 +13,7 @@ import httpx
 import pytest
 
 from promptmend import config, env_file
-from promptmend.config import Settings, env_names
+from promptmend.config import ALIASES, Settings, env_names
 from promptmend.providers import base
 
 if TYPE_CHECKING:
@@ -48,7 +48,8 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     writes os.environ), so without this a test's result would depend on the developer's
     shell and real .env contents.
     """
-    for key in env_names():
+    # The old names of renamed settings too (config.ALIASES): each is still read.
+    for key in (*env_names(), *ALIASES):
         monkeypatch.delenv(key, raising=False)
     # A developer's CA bundle would switch every https client off the OS trust store (#314,
     # tls.verify()); a test of that branch sets its own.

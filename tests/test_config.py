@@ -51,11 +51,11 @@ def test_defaults() -> None:
     assert settings.openrouter_model == "google/gemini-3.5-flash-lite"
     assert settings.openrouter_api_key == ""
     assert settings.openrouter_max_tokens == 2400
-    assert settings.openrouter_provider == "google-ai-studio/flex"
+    assert settings.openrouter_endpoint == "google-ai-studio/flex"
     assert settings.openrouter_allow_fallbacks is True
     assert settings.openrouter_reasoning_effort == "minimal"
     assert settings.openrouter_pro_model == "openai/gpt-6-luna"
-    assert settings.openrouter_pro_provider == "openai"
+    assert settings.openrouter_pro_endpoint == "openai"
     assert settings.openrouter_pro_reasoning_effort == "low"
     assert settings.pro_timeout == 45.0
     assert settings.pro_provider == "openrouter"
@@ -66,8 +66,8 @@ def test_defaults() -> None:
     assert settings.anthropic_model == "claude-sonnet-5-5"
     assert settings.anthropic_api_key == ""
     assert settings.anthropic_max_tokens == 8000
-    assert settings.anthropic_effort == "low"
-    assert settings.allow_cloud_override is False
+    assert settings.anthropic_reasoning_effort == "low"
+    assert settings.gate_override is False
 
 
 # for_tier("pro") swaps in the pro model, endpoint, effort, timeout and profile; standard is
@@ -77,7 +77,7 @@ def test_for_tier(monkeypatch: pytest.MonkeyPatch) -> None:
     settings = resolved_settings()
     assert settings.for_tier("standard") is settings
     pro = settings.for_tier("pro")
-    assert (pro.openrouter_model, pro.openrouter_provider) == ("x/pro", "openai")
+    assert (pro.openrouter_model, pro.openrouter_endpoint) == ("x/pro", "openai")
     assert (pro.openrouter_reasoning_effort, pro.timeout) == ("low", 45.0)
     assert pro.persona == settings.persona
     assert pro.profile == settings.profile == "default"  # empty by default: one prompt
@@ -102,7 +102,7 @@ def test_for_call(monkeypatch: pytest.MonkeyPatch) -> None:
         "default"
     )
     other = settings.for_call("pro", model="x/m@y", effort="high")
-    assert (other.openrouter_model, other.openrouter_provider) == ("x/m", "y")
+    assert (other.openrouter_model, other.openrouter_endpoint) == ("x/m", "y")
     assert (other.profile, other.timeout) == ("general", settings.pro_timeout)
 
 
@@ -238,7 +238,7 @@ def test_pro_provider_picks_the_unnamed_provider(
     assert settings.for_call("pro") == settings.for_call("pro", provider=pro_provider)
     # -if- names OpenRouter, so OPENROUTER_PRO_* applies whatever PROMPT_PRO_PROVIDER says.
     named = settings.for_call("pro", provider="openrouter")
-    assert (named.openrouter_model, named.openrouter_provider) == ("openai/gpt-6-luna", "openai")
+    assert (named.openrouter_model, named.openrouter_endpoint) == ("openai/gpt-6-luna", "openai")
     assert settings.tier_preset("standard") is None
 
 
@@ -275,12 +275,12 @@ def test_pro_provider_rejects_others(monkeypatch: pytest.MonkeyPatch, raw: str) 
         {"OPENROUTER_PRO_MAX_TOKENS": "4000", "OPENROUTER_MAX_TOKENS": "1000"},
         {
             "OPENROUTER_PRO_MODEL": "anthropic/claude-x",
-            "OPENROUTER_PRO_PROVIDER": "anthropic",
+            "OPENROUTER_PRO_ENDPOINT": "anthropic",
             "OPENROUTER_PRO_REASONING_EFFORT": "high",
             "PROMPT_PRO_TIMEOUT_SECONDS": "90",
         },
         {"PROMPT_PROVIDER": "ollama", "PROMPT_PROFILE": "general"},
-        {"OPENROUTER_PRO_REASONING_EFFORT": "", "OPENROUTER_PRO_PROVIDER": ""},
+        {"OPENROUTER_PRO_REASONING_EFFORT": "", "OPENROUTER_PRO_ENDPOINT": ""},
         {"PROMPT_LOCAL_ONLY": "true", "OPENROUTER_DATA_COLLECTION": "deny"},
     ],
     ids=["default", "pro-profile", "caps", "custom", "ollama-default", "empties", "local-only"],
@@ -292,7 +292,7 @@ def test_openrouter_pro_tier_parity(monkeypatch: pytest.MonkeyPatch, env: dict[s
     before = replace(
         s,
         openrouter_model=s.openrouter_pro_model,
-        openrouter_provider=s.openrouter_pro_provider,
+        openrouter_endpoint=s.openrouter_pro_endpoint,
         openrouter_reasoning_effort=s.openrouter_pro_reasoning_effort,
         openrouter_max_tokens=s.openrouter_pro_max_tokens or s.openrouter_max_tokens,
         timeout=s.pro_timeout,
@@ -334,7 +334,7 @@ def test_provider_options() -> None:
     with pytest.raises(
         ValueError,
         match=r"^--effort applies only to OpenRouter and OpenAI, not 'anthropic'; "
-        r"set ANTHROPIC_EFFORT instead$",
+        r"set ANTHROPIC_REASONING_EFFORT instead$",
     ):
         config.check_provider_options("anthropic", "standard", "low")
 
@@ -508,7 +508,7 @@ def test_with_overrides() -> None:
     assert settings.with_overrides() is settings
     assert settings.with_overrides(effort="default", max_tokens="default") is settings
     custom = settings.with_overrides(effort="high", max_tokens="9000", timeout="120")
-    assert custom.openrouter_provider == settings.openrouter_provider
+    assert custom.openrouter_endpoint == settings.openrouter_endpoint
     assert custom.openrouter_reasoning_effort == "high"
     assert (custom.openrouter_max_tokens, custom.anthropic_max_tokens) == (9000, 9000)
     assert custom.timeout == 120.0
@@ -527,8 +527,8 @@ def test_with_overrides_model() -> None:
         pinned.anthropic_model,
     )
     assert models == ("x/m",) * 4
-    assert pinned.openrouter_provider == ""
-    assert settings.with_overrides(model="x/m").openrouter_provider == settings.openrouter_provider
+    assert pinned.openrouter_endpoint == ""
+    assert settings.with_overrides(model="x/m").openrouter_endpoint == settings.openrouter_endpoint
     with pytest.raises(ValueError, match="slug@endpoint"):
         settings.with_overrides(model="x/m@")
 
@@ -627,21 +627,21 @@ def test_load_dotenv_exports_only_known_settings(
 
 
 # A .env in the current directory or its parents is never loaded: a planted file in an
-# untrusted checkout must not redirect the base URL or enable ALLOW_CLOUD_OVERRIDE.
+# untrusted checkout must not redirect the base URL or enable PROMPT_GATE_OVERRIDE.
 def test_load_dotenv_ignores_cwd_and_parents(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     nested = tmp_path / "a" / "b"
     nested.mkdir(parents=True)
-    (tmp_path / ".env").write_text("ALLOW_CLOUD_OVERRIDE=true\n")
-    (nested / ".env").write_text("ALLOW_CLOUD_OVERRIDE=true\n")
+    (tmp_path / ".env").write_text("PROMPT_GATE_OVERRIDE=true\n")
+    (nested / ".env").write_text("PROMPT_GATE_OVERRIDE=true\n")
     monkeypatch.chdir(nested)
     monkeypatch.delenv("PROMPTMEND_ENV")
 
     layers = ConfigLayers.resolve()
 
-    assert layers.settings().allow_cloud_override is False
-    assert layers.entries["ALLOW_CLOUD_OVERRIDE"].source == "default"
+    assert layers.settings().gate_override is False
+    assert layers.entries["PROMPT_GATE_OVERRIDE"].source == "default"
     assert [layer.source for layer in layers.layers] == ["default", "env"]
 
 
@@ -668,14 +668,14 @@ def test_load_dotenv_parses_lines(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
 # Booleans are "true" or "false" in any case.
 @pytest.mark.parametrize(("raw", "expected"), [("TRUE", True), ("true", True), ("False", False)])
 def test_bool_parsing(monkeypatch: pytest.MonkeyPatch, raw: str, expected: bool) -> None:
-    monkeypatch.setenv("ALLOW_CLOUD_OVERRIDE", raw)
+    monkeypatch.setenv("PROMPT_GATE_OVERRIDE", raw)
     monkeypatch.setenv("OLLAMA_THINK", raw)
     monkeypatch.setenv("OPENROUTER_ALLOW_FALLBACKS", raw)
     monkeypatch.setenv("PROMPT_LOCAL_ONLY", raw)
     monkeypatch.setenv("PROMPT_GATE_LOCAL", raw)
     settings = resolved_settings()
     assert settings.gate_local is expected
-    assert settings.allow_cloud_override is expected
+    assert settings.gate_override is expected
     assert settings.ollama_think is expected
     assert settings.openrouter_allow_fallbacks is expected
     assert settings.local_only is expected
@@ -747,22 +747,26 @@ def test_effort_typo_is_rejected(monkeypatch: pytest.MonkeyPatch, env_name: str)
         resolved_settings()
 
 
-# ANTHROPIC_EFFORT takes Anthropic's own levels (#277): xhigh and max too, none or minimal
+# ANTHROPIC_REASONING_EFFORT takes Anthropic's own levels (#277): xhigh and max too, none or minimal
 # never, since the Messages API rejects them; empty omits the field.
 @pytest.mark.parametrize(
     ("raw", "expected"), [("", ""), ("low", "low"), ("XHIGH", "xhigh"), ("max", "max")]
 )
-def test_anthropic_effort_parsing(monkeypatch: pytest.MonkeyPatch, raw: str, expected: str) -> None:
-    monkeypatch.setenv("ANTHROPIC_EFFORT", raw)
-    assert resolved_settings().anthropic_effort == expected
+def test_anthropic_reasoning_effort_parsing(
+    monkeypatch: pytest.MonkeyPatch, raw: str, expected: str
+) -> None:
+    monkeypatch.setenv("ANTHROPIC_REASONING_EFFORT", raw)
+    assert resolved_settings().anthropic_reasoning_effort == expected
 
 
 @pytest.mark.parametrize("raw", ["none", "minimal", "hihg"])
-def test_anthropic_effort_rejects_others(monkeypatch: pytest.MonkeyPatch, raw: str) -> None:
-    monkeypatch.setenv("ANTHROPIC_EFFORT", raw)
+def test_anthropic_reasoning_effort_rejects_others(
+    monkeypatch: pytest.MonkeyPatch, raw: str
+) -> None:
+    monkeypatch.setenv("ANTHROPIC_REASONING_EFFORT", raw)
     with pytest.raises(
         ValueError,
-        match="^ANTHROPIC_EFFORT must be empty or one of low, medium, high, xhigh, max, "
+        match="^ANTHROPIC_REASONING_EFFORT must be empty or one of low, medium, high, xhigh, max, "
         f"got '{raw}'$",
     ):
         resolved_settings()
@@ -914,14 +918,14 @@ def test_load_dotenv_strips_inline_comments(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (tmp_path / ".env").write_text(
-        "OPENROUTER_PROVIDER=openai  # pinned for the pro tier\n"
+        "OPENROUTER_ENDPOINT=openai  # pinned for the pro tier\n"
         'PROMPT_PERSONA="I am #1 here" # note\n'
         "LMSTUDIO_MODEL=model#v2\n"
         "OLLAMA_MODEL=#\n"
     )
     monkeypatch.chdir(tmp_path)
     settings = Settings.load()
-    assert settings.openrouter_provider == "openai"
+    assert settings.openrouter_endpoint == "openai"
     assert settings.persona == "I am #1 here"
     assert settings.lmstudio_model == "model#v2"
     assert settings.ollama_model == "#"
@@ -1117,7 +1121,7 @@ def test_strict_mode_refuses_undecodable_env(tmp_path: Path) -> None:
 def test_repair_mode_reports_a_value_cut_at_a_comment(tmp_path: Path) -> None:
     (tmp_path / ".env").write_text(
         "PROMPT_EXTRA_PATTERNS=ticket #\\d{5};CUST-\\d{6}\n"
-        'OPENROUTER_PROVIDER="openai" # quoted, so not cut\n'
+        'OPENROUTER_ENDPOINT="openai" # quoted, so not cut\n'
         "LMSTUDIO_MODEL=model#v2\n"
         "OLLAMA_MODEL=qwen3:8b  # a note\n"
         "PROMPT_TIMEOUT_SECONDS=45 # seconds\n"

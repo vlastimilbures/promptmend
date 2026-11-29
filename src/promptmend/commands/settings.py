@@ -31,9 +31,15 @@ _YES = typer.Option(False, "--yes", "-y", help="Do it without asking")
 
 
 def _setting(name: str) -> str:
-    if name not in env_names():
+    """``name`` checked to be a setting; an old name (config.ALIASES) gives its new one."""
+    if name not in env_names() and name not in config.ALIASES:
         raise typer.BadParameter(f"{safe_repr(name)} is not a setting; see `config show`")
-    return name
+    return settings_service.current_name(name)
+
+
+def _renamed(name: str) -> None:
+    if note := settings_service.renamed_note(name):
+        typer.echo(note)
 
 
 def _secret(name: str) -> str:
@@ -92,14 +98,14 @@ def config_show(
             bad = ", ".join(map(common.source_label, entry.rejected))
             notes.append(f"invalid value in {bad} ignored")
         typer.echo(f"{name:<{width}}  {common.shown_value(name, entry)}  [{'; '.join(notes)}]")
-    common.show_findings(layers)
+    common.show_findings(layers, warnings=True)
 
 
 @config_app.command("get")
 @guard
 def config_get(name: str = _NAME) -> None:
     """Print one setting's effective value (not for keys: see `secrets status`)."""
-    _setting(name)
+    name = _setting(name)
     if name in secret_names():
         common.fail(f"{name} is a secret and is never printed; `secrets status` says if it is set")
     layers, _ = settings_service.load_layers()
@@ -119,8 +125,11 @@ def config_set(
     name: str = _NAME,
     value: str = typer.Argument(..., help="The new value", show_default=False),
 ) -> None:
-    """Save a setting in config.toml, after checking it as the CLI would read it."""
-    _setting(name)
+    """Save a setting in config.toml, after checking it as the CLI would read it. A renamed
+    setting's old name saves the new one."""
+    given, name = name, _setting(name)
+    # Before the value is checked: a refusal then names the new name, and this says why.
+    _renamed(given)
     saved = settings_service.save_setting(name, value)
     typer.echo(f"{name} saved in {saved.path}")
     _warn_after_save(name)
@@ -130,11 +139,13 @@ def config_set(
 @guard
 def config_unset(name: str = _NAME) -> None:
     """Remove a setting from config.toml, so its default applies again (or a name there
-    that is no setting)."""
+    that is no setting). A renamed setting goes under both names, its old and its new one."""
     try:
         removed, path = settings_service.unset_setting(name)
     except settings_service.NotASetting as exc:
         raise typer.BadParameter(str(exc)) from None
+    _renamed(name)
+    name = settings_service.current_name(name)
     if name not in env_names():
         # Not one of ours, so quoted as an error would quote it: a key-like name is not
         # repeated, a control character shows as its escape.
@@ -156,7 +167,8 @@ def config_unset(name: str = _NAME) -> None:
 @config_app.command("validate")
 @guard
 def config_validate() -> None:
-    """Check the settings as improve reads them. Exit 4 when there is anything to fix."""
+    """Check the settings as improve reads them. Exit 4 when there is anything to fix (an
+    old setting name that still works is a note)."""
     from ..prompt_builder import system_prompt
     from ..settings_checks import gate_packs_note, persona_problem
 
@@ -166,7 +178,8 @@ def config_validate() -> None:
     except ValueError as exc:
         problems.append(f"improve would stop with: {exc}")
     layers, settings = settings_service.load_layers()
-    problems += [f"{common.source_label(f.source)}: {f.message}" for f in layers.findings]
+    lines = {f: f"{common.source_label(f.source)}: {f.message}" for f in layers.findings}
+    problems += [line for f, line in lines.items() if not f.warning]
     for profile in settings.configured_profiles():
         try:
             system_prompt(profile, "", settings.profile_overrides)
@@ -176,6 +189,9 @@ def config_validate() -> None:
         problems.append(flagged)
     for problem in dict.fromkeys(problems):
         typer.echo(f"problem: {problem}")
+    # An old setting name that still works (config.ALIASES): a note, never a problem.
+    for line in dict.fromkeys(line for f, line in lines.items() if f.warning):
+        typer.echo(f"note: {line}")
     if note := gate_packs_note(settings):
         typer.echo(f"note: {note}")
     if problems:

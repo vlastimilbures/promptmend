@@ -24,7 +24,7 @@ def test_blocks_on_findings() -> None:
     assert inner.calls == []
 
 
-# ALLOW_CLOUD_OVERRIDE lets a sensitive draft through.
+# PROMPT_GATE_OVERRIDE lets a sensitive draft through.
 def test_allow_override_passes_through() -> None:
     inner = _Stub()
     provider = GatedProvider(inner, allow_override=True)
@@ -115,7 +115,7 @@ def test_block_message_hint(draft: str, hint: str) -> None:
     with pytest.raises(ProviderError) as exc:
         provider.generate(draft, "system")
     assert hint in str(exc.value)
-    assert "ALLOW_CLOUD_OVERRIDE" not in str(exc.value)
+    assert "PROMPT_GATE_OVERRIDE" not in str(exc.value)
     assert ("-iok-" in str(exc.value)) == (draft == "Output is CONFIDENTIAL")
 
 
@@ -263,7 +263,7 @@ def test_block_message_matrix(
     assert "a confidentiality label" in message
     assert not set(message) & set("[]\r\n")
     assert [code for code in _CODE_NAMES if code in message] == []
-    assert "ALLOW_CLOUD_OVERRIDE" not in message
+    assert "PROMPT_GATE_OVERRIDE" not in message
     assert ("--allow-flagged" in message) == (allow_flagged and name != "openrouter")
     assert ("-iok-" in message) == (name == "openrouter" and (soft or allow_flagged))
     assert ("standard model" in message) == (name == "openrouter" and soft and tier == "pro")

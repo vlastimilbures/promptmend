@@ -379,12 +379,12 @@ _ROUND_TRIP = {
     "OPENROUTER_BASE_URL": "https://openrouter.example.com/api/v1",
     "OPENROUTER_MODEL": "openai/gpt-6-luna",
     "OPENROUTER_MAX_TOKENS": "1200",
-    "OPENROUTER_PROVIDER": "openai",
+    "OPENROUTER_ENDPOINT": "openai",
     "OPENROUTER_REASONING_EFFORT": "low",
     "OPENROUTER_ALLOW_FALLBACKS": "false",
     "OPENROUTER_DATA_COLLECTION": "deny",
     "OPENROUTER_PRO_MODEL": "google/gemini-3.5-flash-lite",
-    "OPENROUTER_PRO_PROVIDER": "google-ai-studio",
+    "OPENROUTER_PRO_ENDPOINT": "google-ai-studio",
     "OPENROUTER_PRO_REASONING_EFFORT": "high",
     "OPENROUTER_PRO_MAX_TOKENS": "3000",
     "PROMPT_PRO_TIMEOUT_SECONDS": "90",
@@ -397,14 +397,14 @@ _ROUND_TRIP = {
     "ANTHROPIC_BASE_URL": "https://anthropic.example.com",
     "ANTHROPIC_MODEL": "claude-opus-5",
     "ANTHROPIC_MAX_TOKENS": "1800",
-    "ANTHROPIC_EFFORT": "xhigh",
+    "ANTHROPIC_REASONING_EFFORT": "xhigh",
     "ANTHROPIC_TEMPERATURE": "0.3",
     "OPENAI_BASE_URL": "https://openai.example.com/v1",
     "OPENAI_MODEL": "gpt-6",
     "OPENAI_MAX_TOKENS": "1600",
     "OPENAI_REASONING_EFFORT": "medium",
     "OPENAI_TEMPERATURE": "0.7",
-    "ALLOW_CLOUD_OVERRIDE": "true",
+    "PROMPT_GATE_OVERRIDE": "true",
     "PROMPT_LOCAL_ONLY": "true",
     "PROMPT_GATE_LOCAL": "true",
     "PROMPT_EXTRA_PATTERNS": r"project[- ]falcon;CUST-\d{6}",
@@ -1053,7 +1053,7 @@ def test_copied_env_example_pins_no_defaults(tmp_path: Path) -> None:
     layers = ConfigLayers.resolve()
     active = {k for layer in layers.layers[1:-1] for k in layer.values}
     assert active == {"OPENROUTER_API_KEY", "PROMPT_PERSONA"}
-    for name in ("OPENROUTER_MODEL", "OPENROUTER_PROVIDER", "OPENROUTER_REASONING_EFFORT"):
+    for name in ("OPENROUTER_MODEL", "OPENROUTER_ENDPOINT", "OPENROUTER_REASONING_EFFORT"):
         assert layers.entries[name].source == "default"
 
 

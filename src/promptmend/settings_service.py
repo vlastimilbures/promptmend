@@ -15,7 +15,7 @@ import os
 from pathlib import Path
 
 from . import config_files, config_store, paths
-from .config import ConfigLayers, Settings, env_names
+from .config import ALIASES, ALIASES_REMOVED_IN, ConfigLayers, Settings, env_names, former_names
 from .redaction import looks_like_a_key, redact_words, safe_repr
 
 # The user's own credential patterns: its value may match itself, so it is never hidden or
@@ -118,9 +118,23 @@ def check_setting(name: str, value: str) -> None:
     config_store.toml_value(name, value)
 
 
+def current_name(name: str) -> str:
+    """``name``, or the new name of a renamed setting (config.ALIASES)."""
+    return ALIASES.get(name, name)
+
+
+def renamed_note(name: str) -> str | None:
+    """What `config set|unset` of an old name (config.ALIASES) says first, or None."""
+    if name not in ALIASES:
+        return None
+    return f"{name} is now {ALIASES[name]}; the old name works until {ALIASES_REMOVED_IN}"
+
+
 def save_setting(name: str, value: str) -> config_store.SavedSettings:
     """`config set` without the printing, shared with setup and the interface: check_setting(),
-    refuse legacy mode (ServiceError), then save ``value`` in config.toml."""
+    refuse legacy mode (ServiceError), then save ``value`` in config.toml. An old name
+    (config.ALIASES) is saved as its new one."""
+    name = current_name(name)
     check_setting(name, value)
     refuse_in_legacy_mode(config_files.SETTINGS_FILE)
     return config_store.save_settings(config_store.read_settings(), {name: value})
@@ -144,11 +158,13 @@ def unset_setting(name: str) -> tuple[bool, Path]:
     array holding one) is a usage error: a table is never removed whole (#454). A secret is
     removed only when config.toml holds it (a key saved there by hand blocks every other
     save, #454); its value is never read out, and the key is saved again with `secrets set`.
-    Otherwise a secret is refused, as in legacy mode."""
+    Otherwise a secret is refused, as in legacy mode. A renamed setting is removed under
+    both names (config.ALIASES), its old one or its new one given: either left behind would
+    keep applying."""
     secret = config_store.secret_refusal(name, "remove")
     if secret and legacy_env():
         raise ServiceError(secret, usage=True)
-    known = name in env_names()
+    known = name in env_names() or name in ALIASES
     if not known and legacy_env():
         raise NotASetting(name)
     refuse_in_legacy_mode(config_files.SETTINGS_FILE)
@@ -157,15 +173,17 @@ def unset_setting(name: str) -> tuple[bool, Path]:
         raise ServiceError(secret, usage=True)
     if not known and (name == config_files.VERSION_KEY or name not in snapshot.table):
         raise NotASetting(name)
-    if name in snapshot.table and not _plain_value(snapshot.table[name]):
+    current = current_name(name)
+    names = [n for n in (current, *former_names(current)) if n in snapshot.table]
+    if section := next((n for n in names if not _plain_value(snapshot.table[n])), None):
         raise ServiceError(
-            f"{safe_repr(name)} in {snapshot.path} is a section, not a setting; edit the "
+            f"{safe_repr(section)} in {snapshot.path} is a section, not a setting; edit the "
             "file by hand",
             usage=True,
         )
-    if name not in snapshot.table:
+    if not names:
         return False, snapshot.path
-    config_store.save_settings(snapshot, {name: None})
+    config_store.save_settings(snapshot, dict.fromkeys(names))
     return True, snapshot.path
 
 
@@ -183,9 +201,14 @@ def store_key(name: str, value: str) -> str:
 
 def env_override(name: str) -> str | None:
     """The warning to show after saving ``name`` while a real environment variable outranks
-    it, or None."""
-    if name in os.environ:
-        return f"the environment variable {name} is set and overrides the saved value"
+    it, or None. A renamed setting's old name (config.ALIASES) in the environment outranks it
+    too; the warning names the variable that is set (the new one when both are, since it wins
+    there)."""
+    name = current_name(name)
+    for variable in (name, *former_names(name)):
+        if variable in os.environ:
+            old = f" (the old name of {name})" if variable != name else ""
+            return f"the environment variable {variable}{old} is set and overrides the saved value"
     return None
 
 

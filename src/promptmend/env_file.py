@@ -13,7 +13,7 @@ from .paths import ENV_FILE_VAR
 
 def _parse_value(raw: str) -> str:
     """A .env value: the text inside a leading quote pair, else the text before an inline
-    ` # comment` (so `OPENROUTER_PROVIDER=openai  # note` is just `openai`)."""
+    ` # comment` (so `OPENROUTER_ENDPOINT=openai  # note` is just `openai`)."""
     value = raw.strip()
     if value[:1] in ("'", '"'):
         end = value.find(value[0], 1)

@@ -63,7 +63,7 @@ class GatedProvider:
     sensitive drafts. factory.make_provider() applies it, so no code path can skip it.
 
     ``allow_flagged`` sends a draft once despite soft findings only (SOFT_FINDINGS); the
-    caller shows ``sent_despite`` with the result. ``allow_override`` (ALLOW_CLOUD_OVERRIDE)
+    caller shows ``sent_despite`` with the result. ``allow_override`` (PROMPT_GATE_OVERRIDE)
     turns the gate off for every finding. ``packs`` (PROMPT_GATE_PACKS) names the
     locale-specific pattern packs scanned besides the built-in patterns. ``tier``
     (Settings.call_tier) only changes the block message's words. ``sent_despite`` keeps the

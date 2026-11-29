@@ -113,8 +113,8 @@ def _regexes(raw: str) -> str:
 PRO_PROVIDERS = tuple(name for name, spec in PROVIDERS.items() if spec.pro)
 # OpenRouter `reasoning.effort` and OpenAI `reasoning_effort` values accepted by --effort.
 EFFORTS = ("none", "minimal", "low", "medium", "high")
-# Anthropic Messages API `output_config.effort` values (ANTHROPIC_EFFORT). Not --effort's set:
-# Anthropic has no none or minimal, so --effort stays refused for Anthropic.
+# Anthropic Messages API `output_config.effort` values (ANTHROPIC_REASONING_EFFORT). Not
+# --effort's set: Anthropic has no none or minimal, so --effort stays refused for Anthropic.
 ANTHROPIC_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
 

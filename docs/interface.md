@@ -239,7 +239,7 @@ The list has the focus when the tab opens. Its keys:
 | Space | Switch a true/false setting, saved at once. On the fold line, show or hide the advanced settings |
 | Enter | On the fold line, show or hide the advanced settings. Elsewhere: switch a true/false setting; pick from a list (the current value and the default marked `(current)` and `(default)`); type a value (prefilled, the persona too), checked as the CLI reads it: a rejected value or one that looks like a key stays in the dialog with the reason, and nothing is saved. Both dialogs have a **Use default** button, the same as `u`. On a key's row, the Set key dialog |
 | `u` | Back to the default (`config unset`). On a key's row, the Remove key dialog; on the fold line, nothing. Only while the list has the focus |
-| `/` | Filter by name or group. The filter searches all 49 settings, the advanced ones too, whether the fold is open or not, and shows the count as `N of 49`; the fold line and the two Triggers lines are hidden while it holds text. Escape clears it and goes back to the list, the fold as it was |
+| `/` | Filter by name or group (a [renamed setting](configuration.md#renamed-settings) by its old name too, so `ALLOW_CLOUD_OVERRIDE` finds `PROMPT_GATE_OVERRIDE`). The filter searches all 49 settings, the advanced ones too, whether the fold is open or not, and shows the count as `N of 49`; the fold line and the two Triggers lines are hidden while it holds text. Escape clears it and goes back to the list, the fold as it was |
 
 Every change is saved in `config.toml` as `promptmend config set` saves it (keys in the secrets
 file), and shows and logs its command (`$ promptmend config set PROMPT_OUTPUT clipboard`,

@@ -141,7 +141,7 @@ def body_error(label: str, body: object) -> ProviderError | None:
 
 
 # Failures retried once: a rate limit or an unavailable upstream, which a pinned endpoint
-# (OPENROUTER_PRO_PROVIDER) cannot route around. 500 is not: it is usually the request itself.
+# (OPENROUTER_PRO_ENDPOINT) cannot route around. 500 is not: it is usually the request itself.
 RETRY_STATUSES = frozenset({429, 502, 503, 504, 529})
 # Wait before the retry, unless the server's Retry-After says otherwise.
 RETRY_DELAY = 1.0

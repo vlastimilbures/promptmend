@@ -26,7 +26,7 @@ match files it writes into Espanso. Read it after [installing](install.md) and r
 | `-iok-` | `-i-`, sent once despite a flagged label, ID, email or IBAN ([overriding a block](privacy.md#overriding-a-block)) | OpenRouter | `OPENROUTER_API_KEY` | Yes, gated, flagged soft findings let through | `PROMPT_PROFILE` |
 | `-il-` | General prompt improvement, fully local | Ollama | — | No (see below) | `PROMPT_LOCAL_PROFILE` (`general`) |
 | `-ilm-` | General prompt improvement, fully local | LM Studio | — | No (see below) | `PROMPT_LOCAL_PROFILE` (`general`) |
-| `-ic-` | The golden-template rewrite through Claude (`ANTHROPIC_MODEL`, Claude Sonnet 5.5 at `ANTHROPIC_EFFORT` `low` by default; commented out by default) | Anthropic | `ANTHROPIC_API_KEY` | Yes, [gated](privacy.md#the-data-protection-gate) | `PROMPT_PROFILE` (`default`) |
+| `-ic-` | The golden-template rewrite through Claude (`ANTHROPIC_MODEL`, Claude Sonnet 5.5 at `ANTHROPIC_REASONING_EFFORT` `low` by default; commented out by default) | Anthropic | `ANTHROPIC_API_KEY` | Yes, [gated](privacy.md#the-data-protection-gate) | `PROMPT_PROFILE` (`default`) |
 | `-io-` | The golden-template rewrite through OpenAI directly (commented out by default) | OpenAI | `OPENAI_API_KEY` | Yes, [gated](privacy.md#the-data-protection-gate) | `PROMPT_PROFILE` (`default`) |
 | `-p-` | An empty golden template to fill in, opening with your persona | — | — | No | — |
 | `-risk-` | A static risk-analysis prompt scaffold to fill in: the example static snippet, yours to edit or delete | — | — | No | — |
@@ -43,7 +43,7 @@ working; `promptmend espanso deploy` updates it to follow the setting. See
 first and blocks keys, tokens, passwords, cards, IDs, confidentiality labels and your own
 patterns. `-iok-` lets one draft through when every finding is a label, an ID, an email
 address or an IBAN; keys, tokens, passwords, cards and your own patterns stay blocked.
-`ALLOW_CLOUD_OVERRIDE=true` turns the gate off for every call, so prefer `-iok-`. `-il-` and
+`PROMPT_GATE_OVERRIDE=true` turns the gate off for every call, so prefer `-iok-`. `-il-` and
 `-ilm-` keep the draft on your machine only while their base URL is loopback and the Ollama
 model has no `cloud` tag; otherwise the draft leaves it and the gate runs as for a cloud call
 (see [Local only](privacy.md#local-only)).
@@ -70,7 +70,7 @@ no provider, so it runs on `PROMPT_PRO_PROVIDER` once the current match file is 
 names OpenRouter):
 
 - `openrouter` (the default): `OPENROUTER_PRO_MODEL` (`openai/gpt-6-luna`) on its
-  `OPENROUTER_PRO_PROVIDER` pin at `OPENROUTER_PRO_REASONING_EFFORT`, capped at
+  `OPENROUTER_PRO_ENDPOINT` pin at `OPENROUTER_PRO_REASONING_EFFORT`, capped at
   `OPENROUTER_PRO_MAX_TOKENS` (empty: `OPENROUTER_MAX_TOKENS`).
 - `openai`: OpenAI's own API with its own settings: `OPENAI_MODEL` (`gpt-6-luna`, the same
   model) at `OPENAI_REASONING_EFFORT`, capped at `OPENAI_MAX_TOKENS`. Needs `OPENAI_API_KEY`.
@@ -205,14 +205,14 @@ Three things to know:
 | Timeout (s) | `30`, `60`, `120` |
 
 Every list starts with, and defaults to, `default`, which keeps the pro-tier setting:
-`OPENROUTER_PRO_MODEL` with its `OPENROUTER_PRO_PROVIDER` pin, `OPENROUTER_PRO_REASONING_EFFORT`,
+`OPENROUTER_PRO_MODEL` with its `OPENROUTER_PRO_ENDPOINT` pin, `OPENROUTER_PRO_REASONING_EFFORT`,
 `OPENROUTER_PRO_MAX_TOKENS` (or `OPENROUTER_MAX_TOKENS` while that is empty, as it is by
 default) and `PROMPT_PRO_TIMEOUT_SECONDS`. High effort with a large output cap may need `60`
 or `120` rather than `default` (45 seconds unless you changed it).
 
 The four picks reach the CLI as `--model`, `--effort`, `--max-tokens` and `--timeout`, each
 one whole argument, on top of `--tier pro`. In `--model`, the part before `@` is the model and
-the part after it replaces the `OPENROUTER_PRO_PROVIDER` pin for this call, so
+the part after it replaces the `OPENROUTER_PRO_ENDPOINT` pin for this call, so
 `google/gemini-3.5-flash-lite@google-ai-studio/flex` runs that model on Google AI Studio's
 flex endpoint.
 

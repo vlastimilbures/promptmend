@@ -61,7 +61,7 @@ BASIC = (
     ("Output", "PROMPT_TIMEOUT_SECONDS"),
     ("Privacy", "PROMPT_LOCAL_ONLY"),
     ("Privacy", "PROMPT_GATE_LOCAL"),
-    ("Privacy", "ALLOW_CLOUD_OVERRIDE"),
+    ("Privacy", "PROMPT_GATE_OVERRIDE"),
     ("Privacy", "PROMPT_UPDATE_CHECK"),
     ("History", "PROMPT_HISTORY"),
     ("Anthropic", "ANTHROPIC_API_KEY"),
@@ -84,16 +84,16 @@ ADVANCED = (
     ("Privacy", "OPENROUTER_DATA_COLLECTION"),
     ("History", "PROMPT_HISTORY_RETENTION_DAYS"),
     ("OpenRouter", "OPENROUTER_BASE_URL"),
-    ("OpenRouter", "OPENROUTER_PROVIDER"),
+    ("OpenRouter", "OPENROUTER_ENDPOINT"),
     ("OpenRouter", "OPENROUTER_REASONING_EFFORT"),
     ("OpenRouter", "OPENROUTER_MAX_TOKENS"),
     ("OpenRouter", "OPENROUTER_ALLOW_FALLBACKS"),
-    ("OpenRouter", "OPENROUTER_PRO_PROVIDER"),
+    ("OpenRouter", "OPENROUTER_PRO_ENDPOINT"),
     ("OpenRouter", "OPENROUTER_PRO_REASONING_EFFORT"),
     ("OpenRouter", "OPENROUTER_PRO_MAX_TOKENS"),
     ("Anthropic", "ANTHROPIC_BASE_URL"),
     ("Anthropic", "ANTHROPIC_MAX_TOKENS"),
-    ("Anthropic", "ANTHROPIC_EFFORT"),
+    ("Anthropic", "ANTHROPIC_REASONING_EFFORT"),
     ("Anthropic", "ANTHROPIC_TEMPERATURE"),
     ("OpenAI", "OPENAI_BASE_URL"),
     ("OpenAI", "OPENAI_REASONING_EFFORT"),
@@ -177,7 +177,7 @@ def test_dot_rules() -> None:
     # The dot says only "set by you", for every kind of row (#388): a switch on by default
     # is hollow; one set to off, or to its own default, is filled.
     assert seen("PROMPT_UPDATE_CHECK") == ("on", False, "default")
-    assert seen("ALLOW_CLOUD_OVERRIDE") == ("off", False, "default")
+    assert seen("PROMPT_GATE_OVERRIDE") == ("off", False, "default")
     assert seen("PROMPT_HISTORY") == ("off", True, "environment")
     assert seen("PROMPT_LOCAL_ONLY") == ("off", True, "environment")
     # A value: filled when set somewhere, hollow at its built-in default.
@@ -227,7 +227,7 @@ def test_the_switch_state_is_the_value_not_the_dot() -> None:
     assert rows["PROMPT_UPDATE_CHECK"].switched_on  # on, at its default: hollow
     assert not rows["PROMPT_HISTORY"].switched_on  # off, set by you: filled
     assert rows["PROMPT_LOCAL_ONLY"].switched_on
-    assert not rows["ALLOW_CLOUD_OVERRIDE"].switched_on
+    assert not rows["PROMPT_GATE_OVERRIDE"].switched_on
     assert not any(r.switched_on for r in rows.values() if r.meta.kind != model.BOOL)
 
 
@@ -255,11 +255,11 @@ def test_the_empty_words() -> None:
     efforts = ("OPENROUTER", "OPENROUTER_PRO", "OPENAI")
     assert words == {
         **{f"{p}_REASONING_EFFORT": "not sent" for p in efforts},
-        "ANTHROPIC_EFFORT": "not sent",
+        "ANTHROPIC_REASONING_EFFORT": "not sent",
         **{f"{p}_TEMPERATURE": "not sent" for p in ("PROMPT", "ANTHROPIC", "OPENAI")},
         "OPENROUTER_DATA_COLLECTION": "not sent",
-        "OPENROUTER_PROVIDER": "any endpoint",
-        "OPENROUTER_PRO_PROVIDER": "any endpoint",
+        "OPENROUTER_ENDPOINT": "any endpoint",
+        "OPENROUTER_PRO_ENDPOINT": "any endpoint",
         "OPENROUTER_PRO_MAX_TOKENS": "as standard",
         "PROMPT_PRO_PROFILE": "as PROMPT_PROFILE",
         "PROMPT_LOCAL_PROFILE": "as PROMPT_PROFILE",
@@ -288,6 +288,29 @@ def test_the_filter_matches_name_and_group_in_any_case() -> None:
     assert model.rows(state, "keys") == []
     assert model.rows(state, "  ") == model.rows(state)
     assert model.rows(state, "nothing-like-this") == []
+
+
+# The filter finds a renamed setting by its old name too (#403), any case, and only that row.
+def test_the_filter_matches_an_old_name() -> None:
+    state = _state({})
+    assert [r.name for r in model.rows(state, "allow_cloud_override")] == ["PROMPT_GATE_OVERRIDE"]
+    assert [r.name for r in model.rows(state, "ANTHROPIC_EFFORT")] == ["ANTHROPIC_REASONING_EFFORT"]
+    assert [r.name for r in model.rows(state, "OPENROUTER_PRO_PROVIDER")] == [
+        "OPENROUTER_PRO_ENDPOINT"
+    ]
+
+
+# A value set under an old name shows on the new name's row, from its real layer.
+def test_a_value_under_an_old_name_shows_on_the_new_row() -> None:
+    rows = {r.name: r for r in model.rows(_state({"ALLOW_CLOUD_OVERRIDE": "true"}))}
+    row = rows["PROMPT_GATE_OVERRIDE"]
+    assert (row.value, row.custom, row.source, row.switched_on) == (
+        "on",
+        True,
+        "environment",
+        True,
+    )
+    assert "ALLOW_CLOUD_OVERRIDE" not in rows
 
 
 def test_rows_are_frozen() -> None:

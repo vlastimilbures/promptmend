@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 import pytest
 from bench_module import bench
 
-from promptmend.config import env_names
+from promptmend.config import ALIASES, ALIASES_REMOVED_IN, env_names
 from promptmend.paths import ENV_FILE_VAR
 
 if TYPE_CHECKING:
@@ -49,9 +49,25 @@ def _load_script(name: str) -> ModuleType:
     return module
 
 
+_RENAMED = "\n## Renamed settings\n"
+
+
 def _config_rows() -> set[str]:
+    """The settings tables' names: every table before "Renamed settings"."""
     text = (REPO / "docs" / "configuration.md").read_text("utf-8")
-    return set(re.findall(r"^\| `([A-Z_]+)`", text, re.MULTILINE))
+    return set(re.findall(r"^\| `([A-Z_]+)`", text.partition(_RENAMED)[0], re.MULTILINE))
+
+
+# The "Renamed settings" table is exactly config.ALIASES, each with its removal release.
+def test_renamed_settings_table_is_the_aliases() -> None:
+    text = (REPO / "docs" / "configuration.md").read_text("utf-8")
+    _, found, rest = text.partition(_RENAMED)
+    assert found
+    section = rest.partition("\n## ")[0]
+    rows = re.findall(r"^\| `([A-Z_]+)` \| `([A-Z_]+)` \| ([0-9.]+) \|$", section, re.MULTILINE)
+    assert {old: new for old, new, _ in rows} == dict(ALIASES)
+    assert len(rows) == len(ALIASES)
+    assert {until for *_, until in rows} == {ALIASES_REMOVED_IN}
 
 
 # Every setting is documented in docs/configuration.md's settings tables and in .env.example

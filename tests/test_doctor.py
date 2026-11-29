@@ -274,6 +274,8 @@ def test_config_modes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert (check.data["mode"], check.status) == ("defaults", "warn")
     assert check.data["findings"][0]["source"] == f"file:{env}"
     assert "no longer read" in check.data["findings"][0]["message"]
+    # Each finding says whether it is only a warning (an old setting name, #403): this one is not.
+    assert check.data["findings"][0]["warning"] is False
     paths.settings_file().write_text("config_version = 1\n", "utf-8")
     check = _config()
     assert (check.data["mode"], check.status) == ("saved", "warn")

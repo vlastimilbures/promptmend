@@ -67,7 +67,7 @@ unless `PROMPT_GATE_LOCAL=true`), and name what it matches, never the text.
 
 | Provider | Recipients |
 |----------|------------|
-| OpenRouter (`-i-`, `-iok-`, `-if-`, and `-ip-` while `PROMPT_PRO_PROVIDER` is `openrouter`, the default) | OpenRouter (`OPENROUTER_BASE_URL`), and the upstream endpoint that serves the model: the one pinned by `OPENROUTER_PROVIDER` (`OPENROUTER_PRO_PROVIDER` for `-ip-`, the form's pick for `-if-`), or another endpoint serving the same model when OpenRouter falls back, which `OPENROUTER_ALLOW_FALLBACKS` allows by default (`false` makes the pin binding). An empty pin leaves the choice to OpenRouter. The request carries an `X-Title: promptmend` header, which attributes the calls to this app in OpenRouter's dashboard (the benchmark script sends `promptmend-bench`) |
+| OpenRouter (`-i-`, `-iok-`, `-if-`, and `-ip-` while `PROMPT_PRO_PROVIDER` is `openrouter`, the default) | OpenRouter (`OPENROUTER_BASE_URL`), and the upstream endpoint that serves the model: the one pinned by `OPENROUTER_ENDPOINT` (`OPENROUTER_PRO_ENDPOINT` for `-ip-`, the form's pick for `-if-`), or another endpoint serving the same model when OpenRouter falls back, which `OPENROUTER_ALLOW_FALLBACKS` allows by default (`false` makes the pin binding). An empty pin leaves the choice to OpenRouter. The request carries an `X-Title: promptmend` header, which attributes the calls to this app in OpenRouter's dashboard (the benchmark script sends `promptmend-bench`) |
 | Anthropic (`-ic-`, commented out; `-ip-` with `PROMPT_PRO_PROVIDER=anthropic`, once the current match file is deployed) | Anthropic (`ANTHROPIC_BASE_URL`) |
 | OpenAI (`-io-`, commented out; `-ip-` with `PROMPT_PRO_PROVIDER=openai`, once the current match file is deployed) | OpenAI (`OPENAI_BASE_URL`), called directly, not through OpenRouter |
 | Ollama / LM Studio on `localhost` (`-il-`, `-ilm-`) | Nobody else, as long as the server on this machine runs the model itself (a `localhost` relay that forwards to a cloud API is not detected; a `cloud`-tagged Ollama model is the next row). These triggers use the `general` profile, which has no persona |
@@ -114,7 +114,7 @@ If the pinned endpoint (or the `-ip-`/`-if-` one) does not qualify, OpenRouter f
 another endpoint that does while `OPENROUTER_ALLOW_FALLBACKS=true`.
 
 Otherwise the trigger pastes an error marker instead of a rewrite, typically
-`[promptmend: OpenRouter returned HTTP 404: not found…]` followed by OpenRouter's reason. Pick another endpoint (`OPENROUTER_PROVIDER`, `OPENROUTER_PRO_PROVIDER`)
+`[promptmend: OpenRouter returned HTTP 404: not found…]` followed by OpenRouter's reason. Pick another endpoint (`OPENROUTER_ENDPOINT`, `OPENROUTER_PRO_ENDPOINT`)
 or clear the setting.
 
 ## The data-protection gate
@@ -230,8 +230,10 @@ trigger can do.
   remote Ollama or LM Studio have no such trigger, so their message offers none.
 - Keys, tokens, passwords, cards, private keys, a bare token and your own
   `PROMPT_EXTRA_PATTERNS` are never sent this way.
-- `ALLOW_CLOUD_OVERRIDE=true` turns the gate off for every finding and every later call; prefer
-  `-iok-` for a one-off.
+- `PROMPT_GATE_OVERRIDE=true` turns the gate off for every finding and every later call; prefer
+  `-iok-` for a one-off. Its old name `ALLOW_CLOUD_OVERRIDE` does the same until 0.30.0
+  ([renamed settings](configuration.md#renamed-settings)); where both names are set in one
+  place, the new one decides, so `PROMPT_GATE_OVERRIDE=false` keeps the gate on there.
 
 ### Cloud model aliases
 
