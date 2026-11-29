@@ -515,8 +515,10 @@ class ImproveOptions:
 def run_improve(
     watch: Watchdog, rec: recorder.Recorder, ran: pipeline.Rewrite, options: ImproveOptions
 ) -> None:
-    """One improve run. ``source`` None is chosen by pipeline.choose_source(); the exit code
-    is the watchdog's (exit_code()): 0 unless --fail-on-marker and a failure marker."""
+    """One improve run with ``options``. The draft is read from ``options.source``, or, when
+    that is None, from where pipeline.choose_source() picks (--text, a pipe or a file on
+    stdin, else the clipboard); the exit code is the watchdog's (exit_code()): 0 unless
+    --fail-on-marker and a failure marker."""
     try:
         # A stalled file system can block the load: bounded from the start (#331).
         watch.arm_loading(options.timeout)

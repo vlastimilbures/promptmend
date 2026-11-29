@@ -1,5 +1,5 @@
 """What setup does: the decisions and the writes shared by the two setup flows, the
-wizard (tui/setup_wizard.py) and `setup --non-interactive`/`--plain` (commands/setup.py). Both
+wizard (tui/setup_wizard.py) and `setup --non-interactive` (commands/setup.py). Both
 are presentation over this module: they print or show the outcomes, in their own words, and
 neither decides what to save, where, or when. setup_guide.py holds what they say; this module
 neither imports nor loads Typer, Click or Textual, and nothing from commands/

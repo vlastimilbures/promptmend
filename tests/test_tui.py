@@ -1251,6 +1251,18 @@ async def press(app: ManageApp, pilot: Pilot[int], selector: str) -> None:
     await settle(pilot)
 
 
+async def click_on(app: ManageApp, pilot: Pilot[int], selector: str) -> None:
+    """A real click that lands on ``selector``. Pilot.click() says whether the widget was
+    under the pointer when the click arrived; on a slow runner it can miss while the pane is
+    still being laid out (windows-latest, 3.12, in #460's run: the dialog never opened). A
+    miss is repeated; a click that landed is not, so what it should open is still checked."""
+    for _ in range(50):
+        if await pilot.click(selector):
+            return
+        await pilot.pause(0.05)
+    raise AssertionError(f"the click never landed on {selector}\n{threads_now(app)}")
+
+
 async def fill(app: ManageApp, pilot: Pilot[int], **values: str) -> None:
     """Set a dialog's fields by id and submit it."""
     for field_id, value in values.items():
@@ -3212,13 +3224,15 @@ def test_checks_test_call_works_on_the_quick_state(
         await until(pilot, lambda: checks.ready)
         assert not _state(app).full
         assert not checks.query_one("#smoke", Button).disabled
-        await pilot.click("#smoke")
-        await until(pilot, lambda: isinstance(app.screen, FormModal))
+        await click_on(app, pilot, "#smoke")
+        await until(
+            pilot, lambda: isinstance(app.screen, FormModal), lambda: (app.screen, app.focused)
+        )
         assert _dialog(app).dialog_title == "Test call"
         # The dialog focuses its field once it is mounted: on a slow runner the screen is
         # there a moment before the focus is (seen on windows-latest, 3.12).
         await until(pilot, lambda: _focused_id(app) == "provider")
-        await pilot.click("#submit")
+        await click_on(app, pilot, "#submit")
         await until(pilot, lambda: checks.last_message.startswith("ok: "), lambda: called)
         assert checks.last_message == "ok: improve reached the stub"
         assert not _state(app).full
