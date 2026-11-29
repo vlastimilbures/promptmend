@@ -440,6 +440,102 @@ def test_config_unset_never_repeats_a_key_like_name(saved: Path) -> None:
     assert KEY not in str(settings_service.NotASetting(KEY))
 
 
+# `config unset` removes a name only when its value is a plain one (an array of scalars
+# too): a table, an array of tables or of inline tables (at any depth) is a section, which is
+# refused as a usage error and left for the user to edit, a setting's name too (#454).
+def test_config_unset_never_removes_a_section(saved: Path) -> None:
+    saved.mkdir(parents=True, exist_ok=True)
+    toml = saved / "config.toml"
+    text = (
+        'LIST = [1, [2, 3]]\nINLINE = [{ a = 1 }]\nNESTED = [[{ a = 1 }]]\nLMSTUDIO_MODEL = "m"\n'
+        '[ui]\ntheme = "dark"\n[[hooks]]\nx = 1\n[OLLAMA_MODEL]\nname = "m"\n'
+    )
+    toml.write_text(text, "utf-8")
+    for name in ("ui", "hooks", "INLINE", "NESTED", "OLLAMA_MODEL"):
+        result = _run("config", "unset", name)
+        assert result.exit_code == 2, name
+        expected = f"'{name}' in {toml} is a section, not a setting; edit the file by hand"
+        assert expected in _plain(result.output)
+        assert toml.read_text("utf-8") == text
+    assert _run("config", "unset", "LIST").exit_code == 0
+    assert "LIST" not in config_store.read_settings().table
+
+
+# A key saved by hand in config.toml blocks every save, and the refusal and `config validate`
+# name the way out; `config unset` clears it without repeating it or moving it to the secrets
+# file, and saves work again. A secret config.toml does not hold is refused as before, and in
+# legacy mode always (#454).
+def test_config_unset_clears_a_secret_saved_in_config_toml(
+    saved: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    name = "OPENROUTER_API_KEY"
+    saved.mkdir(parents=True, exist_ok=True)
+    toml = saved / "config.toml"
+    toml.write_text(f'{name} = "{KEY}"\nOLLAMA_MODEL = "m"\n', "utf-8")
+    way_out = (
+        f"{name} in config.toml is a secret; clear it with `promptmend config unset {name}` "
+        f"and save the key with `promptmend secrets set {name}`"
+    )
+    blocked = _run("config", "set", "OLLAMA_MODEL", "n")
+    assert blocked.exit_code == 1
+    assert f"{way_out}; until then nothing is saved in config.toml" in _plain(blocked.output)
+    validate = _run("config", "validate")
+    assert f"problem: {toml}: {way_out}" in validate.stdout
+    unset = _run("config", "unset", name)
+    assert (unset.exit_code, unset.stderr) == (0, "")
+    assert unset.stdout == (
+        f"{name} removed from {toml}; save the key with `promptmend secrets set {name}`.\n"
+    )
+    assert KEY not in blocked.output + validate.output + unset.output
+    assert config_store.read_settings().table == {"config_version": 1, "OLLAMA_MODEL": "m"}
+    assert config_store.saved_secret_names() == ()
+    assert _run("config", "set", "OLLAMA_MODEL", "n").exit_code == 0
+    refusal = config_store.secret_refusal(name, "remove")
+    assert refusal == (
+        f"{name} is a secret: remove it from the secrets file with "
+        f"`promptmend secrets remove {name}`"
+    )
+    again = _run("config", "unset", name)
+    assert again.exit_code == 2
+    assert refusal in _plain(again.output)
+    env = tmp_path / "legacy.env"
+    env.write_text(f"{name}={KEY}\n", "utf-8")
+    monkeypatch.setenv("PROMPTMEND_ENV", str(env))
+    legacy = _run("config", "unset", name)
+    assert legacy.exit_code == 2
+    assert refusal in _plain(legacy.output)
+    assert env.read_text("utf-8") == f"{name}={KEY}\n"
+
+
+# Two keys saved by hand in config.toml do not block each other's removal: they are cleared
+# one at a time, while any other save waits until neither is left (#454).
+def test_config_unset_clears_two_secrets_one_at_a_time(saved: Path) -> None:
+    other = "sk-ant-api03-" + "cd34" * 16
+    saved.mkdir(parents=True, exist_ok=True)
+    toml = saved / "config.toml"
+    toml.write_text(
+        f'OPENROUTER_API_KEY = "{KEY}"\nANTHROPIC_API_KEY = "{other}"\nOLLAMA_MODEL = "m"\n',
+        "utf-8",
+    )
+    outputs = []
+    first = _run("config", "unset", "OPENROUTER_API_KEY")
+    outputs.append(first.output)
+    assert first.exit_code == 0
+    table = config_store.read_settings().table
+    assert table == {"config_version": 1, "ANTHROPIC_API_KEY": other, "OLLAMA_MODEL": "m"}
+    blocked = _run("config", "set", "OLLAMA_MODEL", "n")
+    outputs.append(blocked.output)
+    assert blocked.exit_code == 1
+    assert "ANTHROPIC_API_KEY in config.toml is a secret" in _plain(blocked.output)
+    assert "OPENROUTER_API_KEY" not in blocked.output
+    second = _run("config", "unset", "ANTHROPIC_API_KEY")
+    outputs.append(second.output)
+    assert second.exit_code == 0
+    assert config_store.read_settings().table == {"config_version": 1, "OLLAMA_MODEL": "m"}
+    assert _run("config", "set", "OLLAMA_MODEL", "n").exit_code == 0
+    assert not any(KEY in out or other in out for out in outputs)
+
+
 def _dotenv(saved: Path) -> Path:
     saved.mkdir(parents=True, exist_ok=True)
     env = saved / ".env"

@@ -123,20 +123,43 @@ def save_setting(name: str, value: str) -> config_store.SavedSettings:
     return config_store.save_settings(config_store.read_settings(), {name: value})
 
 
+def _plain_value(value: object) -> bool:
+    """Whether ``value``, read from config.toml, is one value rather than a section: not a
+    table, and not an array holding one at any depth (an array of tables, or of inline
+    tables, nested arrays included)."""
+    if isinstance(value, dict):
+        return False
+    return not isinstance(value, list) or all(_plain_value(item) for item in value)
+
+
 def unset_setting(name: str) -> tuple[bool, Path]:
     """`config unset` without the printing, shared with setup and the interface's reset:
-    refuse a secret and legacy mode (ServiceError), then remove ``name`` from config.toml.
-    Whether it was saved there, and the file's path. A name that is no setting (one a
-    release removed, PROMPT_UI_INTRO) is removed only when config.toml holds it, else
-    NotASetting, as in legacy mode."""
-    _not_a_secret(name, "remove")
+    refuse legacy mode (ServiceError), then remove ``name`` from config.toml. Whether it was
+    saved there, and the file's path. A name that is no setting (one a release removed,
+    PROMPT_UI_INTRO) is removed only when config.toml holds it, else NotASetting (as in
+    legacy mode). Whether a setting or not, a name whose value is a section (a table, or an
+    array holding one) is a usage error: a table is never removed whole (#454). A secret is
+    removed only when config.toml holds it (a key saved there by hand blocks every other
+    save, #454); its value is never read out, and the key is saved again with `secrets set`.
+    Otherwise a secret is refused, as in legacy mode."""
+    secret = config_store.secret_refusal(name, "remove")
+    if secret and legacy_env():
+        raise ServiceError(secret, usage=True)
     known = name in env_names()
     if not known and legacy_env():
         raise NotASetting(name)
     refuse_in_legacy_mode(config_files.SETTINGS_FILE)
     snapshot = config_store.read_settings()
+    if secret and name not in snapshot.table:
+        raise ServiceError(secret, usage=True)
     if not known and (name == config_files.VERSION_KEY or name not in snapshot.table):
         raise NotASetting(name)
+    if name in snapshot.table and not _plain_value(snapshot.table[name]):
+        raise ServiceError(
+            f"{safe_repr(name)} in {snapshot.path} is a section, not a setting; edit the "
+            "file by hand",
+            usage=True,
+        )
     if name not in snapshot.table:
         return False, snapshot.path
     config_store.save_settings(snapshot, {name: None})

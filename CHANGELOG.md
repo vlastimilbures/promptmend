@@ -295,6 +295,25 @@ All notable changes to this project are documented here. The format follows
 - Installing or upgrading no longer pulls in Typer 0.29 and Pydantic. Typer 0.29 loads
   Pydantic on every trigger, which makes each one start slower, and it changes the help
   text. Typer is held below 0.29 (#453).
+- `config unset` no longer removes a whole section of `config.toml` (#454). It removed a
+  name whatever its value, so `config unset ui` deleted a `[ui]` table and everything in it
+  (a setting's name written as a table, `[OLLAMA_MODEL]`, likewise). It now removes only a
+  plain value (an array of plain values too); a table, or an array holding a table or an
+  inline table at any depth, is refused with exit 2: `'ui' in <path>/config.toml is a
+  section, not a setting; edit the file by hand`.
+- A key saved by hand in `config.toml` no longer blocks every save for good (#454). It made
+  each `config set`, `config unset`, setup choice and interface save fail with `… is a
+  secret; move it to the secret store before saving`, and `config unset NAME` refused it as
+  a secret, so the file had to be edited by hand. `promptmend config unset
+  OPENROUTER_API_KEY` (any key) now removes it from `config.toml`, without showing it or
+  moving it, and says to save it with `promptmend secrets set OPENROUTER_API_KEY`; with
+  two keys there, each is removed in turn, and saves work again once none is left. The
+  interface's Remove key still works on the secrets file only. `config unset` still refuses
+  a key `config.toml` does not hold, and in legacy mode, now saying to remove it from the
+  secrets file with `promptmend secrets remove NAME` (it said to use a hidden prompt or
+  `--stdin`, which `secrets remove` does not have). The refused save and the `config
+  validate` finding (`OPENROUTER_API_KEY in config.toml is a secret; …`) now name both
+  commands, and the save adds `until then nothing is saved in config.toml`.
 - A key save can now be refused as stale (#413). When the interface and `secrets set` (or
   setup) saved two keys at the same moment, the later write replaced the file the other had
   just written and that key was lost without a message. A save or removal whose secrets file

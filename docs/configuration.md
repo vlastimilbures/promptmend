@@ -90,6 +90,11 @@ promptmend secrets status                            # set or not set, and where
 promptmend secrets remove OPENROUTER_API_KEY
 ```
 
+A key saved by hand in `config.toml` still works, but `config validate` and `doctor` report
+it and nothing more is saved there until it is gone: remove it with
+`promptmend config unset OPENROUTER_API_KEY` (it is not shown or moved) and save it again
+with `promptmend secrets set OPENROUTER_API_KEY`.
+
 A save or removal refuses to write when the secrets file changed between its read and its
 write, as when the interface and `secrets set` save two keys at the same moment: it says that
 nothing was written, and the key the other save wrote stays. Run it again.
