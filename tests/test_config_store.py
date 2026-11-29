@@ -204,7 +204,10 @@ def test_toml_notes(saved_mode: Path) -> None:
     messages = " | ".join(f.message for f in repair.findings)
     assert "config_version 9, newer than this version reads (1)" in messages
     assert "'FOO' in config.toml is not a setting" in messages
-    assert "OPENROUTER_API_KEY is a secret; move it" in messages
+    assert (
+        "OPENROUTER_API_KEY in config.toml is a secret; clear it with `promptmend config unset "
+        "OPENROUTER_API_KEY` and save the key with `promptmend secrets set OPENROUTER_API_KEY`"
+    ) in messages
     assert OPENROUTER_VALUE not in messages
     assert repair.settings().ollama_model == "m"
 
@@ -591,6 +594,11 @@ def test_save_settings_refusals(saved_mode: Path) -> None:
     _write(path, f'OPENROUTER_API_KEY = "{OPENROUTER_VALUE}"\n')
     with pytest.raises(ConfigStoreError, match=r"OPENROUTER_API_KEY in config\.toml is a secret"):
         config_store.save_settings(config_store.read_settings(), {"OLLAMA_MODEL": "m"})
+    # Removing it is the one change allowed, alone or with others (#454).
+    removed = {"OPENROUTER_API_KEY": None, "OLLAMA_MODEL": "m"}
+    saved = config_store.save_settings(config_store.read_settings(), removed)
+    assert saved.table == {"config_version": 1, "OLLAMA_MODEL": "m"}
+    assert OPENROUTER_VALUE not in path.read_text("utf-8")
 
 
 # --- the secrets file ----------------------------------------------------------------------

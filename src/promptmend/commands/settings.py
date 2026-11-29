@@ -143,6 +143,12 @@ def config_unset(name: str = _NAME) -> None:
     if not removed:
         typer.echo(f"{name} is not saved in {path}; nothing to do.")
         return
+    if name in secret_names():
+        # A key saved there by hand (#454); its value is never shown.
+        typer.echo(
+            f"{name} removed from {path}; save the key with `promptmend secrets set {name}`."
+        )
+        return
     typer.echo(f"{name} removed from {path}; its default applies.")
     _warn_after_save(name)
 

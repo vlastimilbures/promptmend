@@ -223,7 +223,9 @@ value is shown as what it does, for example `none`, `not sent` (an effort or tem
 `any endpoint` (an endpoint pin), `as standard`, `as PROMPT_PROFILE`, `Ollama's own` or `off`
 (`PROMPT_GATE_PACKS`). Where an empty value makes the next call fail (a provider, a profile
 or a model left empty), it shows `empty`. Keys show only `set` or `not set`, and
-`PROMPT_PERSONA` only `<set, hidden>`.
+`PROMPT_PERSONA` only `<set, hidden>`. A key's row works on the secrets file only: a key
+written by hand into `config.toml`, which stops every save there, is cleared in a terminal
+with `promptmend config unset OPENROUTER_API_KEY` (any key).
 The line under the list explains the setting under the cursor, says where its value comes
 from and gives the command that changes it in a terminal; on the fold line, what is behind it.
 

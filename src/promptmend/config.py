@@ -43,6 +43,16 @@ from .redaction import compile_extra, safe_repr, set_user_patterns
 _EXTRA = "PROMPT_EXTRA_PATTERNS"
 
 
+def secret_in_settings_file(key: str, file: str) -> str:
+    """What to do about secret ``key`` found in config.toml (``file``, its name): the one
+    wording for repair mode's finding and config_store.save_settings()'s refusal, naming the
+    command that clears it and the one that saves the key properly (#454). Never the value."""
+    return (
+        f"{key} in {file} is a secret; clear it with `promptmend config unset {key}` and "
+        f"save the key with `promptmend secrets set {key}`"
+    )
+
+
 def _saved_layer(
     path: Path,
     fail: Callable[..., None],
@@ -85,7 +95,7 @@ def _saved_layer(
             fail(source, f"{key} in {name} must be text, a number or true/false", (key,))
             continue
         if key in secrets:
-            note(source, f"{key} is a secret; move it from {name} to the secrets file")
+            note(source, secret_in_settings_file(key, name))
         values[key] = text
     return Layer(source, values)
 

@@ -99,13 +99,18 @@ def _known(name: str) -> str:
 
 def secret_refusal(name: str, verb: str) -> str | None:
     """Why ``name`` cannot be given a value (``verb`` "set") or removed ("remove") in
-    config.toml, or None: a secret goes only in the secrets file, through `secrets` (a hidden
-    prompt or --stdin), never as an argument. The one wording of that rule, for `config
-    set|unset` (settings_service) and save_settings()."""
+    config.toml, or None: a secret goes only in the secrets file, set through `secrets set` (a
+    hidden prompt or --stdin, never as an argument) and removed with `secrets remove`. The
+    one wording of that rule, for `config set|unset` (settings_service) and save_settings()."""
     if name not in secret_names():
         return None
+    if verb == "remove":
+        return (
+            f"{name} is a secret: remove it from the secrets file with "
+            f"`promptmend secrets remove {name}`"
+        )
     return (
-        f"{name} is a secret: {verb} it with `promptmend secrets {verb} {name}` (a hidden "
+        f"{name} is a secret: set it with `promptmend secrets set {name}` (a hidden "
         "prompt or --stdin), never as an argument"
     )
 
@@ -135,7 +140,11 @@ def save_settings(snapshot: SavedSettings, changes: Mapping[str, str | None]) ->
     default applies) into the config.toml that ``snapshot`` read, and return it read again.
 
     Every value is validated first. A secret is refused: it belongs in the secrets file, and
-    no secret is ever written to config.toml. Refused too: a file with a newer
+    no secret is ever written to config.toml. One the file already holds (saved there by
+    hand) blocks every other write until a change removes it (None), the only change to a
+    secret allowed here (`config unset`, #454); a change that only removes such keys goes
+    through while others are left, so they are cleared one at a time. Refused too: a file
+    with a newer
     config_version (ReadOnlyConfigError), and a file that changed since ``snapshot`` was
     read (StaleEditError, naming the settings that differ). Settings this version does not
     know are kept unless a change removes one (None); comments are not (tomli-w writes
@@ -148,19 +157,23 @@ def save_settings(snapshot: SavedSettings, changes: Mapping[str, str | None]) ->
         )
     updates: dict[str, Any] = {}
     for name, raw in changes.items():
-        if raw is None and name in snapshot.table and name not in _FIELDS and name != VERSION_KEY:
+        removal = raw is None and name in snapshot.table and name != VERSION_KEY
+        if removal and name not in _FIELDS:
             updates[name] = None  # a key that is no setting here (one a release removed)
+            continue
+        if removal and name in secret_names():
+            updates[name] = None  # a key saved by hand in config.toml: the way out (#454)
             continue
         refused = secret_refusal(_known(name), "set" if raw is not None else "remove")
         if refused:
             raise ValueError(refused)
         updates[name] = None if raw is None else toml_value(name, raw)
-    held = [k for k in snapshot.table if k in secret_names()]
-    if held:
-        raise ConfigStoreError(
-            f"{', '.join(held)} in {snapshot.path.name} is a secret; move it to the secret "
-            "store before saving"
-        )
+    held = [k for k in snapshot.table if k in secret_names() and k not in updates]
+    # Removing keys saved by hand goes through the others the file still holds, so they can
+    # be cleared one at a time; any other change waits until none is left.
+    if held and not (updates and all(name in secret_names() for name in updates)):
+        advice = "; ".join(config.secret_in_settings_file(k, snapshot.path.name) for k in held)
+        raise ConfigStoreError(f"{advice}; until then nothing is saved in {snapshot.path.name}")
     current = _snapshot(snapshot.path)
     if current.digest != snapshot.digest:
         raise StaleEditError(snapshot.path, _changed_keys(snapshot.table, current.table))
