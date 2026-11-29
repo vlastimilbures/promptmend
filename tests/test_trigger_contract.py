@@ -261,6 +261,7 @@ FORBIDDEN = (
     "promptmend.espanso_windows",
     "promptmend.commands",
     "promptmend.doctor",
+    "promptmend.timing",
     "promptmend.smoke",
     "promptmend.try_run",
     "promptmend.config_store",

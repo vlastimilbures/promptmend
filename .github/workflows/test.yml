@@ -369,7 +369,7 @@ jobs:
           # The spec's optimize=1 keeps the docstrings Typer's help is made of.
           $help = (& $exe doctor --help) | Out-String
           if (-not ($help -replace '\s', '').Contains('Safetopasteintoabugreport')) { throw "doctor --help lost its docstring:`n$help" }
-          # doctor exits 4 here (no key, no Espanso); only its report matters.
+          # With no key and no Espanso, doctor should only warn (exit 0); 4 is let through too: only its report matters.
           $PSNativeCommandUseErrorActionPreference = $false
           $report = (& $exe doctor --no-clipboard --json) | Out-String | ConvertFrom-Json
           if ($LASTEXITCODE -notin 0, 4) { throw "doctor exited $LASTEXITCODE" }
@@ -540,7 +540,7 @@ jobs:
           $mb = ($files | Measure-Object -Property Length -Sum).Sum / 1MB
           # One run, as JSON: the rows' status is checked from it, and the table rendered.
           $json = & $env:FROZEN_EXE doctor --timing --no-clipboard --json | Out-String
-          # doctor exits 4 here (no key, no Espanso); only its timing matters.
+          # With no key and no Espanso, doctor should only warn (exit 0); 4 is let through too: only its timing matters.
           if ($LASTEXITCODE -notin 0, 4) { throw "doctor exited $LASTEXITCODE`n$json" }
           $t = ($json | ConvertFrom-Json).timing
           if (-not $t -or @($t.runs).Count -eq 0) { throw "doctor --timing reported no timing`n$json" }
