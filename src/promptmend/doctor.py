@@ -196,6 +196,17 @@ def _count(n: int, word: str) -> str:
     return f"{n} {word}{'' if n == 1 else 's'}"
 
 
+def counts(report: Report) -> str:
+    """How many checks fail (problems) and warn (warnings), as "1 problem, 2 warnings",
+    "2 warnings" or "1 problem"; empty when none does. The one wording of the verdict line
+    (every case of it) and the interface's header (tui/home.pill(), #456)."""
+    fails = sum(c.status == FAIL for c in report.checks)
+    warns = sum(c.status == WARN for c in report.checks)
+    parts = [_count(fails, "problem")] if fails else []
+    parts += [_count(warns, "warning")] if warns else []
+    return ", ".join(parts)
+
+
 def _one_line(text: str) -> str:
     """``text`` with every run of whitespace (a newline in an exception's text) one space."""
     return " ".join(text.split())
@@ -237,12 +248,7 @@ def verdict(report: Report) -> Verdict:
     warns = [c for c in report.checks if c.status == WARN]
     if not fails and not warns:
         return Verdict(0, 0, None, False, "No problems found.")
-    parts = []
-    if fails:
-        parts.append(_count(len(fails), "problem"))
-    if warns:
-        parts.append(_count(len(warns), "warning"))
-    counts = ", ".join(parts)
+    counted = counts(report)
     candidates = fails
     missing = _not_set_up(report)
     if missing:
@@ -250,14 +256,14 @@ def verdict(report: Report) -> Verdict:
         if beyond:
             candidates = beyond
         elif any(_points_at_setup(c) for c in fails + warns):
-            line = f"{counts}: {missing}. Next: `{SETUP_COMMAND}`"
+            line = f"{counted}: {missing}. Next: `{SETUP_COMMAND}`"
             return Verdict(len(fails), len(warns), None, True, line)
     if candidates:
         first = candidates[0]
-        line = f"{counts}. Fix first: {first.id}: {_one_line(first.message)}"
+        line = f"{counted}. Fix first: {first.id}: {_one_line(first.message)}"
     else:
         first = warns[0]
-        line = f"No problems, {counts}. Check first: {first.id}: {_one_line(first.message)}"
+        line = f"{counted}. Check first: {first.id}: {_one_line(first.message)}"
     return Verdict(len(fails), len(warns), first.id, False, line)
 
 
@@ -478,11 +484,20 @@ def _keys_check(
     deployed: bool,
 ) -> Check:
     """Named by the triggers that need each missing key: the deployed ones, else those a
-    deploy would write. PROMPT_PROVIDER only counts for a bare `improve` and the Try tab."""
+    deploy would write, with what sets it in the trigger marker's own words
+    (factory.missing_key(): `secrets set`, or that an empty environment variable overrides
+    the saved key). PROMPT_PROVIDER only counts for a bare `improve` and the Try tab."""
     keys = {}
+    hidden = {name for name in secret_names() if layers.hidden_by_empty_env(name)}
     for name in secret_names():
         entry = layers.entries[name]
-        keys[name] = {"set": bool(entry.value), "source": entry.source if entry.value else None}
+        # Set as the key setting parses it (str.strip): a blank value is no key (#456).
+        is_set = bool(entry.value.strip())
+        keys[name] = {
+            "set": is_set,
+            "source": entry.source if is_set else None,
+            "empty_in_environment": name in hidden,
+        }
     routes = {r.name: r for r in factory.routes(settings)}
     missing: dict[str, list[str]] = {}
     problems = []
@@ -493,13 +508,12 @@ def _keys_check(
             continue
         missing[route.key] = names
         label = factory.PROVIDER_LABELS[provider]
+        why = _missing(route.key, hidden)
         if deployed:
             use = "uses" if len(names) == 1 else "use"
-            problems.append(f"{', '.join(names)} {use} {label}, but {route.key} is not set")
+            problems.append(f"{', '.join(names)} {use} {label}, but {why}")
         else:
-            problems.append(
-                f"{', '.join(names)} will use {label} once deployed, but {route.key} is not set"
-            )
+            problems.append(f"{', '.join(names)} will use {label} once deployed, but {why}")
     data = {"keys": keys, "provider": settings.provider, "triggers": missing}
     if problems:
         return Check("keys", FAIL if deployed else WARN, "; ".join(problems), data)
@@ -509,11 +523,23 @@ def _keys_check(
             "keys",
             WARN,
             f"PROMPT_PROVIDER (a bare `promptmend improve`, the Try tab) is {settings.provider}, "
-            f"but {bare.key} is not set",
+            f"but {_missing(bare.key, hidden)}",
             data,
         )
-    shown = ", ".join(f"{n}: {'set' if k['set'] else 'not set'}" for n, k in keys.items())
+    shown = ", ".join(f"{n}: {_key_state(n, bool(k['set']), hidden)}" for n, k in keys.items())
     return Check("keys", OK, shown, data)
+
+
+def _missing(name: str, hidden: set[str]) -> str:
+    """What sets the missing key ``name`` (factory.missing_key()); ``hidden``: the keys an
+    empty environment variable hides (ConfigLayers.hidden_by_empty_env())."""
+    return factory.missing_key(name, hidden=name in hidden)
+
+
+def _key_state(name: str, is_set: bool, hidden: set[str]) -> str:
+    if is_set:
+        return "set"
+    return "empty in the environment, over the saved key" if name in hidden else "not set"
 
 
 def _local_servers_check(

@@ -45,7 +45,9 @@ marked as Done lists it: `✓` done, `–` skipped or not run (a test you did no
 triggers need is not set, the match files are not deployed or Espanso's folder was not
 found, the test failed), `…` not known yet (the first read of the match folder has not landed; a later re-read
 keeps the last result on screen). A step
-not reached yet has no mark. The first time you open `promptmend` with nothing set up yet (no
+not reached yet has no mark. A test with nothing to run (the answer local, with no trigger
+that stays on this computer) is not run too, as `setup --non-interactive` lists it as left
+to do. The first time you open `promptmend` with nothing set up yet (no
 `config.toml`, no key, no match file), it opens by itself, once; Home's "Setup…" opens it any
 time.
 

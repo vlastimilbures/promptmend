@@ -53,9 +53,9 @@ def openrouter_body(cfg: Settings) -> dict[str, object]:
     return body
 
 
-def _require(value: str | None, env_name: str) -> str:
+def _require(value: str | None, env_name: str, cfg: Settings) -> str:
     if not value:
-        raise ProviderError(f"{env_name} is not set: {key_hint(env_name)}")
+        raise ProviderError(missing_key(env_name, hidden=env_name in cfg.hidden_keys))
     # A key is printable ASCII; anything else came from a rich-text paste and cannot be sent
     # in a header. The key itself is never shown.
     if not (value.isascii() and value.isprintable()):
@@ -73,6 +73,19 @@ def key_hint(env_name: str) -> str:
     if env_file_override() is not None:
         return "add it to the .env that PROMPTMEND_ENV names"
     return f"run `promptmend secrets set {env_name}` in a terminal"
+
+
+def missing_key(env_name: str, *, hidden: bool = False) -> str:
+    """What a trigger's marker and doctor's keys check say about a key that is not set:
+    where it goes (key_hint()), or with ``hidden`` (Settings.hidden_keys: set and empty in the
+    real environment over a saved key) that the empty value wins, since saving the key again
+    would not help (#456). Names only, never a key."""
+    if hidden:
+        return (
+            f"{env_name} is set and empty in the environment and overrides the saved key: "
+            f"unset {env_name} there"
+        )
+    return f"{env_name} is not set: {key_hint(env_name)}"
 
 
 def timeout_hint(cfg: Settings) -> str:
@@ -273,7 +286,7 @@ def _build(
     key raises ProviderError here."""
     base_url = spec.url(cfg)
     model = spec.model(cfg)
-    api_key = _require(spec.api_key(cfg), spec.key) if spec.key else None
+    api_key = _require(spec.api_key(cfg), spec.key, cfg) if spec.key else None
     max_tokens = spec.max_tokens(cfg)
     temperature = spec.request_temperature(cfg)
     waited, capped = timeout_hint(cfg), cap_hint(spec, cfg)

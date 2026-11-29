@@ -476,10 +476,19 @@ def test_wizard_local_tests_the_trigger_that_stays_local(
         await settle(pilot)
         assert "Nothing runs on the local path" in _text(app, "#setup-test-intro")
         await press(app, pilot, "#setup-run-test")
-        assert wizard.tested is False
+        # Nothing to run is not a failure, as `setup --non-interactive` lists it as left to
+        # do (#456): the Done step and the rail say not run, with the dash, never ✗.
+        assert wizard.tested is None
         assert "local: not run: no trigger stays on this computer" in str(
             wizard.query_one(".result", Static).render()
         )
+        wizard.go("done")
+        await settle(pilot)
+        summary = _text(app, "#setup-summary")
+        assert "\u2013 Test: not run" in summary
+        assert "Test: failed" not in summary
+        assert _rail(app)["Test"] == "\u2013"
+        _agrees(app)
 
     drive(scenario, setup=_options(espanso))
     assert smoke_ok == ["lmstudio"]

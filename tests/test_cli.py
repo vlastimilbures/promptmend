@@ -1506,6 +1506,25 @@ def test_usage_names_promptmend() -> None:
     assert "Usage: promptmend [OPTIONS] COMMAND" in plain
 
 
+# cli.py is no `-m` entry (entry.main() is): started as one, it says how to run the CLI and
+# exits 2 instead of exiting 0 with nothing printed (#456).
+def test_cli_module_is_no_entry() -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "promptmend.cli", "--help"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert result.stderr == (
+        "error: promptmend.cli is not run with -m; run `promptmend` or "
+        "`python -m promptmend.entry`\n"
+    )
+
+
 # Espanso's script vars fail on any stderr output (#18), so the console script silences
 # warnings for a trigger call (improve, persona) before it imports the CLI; every other
 # command keeps the default filters.

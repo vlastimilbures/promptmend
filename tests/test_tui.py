@@ -2007,7 +2007,7 @@ def test_home_shows_doctor_and_checks_again(espanso: FakeRunner) -> None:
         keys = next(c for c in app.state.report.checks if c.id == "keys")
         assert keys.message == (
             "-i-, -iok-, -ip-, -if- will use OpenRouter once deployed, "
-            "but OPENROUTER_API_KEY is not set"
+            "but OPENROUTER_API_KEY is not set: add it to the .env that PROMPTMEND_ENV names"
         )
         shown = _rendered(home, "#home-headline") + _rendered(home, "#home-rows")
         assert "Not ready: OPENROUTER_API_KEY is not set, so -i- cannot rewrite." in shown

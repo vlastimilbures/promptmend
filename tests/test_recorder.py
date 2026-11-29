@@ -5,6 +5,7 @@ that nothing about history changes what a trigger pastes."""
 from __future__ import annotations
 
 import contextlib
+import os
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -253,6 +254,27 @@ def test_missing_key_is_an_error_marker(fake_http: FakeHttp, history_rows: Histo
     assert _run(CLOUD) == (
         "[promptmend: OPENROUTER_API_KEY is not set: add it to the .env that PROMPTMEND_ENV names]"
     )
+    assert _outcome(history_rows) == "error_marker"
+
+
+# An empty OPENROUTER_API_KEY in the real environment outranks the saved key (the layering,
+# kept), so `secrets set` would not help: the marker says the variable is set and empty and
+# overrides the saved key, and never shows the key (#456). No request is made. Only
+# whitespace counts as empty, as the key setting strips it.
+@pytest.mark.parametrize("blank", ["", "   ", "\t"])
+def test_an_empty_environment_key_over_a_saved_one_is_named(
+    monkeypatch: pytest.MonkeyPatch, fake_http: FakeHttp, history_rows: HistoryRows, blank: str
+) -> None:
+    key = "sk-or-v1-" + "cd34" * 16
+    Path(os.environ["PROMPTMEND_ENV"]).write_text(f"OPENROUTER_API_KEY={key}\n", "utf-8")
+    monkeypatch.setenv("OPENROUTER_API_KEY", blank)
+    shown = _run(CLOUD)
+    assert shown == (
+        "[promptmend: OPENROUTER_API_KEY is set and empty in the environment and overrides "
+        "the saved key: unset OPENROUTER_API_KEY there]"
+    )
+    assert key not in shown
+    assert fake_http.requests == []
     assert _outcome(history_rows) == "error_marker"
 
 

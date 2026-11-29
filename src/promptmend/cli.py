@@ -7,7 +7,8 @@ logic. Its placeholder is prompt_builder.PERSONA_PLACEHOLDER, which timing.py an
 scripts/check_wheel.py read there too, never from this module.
 
 entry.main() runs the app (the console script, and `python -m promptmend.entry`, which
-entry.self_command() starts); this module is not a `-m` entry."""
+entry.self_command() starts); this module is not a `-m` entry: started as one, it says so
+on stderr and exits 2."""
 
 from __future__ import annotations
 
@@ -271,3 +272,13 @@ def persona(trigger_id: str | None = _TRIGGER_ID) -> None:
         rec.finish()
     finally:
         watch.cancel()
+
+
+if __name__ == "__main__":
+    # `python -m promptmend.cli` would only define the app (#456): entry.main() runs it, as the
+    # console script and `python -m promptmend.entry` do. Say so, exit 2 (a usage error).
+    sys.stderr.write(
+        "error: promptmend.cli is not run with -m; run `promptmend` or "
+        "`python -m promptmend.entry`\n"
+    )
+    raise SystemExit(2)

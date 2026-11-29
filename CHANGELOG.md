@@ -18,7 +18,7 @@ All notable changes to this project are documented here. The format follows
 - `doctor` ends with a verdict (#402): one last line that counts the problems (the failed
   checks, which make it exit 4) and warnings and names the first to fix, as
   `N problems, M warnings. Fix first: <check>: <its message>` (with warnings only,
-  `No problems, M warnings. Check first: …`; with nothing wrong, `No problems found.`). On a
+  `M warnings. Check first: …`; with nothing wrong, `No problems found.`). On a
   machine with no match files deployed, where a key or the launcher is still wrong or the
   match files are missing from an Espanso folder that exists, it names the next step
   instead: `…: nothing is set up yet. Next:` and `promptmend setup` (`no match files are
@@ -366,6 +366,31 @@ All notable changes to this project are documented here. The format follows
   (`validation_failed`, `clipboard_failed`, `concealed_refused`, `unexpected_error`) and
   the error kind `invalid_header`.
   `promptmend history last` is unchanged and shows every value whole.
+- Setup's wizard and `setup --non-interactive` agree on a test with nothing to run (#456):
+  with the answer local and no trigger that stays on this computer, the wizard's Done step
+  said `✗ Test: failed`; it now says `– Test: not run`, as headless setup lists it as left to
+  do, and the Test step's line is no longer shown as an error.
+- An empty key in the environment no longer hides a saved key without a word (#456). With
+  `OPENROUTER_API_KEY=` set but empty (or only spaces or tabs), the environment still wins
+  over the secrets file (or the `.env` `PROMPTMEND_ENV` names), but the trigger's marker and
+  `doctor`'s `keys` check now say `OPENROUTER_API_KEY is set and empty in the environment
+  and overrides the saved key: unset OPENROUTER_API_KEY there` instead of advising
+  `secrets set`. Neither shows the key. `doctor --json` adds `empty_in_environment` to each
+  key's entry of the `keys` check; `schema_version` stays 1.
+- `doctor`'s `keys` check names the command that sets a missing key (#456), in the trigger
+  marker's own words: after `OPENROUTER_API_KEY is not set:` it adds ``run `promptmend
+  secrets set OPENROUTER_API_KEY` in a terminal`` (in legacy mode, `add it to the .env that
+  PROMPTMEND_ENV names`).
+- `doctor` no longer reports a key of only spaces as set (#456): the key setting strips it,
+  so every trigger that needs it failed while the `keys` check could pass. It is now not
+  set, as a missing key.
+- The interface's header and `doctor`'s verdict count problems and warnings with one
+  builder and one wording (#456): warnings alone read `2 warnings. Check first: …` on every
+  verdict line, never `No problems, 2 warnings`.
+- The refusal `PROMPTMEND_ENV is set (<path>), so … would not be read` describes a key typed
+  into that path as `<redacted, N chars>` instead of repeating it (#456).
+- `python -m promptmend.cli` no longer exits 0 with nothing printed (#456): it says on stderr
+  to run `promptmend` or `python -m promptmend.entry` instead, and exits 2.
 - A key save can now be refused as stale (#413). When the interface and `secrets set` (or
   setup) saved two keys at the same moment, the later write replaced the file the other had
   just written and that key was lost without a message. A save or removal whose secrets file

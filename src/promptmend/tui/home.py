@@ -363,12 +363,9 @@ def fix(rows: list[HomeRow]) -> Fix | None:
 
 
 def pill(report: doctor.Report) -> str:
-    """The header's status: ok, or how many checks fail (problems) and warn (warnings)."""
-    fails = sum(c.status == FAIL for c in report.checks)
-    warns = sum(c.status == WARN for c in report.checks)
-    parts = [f"{fails} problem{'' if fails == 1 else 's'}"] if fails else []
-    parts += [f"{warns} warning{'' if warns == 1 else 's'}"] if warns else []
-    return ", ".join(parts) or "ok"
+    """The header's status: ok, or how many checks fail (problems) and warn (warnings), in
+    the verdict line's words (doctor.counts())."""
+    return doctor.counts(report) or "ok"
 
 
 def status_pill(state: State) -> str:
