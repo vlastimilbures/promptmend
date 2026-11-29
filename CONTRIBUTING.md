@@ -413,6 +413,11 @@ them with the usage history on and off: on, the run is recorded after its output
 dependency belongs behind a lazy import in the command that needs it, never on the trigger
 path. Raise the ceiling only with new measurements here.
 
+Typer is held below 0.29 in `pyproject.toml` (#453). Typer 0.29 requires Pydantic and
+validates every parameter with it, so Pydantic would load on each trigger and these tests
+fail. Dependabot ignores Typer 0.29 and later (`.github/dependabot.yml`), and #458 decides
+what lifts the cap.
+
 ## The trigger's time limit
 
 What a user and a script can rely on is in

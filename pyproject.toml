@@ -45,7 +45,9 @@ dependencies = [
   # Verifies TLS against the operating system's trust store (#314); imported only for an
   # https call.
   "truststore>=0.10.5,<1",
-  "typer>=0.28.0,<1",
+  # Held below 0.29 (#453): Typer 0.29 requires Pydantic, which would land on every
+  # trigger's import path. #458 decides what lifts the cap.
+  "typer>=0.28.0,<0.29",
 ]
 
 [project.urls]
