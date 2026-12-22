@@ -18,22 +18,18 @@ import os
 import sys
 from collections.abc import Callable
 from datetime import timedelta, timezone
-from decimal import Decimal
 from pathlib import Path
-from typing import Any
 
 import pytest
+from tui_module import HOME, UPDATE, VERSION, fixed_state, quick_of
 
-from promptmend import assets, deploy, doctor, update_check
+from promptmend import update_check
 from promptmend.commands import usage
-from promptmend.config import ConfigLayers
-from promptmend.history import LastRun, StatsRow
-from promptmend.prompt_builder import UserProfile
 from promptmend.tui import app as app_module
 from promptmend.tui import brand, home
 from promptmend.tui.app import HIGH_CONTRAST, ManageApp
 from promptmend.tui.setup_wizard import SetupOptions, SetupScreen
-from promptmend.tui.state import CHECKING, QUICK, State
+from promptmend.tui.state import State
 
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32", reason="snapshots are kept for Linux and macOS only (#93)"
@@ -43,207 +39,6 @@ REPO = Path(__file__).resolve().parents[1]
 SNAPSHOTS = Path(__file__).parent / "snapshots"
 README_SHOTS = {"home": REPO / "docs" / "interface.svg", "try": REPO / "docs" / "try.svg"}
 SIZE = (110, 36)
-HOME = "/home/me"
-ESPANSO = Path(f"{HOME}/.config/espanso")
-LAUNCHER = f"{HOME}/.local/bin/promptmend"
-# The header's version (#112), pinned so a release regenerates no snapshot: the release that
-# ships the README's screenshots.
-VERSION = "0.25.0"
-# The update check (#197), pinned: this is the latest release, so no snapshot asks pypi.org or
-# changes when a newer release comes out.
-UPDATE = update_check.UpdateStatus(update_check.LATEST, VERSION, "2026-10-07T09:00:00+00:00")
-
-_MESSAGES = {
-    "version": (doctor.INFO, f"promptmend {VERSION}"),
-    "cli": (doctor.INFO, f"running {LAUNCHER}"),
-    "install": (doctor.OK, f"uv: {LAUNCHER}"),
-    "path_shadow": (doctor.OK, f"`promptmend` on PATH is the installed launcher {LAUNCHER}"),
-    "config": (doctor.OK, f"valid (saved: {HOME}/.config/promptmend/config.toml)"),
-    "keys": (doctor.OK, "OPENROUTER_API_KEY: set, ANTHROPIC_API_KEY: not set"),
-    "persona": (doctor.OK, "PROMPT_PERSONA matches no data-protection pattern"),
-    "espanso": (doctor.OK, f"running (config: {ESPANSO})"),
-    "match_files": (doctor.WARN, "some files are not ours as deployed"),
-    "launcher": (doctor.OK, f"the deployed matches call {LAUNCHER}"),
-    "history": (doctor.OK, f"57 call(s) recorded in {HOME}/.local/share/promptmend"),
-    "sqlite": (doctor.OK, "SQLite 3.51.3"),
-    "clipboard": (doctor.INFO, "skipped (--no-clipboard)"),
-    "profiles": (doctor.OK, "PROMPT_PROFILE default resolves"),
-    "local_servers": (
-        doctor.INFO,
-        "-il- needs Ollama: no answer at OLLAMA_BASE_URL; LM Studio answers (-ilm-)",
-    ),
-}
-_DATA: dict[str, dict[str, Any]] = {
-    "install": {"channel": "uv", "launcher": LAUNCHER, "editable": False},
-    "espanso": {"found": True, "running": True, "query_failed": False},
-    "history": {"lost_writes": 0, "last_lost_utc": None, "tracking_incomplete": False},
-    "sqlite": {"version": "3.51.3", "wal_reset_bug": False, "journal_mode": "wal"},
-    "local_servers": {
-        "servers": {
-            "ollama": {"answers": False, "triggers": ["-il-"]},
-            "lmstudio": {"answers": True, "triggers": ["-ilm-"]},
-        },
-        "deployed": True,
-    },
-}
-_STATES = {
-    "prompts-core.yml": deploy.IN_SYNC,
-    "prompts-llm.yml": deploy.MODIFIED,
-    "prompts-template.yml": deploy.IN_SYNC,
-}
-
-
-def _stats() -> list[StatsRow]:
-    def tokens(inputs: int | None, output: int | None) -> dict[str, int | None]:
-        return {
-            "input_uncached": inputs,
-            "cache_read": None,
-            "cache_write": None,
-            "output": output,
-            "reasoning": None,
-        }
-
-    return [
-        StatsRow(
-            "-i-",
-            42,
-            43,
-            "2026-10-04T09:12:31.000000Z",
-            1840.0,
-            3120.0,
-            tokens(52_400, 9_150),
-            reported={"credits": Decimal("0.0412")},
-        ),
-        StatsRow(
-            "-ip-",
-            9,
-            9,
-            "2026-10-03T16:40:02.000000Z",
-            6210.0,
-            9480.0,
-            tokens(11_300, 6_020),
-            reported={"credits": Decimal("0.0870")},
-            unknown_cost_attempts=1,
-        ),
-        StatsRow(
-            "-il-",
-            6,
-            6,
-            "2026-10-01T08:05:44.000000Z",
-            4105.0,
-            5230.0,
-            tokens(None, None),
-            not_applicable_attempts=6,
-        ),
-    ]
-
-
-def _runs() -> list[LastRun]:
-    """The History tab's last runs: a timeout, a retry that passed, a persona run."""
-    return [
-        LastRun(
-            "2026-10-04T09:12:31.000000Z",
-            "espanso_managed",
-            "-i-",
-            "improve",
-            "default",
-            "error_marker",
-            30012.0,
-            1,
-            "openrouter",
-            "google/gemini-3.5-flash-lite",
-            "timeout",
-        ),
-        LastRun(
-            "2026-10-04T09:10:02.000000Z",
-            "espanso_managed",
-            "-il-",
-            "improve",
-            "default",
-            "ok",
-            4105.0,
-            2,
-            "ollama",
-            "qwen3:8b",
-            None,
-        ),
-        LastRun(
-            "2026-10-03T16:40:02.000000Z",
-            "espanso_managed",
-            "-p-",
-            "persona",
-            None,
-            "ok",
-            3.0,
-            0,
-            None,
-            None,
-            None,
-        ),
-    ]
-
-
-def fixed_state(
-    group_by: str = "trigger",
-    extra: dict[str, str] | None = None,
-) -> State:
-    environ = {
-        "XDG_CONFIG_HOME": f"{HOME}/.config",
-        "HOME": HOME,
-        # Built at runtime, so no key-shaped literal lands in the repo; shown only as "set".
-        "OPENROUTER_API_KEY": "-".join(("snapshot", "key")),
-        **(extra or {}),
-    }
-    layers = ConfigLayers.resolve(environ, strict=False)
-    report = doctor.Report(
-        tuple(
-            doctor.Check(id_, status, message, _DATA.get(id_, {}))
-            for id_, (status, message) in _MESSAGES.items()
-        )
-    )
-    steps = [
-        deploy.FileStep(name, ESPANSO / "match" / name, state, None, "", True, None)
-        for name, state in _STATES.items()
-    ]
-    plan = deploy.Plan(
-        ESPANSO,
-        LAUNCHER,
-        steps,
-        deploy.Manifest(Path("manifest.json")),
-        yours=[ESPANSO / "match" / "base.yml"],
-    )
-    profiles = [UserProfile("mine", Path(f"{HOME}/.config/promptmend/profiles/mine.md"), "added")]
-    return State(
-        layers=layers,
-        settings=layers.settings(),
-        report=report,
-        triggers=assets.triggers(),
-        plan=plan,
-        plan_error=None,
-        profiles=profiles,
-        group_by=group_by,
-        stats=_stats(),
-        runs=_runs(),
-        stats_error=None,
-        update=UPDATE,
-    )
-
-
-def quick_of(state: State) -> State:
-    """``state``'s first stage (#317), as state.quick() reads it: the settings, profiles and
-    triggers, nothing of doctor, the plan or the stats."""
-    return dataclasses.replace(
-        state,
-        report=doctor.Report(()),
-        plan=None,
-        plan_error=None,
-        stats=[],
-        runs=[],
-        stats_error=None,
-        update=CHECKING,
-        pending=None,
-        stage=QUICK,
-    )
 
 
 def quick_fixed_state(group_by: str = "trigger") -> State:

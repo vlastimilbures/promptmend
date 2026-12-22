@@ -153,7 +153,9 @@ the list), always on the tab the headline points to:
   button is.
 - `Set OPENROUTER_API_KEY…` (or the key that is missing): the Settings tab's Set key dialog
   for that key (`promptmend secrets set OPENROUTER_API_KEY`). A missing key is known from
-  your settings alone, so this button shows while the other checks still run.
+  your settings alone, so this button shows while the other checks still run. When a blank
+  environment variable hides a saved key, saving it again would not help: the button is
+  `Open 2 Settings`, and the headline says which variable to unset.
 - `Open` and the tab, for anything else.
 
 When no row is a problem (you are ready, or the only rows left are still being checked),

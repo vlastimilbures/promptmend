@@ -14,14 +14,23 @@ from collections.abc import Sequence
 from . import assets, config
 
 
+def trigger_providers(
+    triggers: Sequence[assets.Trigger], settings: config.Settings
+) -> list[tuple[str, str]]:
+    """Each active rewrite trigger with the provider it runs on, in file order; one naming no
+    provider runs on PROMPT_PROVIDER (PROMPT_PRO_PROVIDER on the pro tier)."""
+    return [
+        (t.trigger, t.provider or settings.provider_for(t.tier or "standard"))
+        for t in triggers
+        if t.active and t.command == "improve"
+    ]
+
+
 def rewrites(triggers: Sequence[assets.Trigger], settings: config.Settings) -> dict[str, list[str]]:
-    """Each provider the active rewrite triggers run on, with those triggers, in file order;
-    a trigger naming no provider runs on PROMPT_PROVIDER (PROMPT_PRO_PROVIDER on the pro tier)."""
+    """trigger_providers() by provider: each one with the triggers it runs."""
     found: dict[str, list[str]] = {}
-    for t in triggers:
-        if t.active and t.command == "improve":
-            provider = t.provider or settings.provider_for(t.tier or "standard")
-            found.setdefault(provider, []).append(t.trigger)
+    for trigger, provider in trigger_providers(triggers, settings):
+        found.setdefault(provider, []).append(trigger)
     return found
 
 

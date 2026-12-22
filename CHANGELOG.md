@@ -373,6 +373,14 @@ All notable changes to this project are documented here. The format follows
   set `PROMPTMEND_ENV` to its path to keep using it.
 
 ### Fixed
+- With saved settings (`config.toml` or `secrets.toml`), a trigger no longer loads `hashlib`
+  before the call (#506): on Windows that is a native module, which antivirus software may scan
+  each time.
+- A key of only spaces is no key everywhere (#505): setup, Home, the Checks and Settings tabs,
+  `secrets status` and `config show` called it set, while `doctor` and the call itself did not.
+  When a blank environment variable overrides a saved key, setup, Home, the Checks and Settings
+  tabs and `secrets status` now say so, as `doctor` does. `setup --api-key-stdin` lists an
+  environment variable that overrides the key it saved as left to do.
 - Ollama no longer drops the start of a long prompt (the instructions) without a word (#476).
   A draft that does not fit the model's context window gives `[promptmend: Ollama: the draft
   does not fit the model's context window; raise OLLAMA_NUM_CTX]`, and a reply that fills the

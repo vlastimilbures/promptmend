@@ -199,7 +199,7 @@ Releases are cut by `.github/workflows/release.yml`, never by hand-made tags.
      -p 'promptmend-X.Y.Z.tar.gz' -D /tmp/epr-X.Y.Z
    gh attestation verify /tmp/epr-X.Y.Z/promptmend-X.Y.Z.tar.gz \
      -R vlastimilbures/promptmend
-   python3 scripts/brew_formula.py --sdist /tmp/epr-X.Y.Z/promptmend-X.Y.Z.tar.gz \
+   uv run python scripts/brew_formula.py --sdist /tmp/epr-X.Y.Z/promptmend-X.Y.Z.tar.gz \
      -o ../homebrew-tap/Formula/promptmend.rb
    ```
 
@@ -671,8 +671,9 @@ Snippets that need no model go in `espanso/match/prompts-core.yml`, as plain Esp
    `finalize_content()`, so transport errors, usage records and `<think>` stripping behave like
    the other providers; a key field is `field(repr=False)`. `_post()` takes a parser in
    `providers/usage.py` that maps the body's tokens and cost (a missing cost stays `None`).
-   Pass the response's raw stop reason to `finalize_content(..., stop_reason=...)`, so a cut-off,
-   failed or filtered reply is marked instead of pasted as complete.
+   Pass the response's raw stop reason and the cap's hint to
+   `finalize_content(..., stop_reason=..., cap_hint=self.cap_hint)`, so a cut-off, failed or
+   filtered reply is marked instead of pasted as complete, with what to raise.
 2. Add a `ProviderSpec` to `PROVIDERS` in `providers/registry.py` and its settings
    (`{name}_base_url`, `{name}_model`, and for a cloud API `{name}_api_key` and its cap) to
    `config.py` (see [Add a setting](#add-a-setting)). A cloud API is `cloud=True`: then
@@ -689,7 +690,7 @@ Add a pattern to `_PATTERNS` in `src/promptmend/redaction.py`, with a validator 
 `_VALIDATORS` if the raw regex is too broad. Bound every repeat that can run over ordinary text
 and match a value only for its existence (`{8}`, not `{8,}`), then add an input to
 `test_scan_is_fast_on_adversarial_input`. Add a row to the `MUST_DETECT` corpus and a near-miss
-row to `MUST_PASS` in `tests/test_redaction.py`; every bench draft must still scan clean. Rules
+row to `MUST_PASS` in `tests/gate_corpus.py`; every bench draft must still scan clean. Rules
 about the whole draft (like `bare_token`) belong in `scan_draft()`, which only the gate calls:
 `safe_repr()` uses `scan()` and must keep quoting short setting values. Build fake keys at runtime (`"sk-ant-" + body`) so no key-shaped
 literal lands in the repo. Patterns specific to one organisation belong in the user's

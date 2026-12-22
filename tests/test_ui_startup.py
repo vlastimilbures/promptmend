@@ -10,7 +10,7 @@ import platform
 import sys
 from pathlib import Path
 
-from test_trigger_contract import _loaded, _startup
+from conftest import _loaded, _startup
 
 # The app up to Textual's Ready event (sent once the first frame is displayed), then the Try
 # tab opened, to show that what was left out is loaded on first use. The loader blocks until

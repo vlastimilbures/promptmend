@@ -311,7 +311,7 @@ def test_trigger_path_does_not_import_writer(saved_mode: Path, tmp_path: Path) -
 
 def test_save_settings_round_trip(saved_mode: Path) -> None:
     snapshot = config_store.read_settings()
-    assert (snapshot.digest, snapshot.values) == (None, {})
+    assert (snapshot.data, snapshot.values) == (None, {})
 
     saved = config_store.save_settings(
         snapshot,
@@ -614,7 +614,7 @@ def _save_lands_after_the_read(monkeypatch: pytest.MonkeyPatch, name: str, value
     real_load = FileSecretStore._load
     landed: list[bool] = []
 
-    def load(self: FileSecretStore) -> tuple[dict[str, str], str | None]:
+    def load(self: FileSecretStore) -> tuple[dict[str, str], bytes | None]:
         read = real_load(self)
         if not landed:
             landed.append(True)
@@ -1014,6 +1014,9 @@ def test_secret_sentinel(saved_mode: Path) -> None:
         assert not [text for text in shown if secret in text]
     assert Settings.load().anthropic_api_key == ANTHROPIC_VALUE
     assert Settings.load().openrouter_api_key == ""
+    # A key put into config.toml by hand (#454): neither the table nor the bytes show it.
+    _write(saved_mode / "config.toml", f"OPENROUTER_API_KEY = '{OPENROUTER_VALUE}'\n")
+    assert OPENROUTER_VALUE not in repr(config_store.read_settings())
 
 
 # Every secret field is flagged, so it can never be saved in config.toml.

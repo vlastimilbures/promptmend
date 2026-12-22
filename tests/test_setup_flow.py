@@ -23,13 +23,6 @@ from promptmend import (
 KEY = "sk-or-v1-" + "ab12" * 16
 
 
-@pytest.fixture
-def saved(monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Saved mode: config.toml and the secrets file are read (conftest's per-test dir)."""
-    monkeypatch.delenv("PROMPTMEND_ENV")
-    return paths.user_config_dir()
-
-
 def _settings_file() -> Path:
     return config_store.read_settings().path
 
@@ -62,23 +55,15 @@ def test_history_off_advice_follows_the_mode(monkeypatch: pytest.MonkeyPatch) ->
     assert ".env" not in saved
 
 
-def test_storage_in_legacy_mode() -> None:
-    where = setup_flow.storage()
-    assert where.legacy is not None
-    assert not where.writable
-
-
 def test_save_choice_saves_and_unsets_a_default(saved: Path) -> None:
-    assert setup_flow.save_choice("PROMPT_PROVIDER", "openrouter") == (None, [])
-    message, argv = setup_flow.save_choice("PROMPT_PROVIDER", "ollama")
+    assert setup_flow.save_choice("PROMPT_PROVIDER", "openrouter") is None
+    message = setup_flow.save_choice("PROMPT_PROVIDER", "ollama")
     assert message is not None
     assert message.startswith("PROMPT_PROVIDER=ollama saved in ")
-    assert argv == ["set", "PROMPT_PROVIDER", "ollama"]
     assert config_store.read_settings().values == {"PROMPT_PROVIDER": "ollama"}
-    message, argv = setup_flow.save_choice("PROMPT_PROVIDER", "openrouter")
+    message = setup_flow.save_choice("PROMPT_PROVIDER", "openrouter")
     assert message is not None
     assert "back to the built-in PROMPT_PROVIDER=openrouter" in message
-    assert argv == ["unset", "PROMPT_PROVIDER"]
     assert config_store.read_settings().values == {}
     assert setup_flow.choice_command("PROMPT_PROFILE", "default") == ["unset", "PROMPT_PROFILE"]
     assert setup_flow.choice_command("PROMPT_PROFILE", "general") == [
@@ -98,29 +83,25 @@ def test_local_only_follows_the_answer(saved: Path) -> None:
         "true",
         "false",
     ]
-    assert setup_flow.save_choice("PROMPT_LOCAL_ONLY", "false") == (None, [])
-    message, argv = setup_flow.save_choice("PROMPT_LOCAL_ONLY", "true")
+    assert setup_flow.save_choice("PROMPT_LOCAL_ONLY", "false") is None
+    message = setup_flow.save_choice("PROMPT_LOCAL_ONLY", "true")
     assert message is not None
     assert message.startswith("PROMPT_LOCAL_ONLY=true saved in ")
-    assert argv == ["set", "PROMPT_LOCAL_ONLY", "true"]
     settings = settings_service.load_layers()[1]
     assert settings.local_only
     assert setup_flow.current_use(settings) == "local"
-    assert setup_flow.save_choice("PROMPT_LOCAL_ONLY", "true") == (None, [])
-    message, argv = setup_flow.save_choice("PROMPT_LOCAL_ONLY", "false")
+    assert setup_flow.save_choice("PROMPT_LOCAL_ONLY", "true") is None
+    message = setup_flow.save_choice("PROMPT_LOCAL_ONLY", "false")
     assert message is not None
     assert "back to the built-in PROMPT_LOCAL_ONLY=false" in message
-    assert argv == ["unset", "PROMPT_LOCAL_ONLY"]
     assert "PROMPT_LOCAL_ONLY" not in config_store.read_settings().table
 
 
 def test_output_choice_saves_and_unsets(saved: Path) -> None:
-    message, argv = setup_flow.save_choice("PROMPT_OUTPUT", "clipboard")
+    message = setup_flow.save_choice("PROMPT_OUTPUT", "clipboard")
     assert message is not None
-    assert argv == ["set", "PROMPT_OUTPUT", "clipboard"]
     assert setup_flow.current_choice("PROMPT_OUTPUT") == "clipboard"
-    _, argv = setup_flow.save_choice("PROMPT_OUTPUT", "paste")
-    assert argv == ["unset", "PROMPT_OUTPUT"]
+    assert setup_flow.save_choice("PROMPT_OUTPUT", "paste") is not None
     assert config_store.read_settings().values == {}
 
 
@@ -134,14 +115,13 @@ def test_save_choice_writes_the_answer_whatever_the_environment_says(
     """config.toml is what the deployed triggers read (Espanso does not start from the
     shell): an environment variable that already says true must not keep "local" unsaved."""
     monkeypatch.setenv("PROMPT_LOCAL_ONLY", "true")
-    message, argv = setup_flow.save_choice("PROMPT_LOCAL_ONLY", "true")
+    message = setup_flow.save_choice("PROMPT_LOCAL_ONLY", "true")
     assert message is not None
     assert message.startswith("PROMPT_LOCAL_ONLY=true saved in ")
     assert "the environment variable PROMPT_LOCAL_ONLY is set and overrides" in message
-    assert argv == ["set", "PROMPT_LOCAL_ONLY", "true"]
     assert _file() == {"PROMPT_LOCAL_ONLY": True}
     # Held by the file now: unchanged.
-    assert setup_flow.save_choice("PROMPT_LOCAL_ONLY", "true") == (None, [])
+    assert setup_flow.save_choice("PROMPT_LOCAL_ONLY", "true") is None
 
 
 def test_save_choice_removes_a_saved_value_the_environment_hides(
@@ -149,10 +129,9 @@ def test_save_choice_removes_a_saved_value_the_environment_hides(
 ) -> None:
     config_store.save_settings(config_store.read_settings(), {"PROMPT_LOCAL_ONLY": "true"})
     monkeypatch.setenv("PROMPT_LOCAL_ONLY", "false")
-    message, argv = setup_flow.save_choice("PROMPT_LOCAL_ONLY", "false")
+    message = setup_flow.save_choice("PROMPT_LOCAL_ONLY", "false")
     assert message is not None
     assert message.startswith("PROMPT_LOCAL_ONLY removed from ")
-    assert argv == ["unset", "PROMPT_LOCAL_ONLY"]
     assert _file() == {}
 
 
@@ -166,10 +145,9 @@ def test_save_choice_never_pins_a_default(saved: Path, monkeypatch: pytest.Monke
         ("PROMPT_PROVIDER", "openrouter", "ollama"),
     ):
         monkeypatch.setenv(name, other)
-        assert setup_flow.save_choice(name, default) == (None, [])
+        assert setup_flow.save_choice(name, default) is None
         config_store.save_settings(config_store.read_settings(), {name: other})
-        message, argv = setup_flow.save_choice(name, default)
-        assert argv == ["unset", name]
+        message = setup_flow.save_choice(name, default)
         assert message is not None
         assert "applies" not in message
         assert f"the environment variable {name} is set and overrides" in message
@@ -183,39 +161,10 @@ def test_key_provider_follows_the_answer() -> None:
     assert setup_flow.key_provider("both", settings) == "openrouter"
 
 
-def test_save_choices_writes_an_empty_settings_file_once(saved: Path) -> None:
-    lines: list[str] = []
-    defaults = [("PROMPT_PROFILE", "default"), ("PROMPT_OUTPUT", "paste")]
-    first = setup_flow.save_choices(defaults, lines.append)
-    assert first == setup_flow.ChoicesSaved(created=_settings_file())
+def test_create_settings_file_writes_an_empty_one_once(saved: Path) -> None:
+    assert setup_flow.create_settings_file() == _settings_file()
     assert config_files.is_file(_settings_file())
-    assert setup_flow.save_choices(defaults) == setup_flow.ChoicesSaved()
-    changed = setup_flow.save_choices(
-        [("PROMPT_LOCAL_ONLY", "true"), ("PROMPT_PROFILE", "general")], lines.append
-    )
-    assert changed.created is None
-    assert changed.error is None
-    assert len(changed.messages) == 2
-    assert lines == list(changed.messages)
-
-
-def test_save_choices_stops_at_the_first_error(saved: Path) -> None:
-    result = setup_flow.save_choices(
-        [("PROMPT_OUTPUT", "clipboard"), ("PROMPT_PROFILE", "sk-or-v1-" + "cd34" * 16)]
-    )
-    assert result.error is not None
-    assert "looks like a key" in result.error
-    assert len(result.messages) == 1  # the output was saved before
-
-
-def test_save_choices_reports_a_failed_settings_file(
-    saved: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def refuse(*_: object) -> None:
-        raise config_store.ConfigStoreError("read-only")
-
-    monkeypatch.setattr(config_store, "save_settings", refuse)
-    assert setup_flow.save_choices([("PROMPT_PROFILE", "default")]).error == "read-only"
+    assert setup_flow.create_settings_file() is None
 
 
 def test_choice_value_and_profile() -> None:
@@ -231,10 +180,10 @@ def test_choice_value_and_profile() -> None:
 # The Profile step's setting follows the answer (#404): PROMPT_LOCAL_PROFILE after local, where
 # empty is valid (PROMPT_PROFILE then applies), PROMPT_PROFILE after cloud or both.
 def test_profile_setting_follows_the_answer(saved: Path) -> None:
-    assert setup_flow.profile_setting(setup_guide.LOCAL) == "PROMPT_LOCAL_PROFILE"
-    assert setup_flow.profile_setting(setup_guide.CLOUD) == "PROMPT_PROFILE"
-    assert setup_flow.profile_setting(setup_guide.BOTH) == "PROMPT_PROFILE"
-    assert setup_flow.profile_setting(None) == "PROMPT_PROFILE"
+    assert setup_guide.profile_setting(setup_guide.LOCAL) == "PROMPT_LOCAL_PROFILE"
+    assert setup_guide.profile_setting(setup_guide.CLOUD) == "PROMPT_PROFILE"
+    assert setup_guide.profile_setting(setup_guide.BOTH) == "PROMPT_PROFILE"
+    assert setup_guide.profile_setting(None) == "PROMPT_PROFILE"
     setup_flow.check_profile("", (), "PROMPT_LOCAL_PROFILE")
     with pytest.raises(ValueError, match="Unknown profile"):
         setup_flow.check_profile("", ())
@@ -252,11 +201,10 @@ def test_profile_setting_follows_the_answer(saved: Path) -> None:
     cloud = setup_flow.with_profile(shown, "PROMPT_PROFILE", "x")
     assert (cloud.profile, cloud.local_profile) == ("x", "default")
     # Saving its default removes it; another value is saved under its own name only.
-    message, argv = setup_flow.save_choice("PROMPT_LOCAL_PROFILE", "general")
-    assert argv == ["unset", "PROMPT_LOCAL_PROFILE"]
+    message = setup_flow.save_choice("PROMPT_LOCAL_PROFILE", "general")
     assert message is not None
     assert "PROMPT_LOCAL_PROFILE" not in config_store.read_settings().values
-    assert setup_flow.save_choice("PROMPT_LOCAL_PROFILE", "general") == (None, [])
+    assert setup_flow.save_choice("PROMPT_LOCAL_PROFILE", "general") is None
 
 
 def test_env_overrides_name_the_local_profile(saved: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -267,8 +215,6 @@ def test_env_overrides_name_the_local_profile(saved: Path, monkeypatch: pytest.M
 
 
 def test_keys(saved: Path) -> None:
-    assert setup_flow.stdin_key("openrouter") == "OPENROUTER_API_KEY"
-    assert setup_flow.stdin_key("ollama") is None
     layers, settings = settings_service.load_layers()
     rows = setup_flow.needed_keys(layers, settings, "cloud")
     assert [row.name for row in rows] == ["OPENROUTER_API_KEY"]
@@ -287,8 +233,8 @@ def test_keys(saved: Path) -> None:
 
 
 def test_save_key_refused_in_legacy_mode() -> None:
-    with pytest.raises(setup_flow.KEY_ERRORS):
-        setup_flow.save_key("OPENROUTER_API_KEY", KEY)
+    with pytest.raises(settings_service.ServiceError):
+        setup_flow.save_keys([("OPENROUTER_API_KEY", KEY)])
 
 
 def test_read_plan_install_and_in_sync(tmp_path: Path) -> None:
@@ -296,20 +242,20 @@ def test_read_plan_install_and_in_sync(tmp_path: Path) -> None:
     (root / "match").mkdir(parents=True)
     plan, fallback = setup_flow.read_plan(str(root), "/bin/pm")
     assert fallback is None
-    assert not setup_flow.in_sync(plan)
-    outcome = setup_flow.install(plan)
+    assert not plan.in_sync
+    outcome = deploy.apply(plan)
     assert outcome.changed
     plan, _ = setup_flow.read_plan(str(root), "/bin/pm")
-    assert setup_flow.in_sync(plan)
+    assert plan.in_sync
     # Another folder's entries, its folder gone: only those are left to drop.
     old = tmp_path / "old-espanso"
     (old / "match").mkdir(parents=True)
-    setup_flow.install(setup_flow.read_plan(str(old), "/bin/pm")[0])
+    deploy.apply(setup_flow.read_plan(str(old), "/bin/pm")[0])
     shutil.rmtree(old)
     plan, _ = setup_flow.read_plan(str(root), "/bin/pm")
     assert plan.only_forgets
-    assert setup_flow.in_sync(plan)
-    assert setup_flow.forget(plan).lines
+    assert plan.in_sync
+    assert deploy.apply(plan).lines
     assert setup_flow.read_plan(str(root), "/bin/pm")[0].is_noop
 
 
@@ -331,15 +277,6 @@ def test_read_plan_finds_espanso(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     plan, fallback = setup_flow.read_plan(None, None)
     assert plan.espanso_dir == tmp_path.resolve()
     assert fallback == "no answer"
-
-
-def test_forget_refuses_a_plan_that_writes(tmp_path: Path) -> None:
-    root = tmp_path / "espanso"
-    (root / "match").mkdir(parents=True)
-    plan, _ = setup_flow.read_plan(str(root), "/bin/pm")
-    with pytest.raises(ValueError, match="only drops gone manifest entries"):
-        setup_flow.forget(plan)
-    assert list((root / "match").iterdir()) == []
 
 
 def test_setup_reports_a_failed_settings_step(saved: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -365,3 +302,36 @@ def test_setup_reports_a_failed_settings_step(saved: Path, monkeypatch: pytest.M
     assert "PROMPT_PROFILE" not in result.stdout.split("saved in ")[1].split("API keys")[0]
     assert "  failed: disk full" in result.stderr
     assert "settings failed" in result.stderr
+
+
+def test_setup_reports_a_setting_it_refuses_to_remove(saved: Path) -> None:
+    """A ServiceError: the answer is the default, but config.toml holds a section there."""
+    from typer.testing import CliRunner
+
+    from promptmend.cli import app
+
+    saved.mkdir(parents=True, exist_ok=True)
+    _settings_file().write_text("[PROMPT_OUTPUT]\nx = 1\n", "utf-8")
+    args = ["--output", "paste", "--no-deploy", "--no-smoke-test"]
+    result = CliRunner().invoke(app, ["setup", "--non-interactive", *args])
+    assert result.exit_code == 1, result.output
+    assert "  failed: 'PROMPT_OUTPUT' in " in result.stderr
+    assert "is a section, not a setting" in result.stderr
+    assert "setup did not finish: settings failed" in result.stderr
+
+
+def test_setup_reports_a_settings_file_it_cannot_create(
+    saved: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from typer.testing import CliRunner
+
+    from promptmend.cli import app
+
+    def refuse(*_: object) -> None:
+        raise config_store.ConfigStoreError("read-only")
+
+    monkeypatch.setattr(config_store, "save_settings", refuse)
+    args = ["setup", "--non-interactive", "--no-deploy", "--no-smoke-test"]
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 1, result.output
+    assert "  failed: read-only" in result.stderr

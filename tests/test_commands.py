@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 import typer
+from conftest import LAUNCHER, FakeRunner, _plain, odd_rows
 
 # typer vendors click (no click package): get_command() returns its classes.
 from typer._click.core import Command, Context, Parameter
@@ -32,7 +33,6 @@ from promptmend import (
     history,
     paths,
     settings_service,
-    setup_flow,
     setup_guide,
     smoke,
 )
@@ -45,23 +45,10 @@ if TYPE_CHECKING:
     from conftest import SeedHistory
 
 runner = CliRunner()
-LAUNCHER = "/Users/me/.local/bin/promptmend"
 # Built at runtime, so no key-shaped literal lands in the repo (gitleaks).
 KEY = "sk-or-v1-" + "ab12" * 16
 PERSONA = "I am the sentinel persona of Example Corp."
 ALLOWED_EXITS = {0, 1, 2, 3, 4}
-
-
-class FakeRunner:
-    def __init__(
-        self, answers: Mapping[str, str | deploy.CommandFailure | None] | None = None
-    ) -> None:
-        self.answers = dict(answers or {})
-        self.calls: list[list[str]] = []
-
-    def __call__(self, argv: Sequence[str]) -> str | deploy.CommandFailure | None:
-        self.calls.append(list(argv))
-        return self.answers.get(" ".join(argv))
 
 
 @pytest.fixture
@@ -75,14 +62,6 @@ def _changes(calls: list[list[str]]) -> list[list[str]]:
     """The commands that change something: the launcher lookup and the Espanso check only read."""
     reads = ("uv tool dir", "espanso path config", "espanso status")
     return [call for call in calls if " ".join(call) not in reads]
-
-
-@pytest.fixture
-def saved(monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Saved mode: no PROMPTMEND_ENV, so config.toml and the secrets file are read (in
-    conftest's per-test config dir)."""
-    monkeypatch.delenv("PROMPTMEND_ENV")
-    return paths.user_config_dir()
 
 
 @pytest.fixture
@@ -102,23 +81,8 @@ def clipboard(monkeypatch: pytest.MonkeyPatch) -> str:
     return text
 
 
-@pytest.fixture
-def espanso(tmp_path: Path) -> Path:
-    root = tmp_path / "espanso"
-    (root / "match").mkdir(parents=True)
-    return root
-
-
 def _run(*args: str, input: str | None = None) -> Result:
     return runner.invoke(app, list(args), input=input)
-
-
-def _plain(text: str) -> str:
-    """``text`` without ANSI colours, Rich's panel borders or line wrapping: Typer's help and
-    error panels are coloured and boxed under GitHub Actions (FORCE_COLOR, COLUMNS)."""
-    # Colours go without a trace (Rich may colour the two halves of `--runs` apart); borders
-    # become spaces.
-    return " ".join(re.sub(r"[│╭╮╰╯─]", " ", re.sub(r"\x1b\[[0-9;]*m", "", text)).split())
 
 
 def _tree(root: Path) -> list[Path]:
@@ -612,6 +576,81 @@ def test_secrets_set_from_stdin_status_and_remove(saved: Path) -> None:
     assert KEY not in status.output
     assert _run("secrets", "remove", "OPENROUTER_API_KEY", "--yes").exit_code == 0
     assert "not set" in _run("secrets", "status").stdout.splitlines()[-1]
+
+
+# A key of only spaces is no key, as doctor and the call say (#505).
+@pytest.mark.parametrize("args", [("secrets", "status"), ("config", "show")])
+def test_a_blank_key_is_shown_as_not_set(
+    saved: Path, monkeypatch: pytest.MonkeyPatch, args: tuple[str, str]
+) -> None:
+    monkeypatch.setenv("OPENROUTER_API_KEY", "  ")
+    line = next(x for x in _run(*args).stdout.splitlines() if "OPENROUTER_API_KEY" in x)
+    assert "not set" in line
+
+
+def test_config_show_raw_lists_a_blank_key_as_not_set(saved: Path) -> None:
+    config_store.save_secret("OPENROUTER_API_KEY", KEY)
+    secrets = saved / "secrets.toml"
+    secrets.write_text(secrets.read_text("utf-8").replace(KEY, "  "), "utf-8")
+    assert "      OPENROUTER_API_KEY = <not set>" in _run("config", "show", "--raw").stdout
+
+
+def test_secrets_status_names_a_blank_variable_over_a_saved_key(
+    saved: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_store.save_secret("OPENROUTER_API_KEY", KEY)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "  ")
+    lines = _run("secrets", "status").stdout.splitlines()
+    assert "OPENROUTER_API_KEY  empty in the environment, over the saved key" in lines
+
+
+def test_a_blank_secrets_file_key_is_not_hidden_by_a_blank_variable(
+    saved: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unsetting the variable would leave the blank key of secrets.toml, over config.toml's."""
+    config_store.save_secret("OPENROUTER_API_KEY", KEY)
+    secrets = saved / "secrets.toml"
+    secrets.write_text(secrets.read_text("utf-8").replace(KEY, "  "), "utf-8")
+    (saved / "config.toml").write_text(f'OPENROUTER_API_KEY = "{KEY}"\n', "utf-8")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "  ")
+    layers, settings = settings_service.load_layers()
+    assert layers.keys_below("OPENROUTER_API_KEY")  # config.toml's
+    assert settings.hidden_keys == ()
+    assert "OPENROUTER_API_KEY  not set" in _run("secrets", "status").stdout
+
+
+def test_secrets_status_does_not_count_a_blank_saved_key(
+    saved: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_store.save_secret("OPENROUTER_API_KEY", KEY)
+    monkeypatch.setenv("OPENROUTER_API_KEY", KEY)
+    assert "(also set in " in _run("secrets", "status").stdout
+    secrets = saved / "secrets.toml"
+    secrets.write_text(secrets.read_text("utf-8").replace(KEY, "  "), "utf-8")
+    assert "OPENROUTER_API_KEY  set  from environment\n" in _run("secrets", "status").stdout
+
+
+@pytest.mark.parametrize("over_saved", [False, True])
+def test_setup_calls_a_blank_key_not_set(
+    saved: Path,
+    espanso: Path,
+    fake_run: FakeRunner,
+    smoke_ok: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    over_saved: bool,
+) -> None:
+    if over_saved:
+        config_store.save_secret("OPENROUTER_API_KEY", KEY)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "  ")
+    result = _setup(espanso, "--non-interactive")
+    fix = (
+        "OPENROUTER_API_KEY is set and empty in the environment and overrides the saved key: "
+        "unset OPENROUTER_API_KEY there"
+        if over_saved
+        else "OPENROUTER_API_KEY is not set; `promptmend secrets set OPENROUTER_API_KEY --stdin`"
+    )
+    assert f"  to do: {fix}" in result.stdout
+    assert "OPENROUTER_API_KEY is set (from" not in result.stdout
 
 
 def test_secrets_set_hidden_prompt(saved: Path, tty: None, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1135,37 +1174,6 @@ def test_doctor_launcher_drift_and_missing(
 # --- stats and history --------------------------------------------------------------------
 
 
-@pytest.fixture
-def record_ops(seed_history: SeedHistory) -> Callable[..., None]:
-    """record_ops(n) seeds n recorded -i- calls to OpenRouter."""
-
-    def record(n: int = 2) -> None:
-        for _ in range(n):
-            op = {
-                "id": history.new_operation_id(),
-                "origin": "espanso_managed",
-                "trigger_id": "-i-",
-                "kind": "improve",
-                "profile_id": "default",
-                "outcome": "ok",
-                "latency_ms": 1000.0,
-            }
-            attempt = {
-                "provider": "openrouter",
-                "requested_model": "google/gemini-3.5-flash-lite",
-                "endpoint": "remote",
-                "status": 200,
-                "latency_ms": 900.0,
-                "output": 30,
-                "input_uncached": 100,
-                "charged_amount": Decimal("0.0001"),
-                "charged_unit": "credits",
-            }
-            seed_history(op, [attempt])
-
-    return record
-
-
 def test_stats_text_states_the_caveats_and_the_history(
     monkeypatch: pytest.MonkeyPatch, record_ops: Callable[..., None]
 ) -> None:
@@ -1484,27 +1492,6 @@ def test_history_last_on_an_unreadable_database_is_one_error_line() -> None:
     assert result.stderr == "error: history database is corrupt\n"
 
 
-def _odd_rows() -> None:
-    """Four rows no record() writes (a database edited by another tool), newer than the rest:
-    a blob time, a far-future time, a time with a space and no fraction, a text latency."""
-    import sqlite3
-
-    rows = [
-        (b"\x00\xff", 1.0),
-        ("9999-12-31T23:59:59.999999Z", 1.0),
-        ("2099-06-02 00:00:00", 1.0),
-        ("2099-06-01T00:00:00.000000Z", "soon"),
-    ]
-    with sqlite3.connect(history.history_path()) as conn:
-        for when, latency in rows:
-            conn.execute(
-                "INSERT INTO operations VALUES (?, ?, 'direct', '-i-', 'improve', NULL, 'ok', ?,"
-                " '1.0')",
-                (history.new_operation_id(), when, latency),
-            )
-    conn.close()
-
-
 ODD_TIMES = ["?", "'9999-12-31T23:59:59.999999Z'", "'2099-06-02 00:00:00'", "2099-06-01 02:00:00"]
 
 
@@ -1512,7 +1499,7 @@ def test_history_last_shows_odd_rows_as_stand_ins(
     plus_two: None, record_ops: Callable[..., None]
 ) -> None:
     record_ops(1)
-    _odd_rows()
+    odd_rows("-i-")
     result = _run("history", "last")
     assert result.exit_code == 0, result.output
     _, *lines = result.stdout.splitlines()
@@ -1530,7 +1517,7 @@ def test_stats_skips_odd_rows_and_says_how_many(by: str, record_ops: Callable[..
     # #455: a blob time (and a text latency) made `stats` exit 1, where `history last`
     # shows stand-ins. stats skips such a row and counts it, so its totals stay honest.
     record_ops(1)
-    _odd_rows()
+    odd_rows("-i-")
     result = _run("stats", "--by", by)
     assert result.exit_code == 0, result.output
     assert result.stderr == ""
@@ -1770,6 +1757,7 @@ def test_setup_non_interactive_end_to_end(saved: Path, espanso: Path, fake_run: 
     result = _setup(espanso, "--non-interactive", "--api-key-stdin", input=f"{KEY}\n")
     assert result.exit_code == 0, result.output
     assert (saved / "config.toml").is_file()
+    assert f"  Saved in {saved / 'config.toml'}" in result.stdout
     assert KEY in (saved / "secrets.toml").read_text("utf-8")
     assert KEY not in result.output
     assert "Dry run: nothing was written." in result.stdout
@@ -1780,6 +1768,25 @@ def test_setup_non_interactive_end_to_end(saved: Path, espanso: Path, fake_run: 
     assert _changes(fake_run.calls) == []  # no restart, nothing deployed
     # The stub improve is a health check, not usage: nothing is recorded (#116).
     assert json.loads(_run("history", "export").stdout)["operations"] == []
+
+
+@pytest.mark.parametrize("variable", ["  ", "another-key"])
+def test_setup_names_a_variable_over_the_key_it_saved(
+    saved: Path,
+    espanso: Path,
+    fake_run: FakeRunner,
+    smoke_ok: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    variable: str,
+) -> None:
+    monkeypatch.setenv("OPENROUTER_API_KEY", variable)
+    result = _setup(espanso, "--non-interactive", "--api-key-stdin", input=f"{KEY}\n")
+    assert result.exit_code == 0, result.output
+    assert "OPENROUTER_API_KEY saved in the secrets file." in result.stdout
+    assert (
+        "  to do: the environment variable OPENROUTER_API_KEY is set and overrides the saved value"
+    ) in result.stdout
+    assert "another-key" not in result.output
 
 
 def test_setup_needs_a_terminal_or_non_interactive(espanso: Path) -> None:
@@ -2504,6 +2511,7 @@ def test_setup_output_clipboard_and_back(
     result = _setup(espanso, "--non-interactive", "--output", "clipboard", "--no-smoke-test")
     assert result.exit_code == 0, result.output
     assert "PROMPT_OUTPUT=clipboard saved in " in result.stdout
+    assert "Unchanged." not in result.stdout
     assert settings_service.load_layers()[1].output == "clipboard"
     result = _setup(espanso, "--non-interactive", "--output", "paste", "--no-smoke-test")
     assert "PROMPT_OUTPUT removed from " in result.stdout
@@ -2614,13 +2622,13 @@ def test_setup_deploy_keeps_an_edit_saved_since_its_plan(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     target = espanso / "match" / "prompts-llm.yml"
-    install = setup_flow.install
+    apply = deploy.apply
 
     def late(plan: deploy.Plan) -> deploy.Outcome:
         target.write_text("# mine\n", "utf-8")
-        return install(plan)
+        return apply(plan)
 
-    monkeypatch.setattr(setup_flow, "install", late)
+    monkeypatch.setattr(deploy, "apply", late)
     result = _setup(espanso, "--non-interactive", "--deploy")
     assert result.exit_code == 1
     assert "failed: the match files or the deploy record changed" in result.stderr
