@@ -876,22 +876,6 @@ def test_wizard_from_home_closes_back_to_it(saved: Path, espanso: FakeRunner) ->
     drive(scenario)
 
 
-# A .env no release reads any more (#275) is named on Welcome; the wizard never touches it.
-def test_wizard_names_an_unread_dotenv(saved: Path, espanso: FakeRunner) -> None:
-    saved.mkdir(parents=True, exist_ok=True)
-    env = saved / ".env"
-    env.write_text("PROMPT_PROVIDER=ollama\n", "utf-8")
-
-    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
-        wizard = _wizard(app)
-        assert wizard.order[:2] == ["welcome", "use"]
-        assert f"{env} is no longer read" in _text(app, "#setup-welcome-notes")
-
-    drive(scenario, setup=_options(espanso))
-    assert env.read_text("utf-8") == "PROMPT_PROVIDER=ollama\n"
-    assert settings_service.load_layers()[1].provider == "openrouter"
-
-
 def test_wizard_deploy_refused_when_the_plan_changed(saved: Path, espanso: FakeRunner) -> None:
     target = espanso.root / "match" / "prompts-core.yml"
 

@@ -14,13 +14,6 @@ def _settings(**kw: Any) -> Settings:
     return dataclasses.replace(settings_service.load_layers()[1], **kw)
 
 
-def test_unread_env_note(tmp_path: Path) -> None:
-    assert setup_guide.unread_env_note([]) is None
-    note = setup_guide.unread_env_note([tmp_path / ".env"])
-    assert note is not None
-    assert note.startswith(f"{tmp_path / '.env'} is no longer read: choose its settings again")
-
-
 def test_steps_ask_cloud_or_local_first_and_never_the_provider() -> None:
     assert list(setup_guide.STEPS) == [
         "welcome",

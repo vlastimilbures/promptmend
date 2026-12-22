@@ -66,7 +66,6 @@ other project cannot change its endpoint or switch off the gate. Only the settin
 | `config.toml` | config folder | config folder |
 | `secrets.toml` | config folder, mode 600 | config folder, readable by your account alone |
 | `profiles/<name>.md` | config folder | config folder |
-| `prices.toml` (optional) | config folder | config folder |
 | `history.sqlite3`, `history.spool`, `history.lost`, `history.lost.*.drop` | data folder | data folder |
 | `espanso-manifest.json` | data folder | data folder |
 | `update-check.json` | data folder (the [update check](privacy.md#update-check)'s last answer) | data folder |
@@ -151,13 +150,11 @@ the whole file with an access list for your account alone.
 
 A `.env` is read only when `PROMPTMEND_ENV` names it (for GUI apps, set it in Espanso's
 environment, since Espanso does not inherit your shell). Earlier releases also read a `.env`
-in the config folder, and an editable install the checkout's; those are no longer read
-(#275). If you still have one:
+in the config folder, and an editable install the checkout's; those are ignored without a
+message (#275). If you still have one:
 
-- Save its settings again with `promptmend setup`, or `promptmend config set` and
-  `promptmend secrets set` for each one, then remove the file. Until you do, `config validate`
-  and `doctor` report a `.env` left in the config folder, or in the checkout while an
-  editable install runs from it.
+- Save its settings again with `promptmend config set NAME VALUE` for each one and
+  `promptmend secrets set NAME` for each API key, then remove the file.
 - Or keep using it as it is: set `PROMPTMEND_ENV` to its path.
 
 The repository's `.env.example` sets only the key and the persona and shows every other
@@ -241,7 +238,7 @@ has no certificate of its own; the server's certificate behind it is checked as 
 | `OPENROUTER_REASONING_EFFORT` | `minimal` | `none`…`high`; empty omits it (models without the control) |
 | `OPENROUTER_ALLOW_FALLBACKS` | `true` | `false` makes the pin binding |
 | `OPENROUTER_DATA_COLLECTION` | *(empty)* | `deny` routes every OpenRouter call (both tiers) only to endpoints that do not store or train on requests; `allow` permits them; empty sends nothing, so your OpenRouter account setting applies. See [Privacy](privacy.md#data-collection-preference) |
-| `OPENROUTER_MAX_TOKENS` | `2400` | Output cap (cost control), for both tiers unless `OPENROUTER_PRO_MAX_TOKENS` is set |
+| `OPENROUTER_MAX_TOKENS` | `6000` | Output cap (cost control), for both tiers unless `OPENROUTER_PRO_MAX_TOKENS` is set. Only the tokens a reply uses are billed, but OpenRouter checks the whole cap against your credit first (see [HTTP 402](troubleshooting.md#provider-errors)). Lower it for a model that allows less output |
 | `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | API endpoint; must be `https://` |
 
 ### Pro tier
@@ -266,7 +263,7 @@ existed: OpenRouter, `openai/gpt-6-luna` on the `openai` endpoint at effort `low
 | `OPENROUTER_PRO_ENDPOINT` | `openai` | Endpoint pin for the pro tier on OpenRouter |
 | `OPENROUTER_PRO_REASONING_EFFORT` | `low` | Reasoning effort for the pro tier on OpenRouter |
 | `OPENROUTER_PRO_MAX_TOKENS` | *(empty)* | Output cap for the pro tier on OpenRouter, whose reasoning counts against it; empty = `OPENROUTER_MAX_TOKENS` |
-| `PROMPT_PRO_TIMEOUT_SECONDS` | `45` | Time limit for one pro-tier call, retry included, on any provider |
+| `PROMPT_PRO_TIMEOUT_SECONDS` | `45` | Time limit for one pro-tier call, retry included, on any provider. A very long reply can reach it before the output cap; raise it if that happens |
 | `PROMPT_PRO_PROFILE` | *(empty)* | Profile for the pro tier when it runs its own model (not one picked in `-if-`); empty = `PROMPT_PROFILE` |
 
 ### Anthropic
@@ -289,7 +286,7 @@ OpenAI's own API, called directly (the commented-out `-io-` trigger, `--provider
 | `OPENAI_API_KEY` | — | Required for OpenAI |
 | `OPENAI_MODEL` | `gpt-6-luna` | Model; the pro tier's model, benchmarked at effort `low` (see the [benchmark](benchmark.md)) |
 | `OPENAI_REASONING_EFFORT` | `low` | `none`…`high`, sent as `reasoning_effort` (each model accepts only some of them; OpenAI's `xhigh` and `max` are not offered, being too slow for a trigger); `--effort` sets it for one call. Empty omits it, for a model without a reasoning control, which rejects the field |
-| `OPENAI_MAX_TOKENS` | `2400` | Output cap, sent as `max_completion_tokens` (OpenAI's reasoning models reject `max_tokens`); the reasoning counts against it |
+| `OPENAI_MAX_TOKENS` | `6000` | Output cap, sent as `max_completion_tokens` (OpenAI's reasoning models reject `max_tokens`); the reasoning counts against it. Lower it for a model that allows less output |
 | `OPENAI_TEMPERATURE` | *(empty)* | Sampling temperature for OpenAI; empty sends none, since OpenAI's reasoning models return HTTP 400 for any temperature but the default. A set value is sent as is, so set it only for a model that accepts one |
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | API endpoint; must be `https://` |
 

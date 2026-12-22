@@ -17,8 +17,8 @@ takes no new file at all (a full disk, missing permissions) loses the count; hea
 such a folder when it can see that it is not writable. The spool, the drop files, the sidecar
 lock and the temp-file sweep are in history_spool (HistoryStore's base class).
 
-sqlite3, tomllib, csv and decimal are imported inside the functions that use them, so
-importing this module (for the paths) costs nothing on the trigger path.
+sqlite3, csv and decimal are imported inside the functions that use them, so importing this
+module (for the paths) costs nothing on the trigger path.
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ from typing import IO, TYPE_CHECKING, Any, Literal
 
 from . import history_spool, installed_version
 from .parsers import MAX_RETENTION_DAYS
-from .paths import user_config_dir, user_data_dir
+from .paths import user_data_dir
 from .providers import usage
 from .redaction import compile_extra, is_bare_token, scan
 
@@ -53,17 +53,14 @@ DB_NAME = "history.sqlite3"
 # write that finally creates it still gets _CREATE_EXTRA: a first write that ran out of time
 # can leave an empty file behind.
 _NO_SCHEMA_BYTES = 8192
-# The optional user price table for estimated costs, in the config dir (D-HIST-1).
-PRICES_NAME = "prices.toml"
 
-# Time budget of one record() call, from its start: validation, reading the price table,
-# importing sqlite3, connecting, waiting for a lock, writing and, for a dropped write, the
-# sidecar marker. The trigger waits for it while the user waits for the paste, so it stays at
-# what a person barely notices even under contention; a write that would take longer is
-# dropped and counted as lost. A file-system call the OS itself blocks (a stalled network
-# drive) cannot be interrupted, and neither can the interpreter's own pauses; those, and the
-# first read of the version (record() does it before the clock starts), are the only
-# things outside it.
+# Time budget of one record() call, from its start: validation, importing sqlite3, connecting,
+# waiting for a lock, writing and, for a dropped write, the sidecar marker. The trigger waits
+# for it while the user waits for the paste, so it stays at what a person barely notices even
+# under contention; a write that would take longer is dropped and counted as lost. A
+# file-system call the OS itself blocks (a stalled network drive) cannot be interrupted, and
+# neither can the interpreter's own pauses; those, and the first read of the version (record()
+# does it before the clock starts), are the only things outside it.
 _BUDGET = 0.25
 # The database's share of _BUDGET (its busy timeout), the rest is for the sidecar marker.
 # SQLite's own lock retries overshoot the busy timeout by up to ~0.06 s (measured in WAL mode
@@ -119,7 +116,7 @@ OPERATION_COLUMNS = (
     "app_version",
 )
 # The AttemptUsage fields of providers/usage.py, keyed by (operation_id, seq), plus the
-# optional estimate (D-HIST-1).
+# estimate that 0.27.0 and earlier made from a `prices.toml`; no new record has one.
 ATTEMPT_COLUMNS = (
     "operation_id",
     "seq",
@@ -251,10 +248,6 @@ def history_path(environ: Mapping[str, str] = os.environ) -> Path:
     return user_data_dir(environ) / DB_NAME
 
 
-def price_table_path(environ: Mapping[str, str] = os.environ) -> Path:
-    return user_config_dir(environ) / PRICES_NAME
-
-
 def new_operation_id() -> str:
     """A random id for one CLI invocation (per process, never derived from its input)."""
     return uuid.uuid4().hex
@@ -379,24 +372,18 @@ def _attempt_row(
     op_id: str,
     seq: int,
     at: Mapping[str, object],
-    prices: PriceTable | None,
     extra: tuple[re.Pattern[str], ...],
 ) -> tuple[object, ...]:
     charged, charged_unit = _amount(at, "charged_amount", "charged_unit")
     upstream, upstream_unit = _amount(at, "upstream_cost", "upstream_unit")
     tokens = {name: _int(at.get(name)) for name in TOKEN_FIELDS}
     model = _ident(at.get("requested_model"), _MODEL, extra) or MODEL_NOT_RECORDED
-    # `reported` exactly when there is a charge, `estimated` only from our own price table.
+    # `reported` exactly when there is a charge; no new row is `estimated`.
     cost_state = _choice(at.get("cost_state", "unknown"), COST_STATES)
     if charged is not None:
         cost_state = "reported"
     elif cost_state != "not_applicable":
         cost_state = "unknown"
-    estimate = None
-    if cost_state == "unknown" and prices is not None:
-        estimate = prices.estimate(model, tokens)
-        if estimate is not None:
-            cost_state = "estimated"
     error_kind = at.get("error_kind")
     return (
         op_id,
@@ -418,77 +405,10 @@ def _attempt_row(
         upstream,
         upstream_unit,
         *(_float(at.get(name)) for name in SERVER_FIELDS),
-        *(estimate or (None, None, None)),
+        None,  # the estimate columns
+        None,
+        None,
     )
-
-
-@dataclass(frozen=True)
-class PriceTable:
-    """A user-maintained price table (D-HIST-1): per model, a price per million tokens for
-    each token category, in one unit. Estimates are kept apart from reported charges."""
-
-    version: str
-    unit: str
-    models: Mapping[str, Mapping[str, Decimal]]
-
-    def estimate(self, model: str, tokens: Mapping[str, int | None]) -> tuple[str, str, str] | None:
-        """(amount, unit, table version) for an attempt's tokens, or None when the model is
-        not listed, no token count is known, or a known count has no price. ``reasoning`` is
-        part of ``output`` (see providers/usage.py), so it is never priced on its own."""
-        from decimal import Decimal
-
-        prices = self.models.get(model)
-        counted = {k: v for k, v in tokens.items() if k != "reasoning" and v is not None}
-        if prices is None or not counted or not counted.keys() <= prices.keys():
-            return None
-        total = sum((prices[k] * v for k, v in counted.items()), Decimal(0))
-        return format(total / 1_000_000, "f"), self.unit, self.version
-
-
-def load_price_table(path: Path) -> PriceTable | None:
-    """The price table at ``path``, None when there is no file; ValueError when it is
-    malformed. Format::
-
-        version = "2026-10-01"
-        unit = "USD"            # or "credits"
-        [models."claude-sonnet-5-5"]
-        input_uncached = 2.00   # per million tokens
-        cache_read = 0.10
-        cache_write = 2.50
-        output = 10.00
-    """
-    import tomllib
-    from decimal import Decimal
-
-    try:
-        text = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return None
-    except (OSError, UnicodeDecodeError) as exc:
-        raise ValueError(f"{PRICES_NAME} cannot be read") from exc
-    try:
-        data = tomllib.loads(text, parse_float=Decimal)
-    except tomllib.TOMLDecodeError as exc:
-        raise ValueError(f"{PRICES_NAME} is not valid TOML: {exc}") from None
-    version, unit, models = data.get("version"), data.get("unit"), data.get("models")
-    if not (isinstance(version, str) and _VERSION.fullmatch(version)):
-        raise ValueError(f'{PRICES_NAME} needs a version such as "2026-10-01"')
-    if unit not in UNITS:
-        raise ValueError(f"{PRICES_NAME} unit must be one of {', '.join(UNITS)}")
-    if not isinstance(models, dict):
-        raise ValueError(f'{PRICES_NAME} needs a [models."<model>"] table')
-    table: dict[str, dict[str, Decimal]] = {}
-    for model, prices in models.items():
-        if not isinstance(prices, dict):
-            raise ValueError(f"{PRICES_NAME}: models.{model} must be a table")
-        table[model] = {}
-        for category, price in prices.items():
-            if category not in TOKEN_FIELDS[:4] or isinstance(price, bool):
-                raise ValueError(f"{PRICES_NAME}: unknown price {model}.{category}")
-            if not isinstance(price, int | Decimal) or not Decimal(price).is_finite() or price < 0:
-                raise ValueError(f"{PRICES_NAME}: {model}.{category} must be a number of 0 or more")
-            table[model][category] = Decimal(price)
-    return PriceTable(version, unit, table)
 
 
 @dataclass(frozen=True)
@@ -518,7 +438,7 @@ class Health:
 @dataclass(frozen=True)
 class StatsRow:
     """One group of stats. Costs are per unit and kept apart: ``reported`` (what a provider
-    charged), ``estimated`` (from the price table) and the number of attempts whose cost is
+    charged), ``estimated`` (by 0.27.0 and earlier) and the number of attempts whose cost is
     unknown. They are never summed together, and an unknown cost never counts as 0. A token
     sum is None when no attempt in the group reported that category."""
 
@@ -576,20 +496,16 @@ class HistoryStore(history_spool.SpoolFiles):
         *,
         enabled: bool = True,
         retention_days: int = 365,
-        prices_path: Path | None = None,
         extra_patterns: str = "",
     ) -> None:
         self.path = path
         self.enabled = enabled
         self.retention_days = retention_days
-        self.prices_path = prices_path
         # PROMPT_EXTRA_PATTERNS: an identifier one of them matches is never stored. Compiled
         # in record(), so an invalid one drops the write instead of raising.
         self.extra_patterns = extra_patterns
         self.lost_path = path.with_name(history_spool.LOST_NAME)
         self.spool_path = path.with_name(history_spool.SPOOL_NAME)
-        self._prices: PriceTable | None = None
-        self._prices_loaded = False
 
     @classmethod
     def from_settings(cls, cfg: Settings, environ: Mapping[str, str] = os.environ) -> HistoryStore:
@@ -597,7 +513,6 @@ class HistoryStore(history_spool.SpoolFiles):
             history_path(environ),
             enabled=cfg.history,
             retention_days=cfg.history_retention_days,
-            prices_path=price_table_path(environ),
             extra_patterns=cfg.extra_patterns,
         )
 
@@ -638,10 +553,7 @@ class HistoryStore(history_spool.SpoolFiles):
         try:
             extra = compile_extra(self.extra_patterns)
             op_id, op = _operation_row(operation, extra)
-            rows = [
-                _attempt_row(op_id, seq, at, self._price_table(), extra)
-                for seq, at in enumerate(attempts, start=1)
-            ]
+            rows = [_attempt_row(op_id, seq, at, extra) for seq, at in enumerate(attempts, start=1)]
             cutoff = self.cutoff(timedelta(days=self.retention_days)) if prune else None
         except Exception:
             self._mark_lost(sidecar_deadline)
@@ -684,15 +596,6 @@ class HistoryStore(history_spool.SpoolFiles):
         # A longer age would overflow the date arithmetic; nothing is that old anyway.
         age = min(age, timedelta(days=MAX_RETENTION_DAYS))
         return (datetime.now(UTC) - age).strftime(_TIME_FORMAT)
-
-    def _price_table(self) -> PriceTable | None:
-        # Read once, on the first attempt to price; a broken table means no estimates.
-        if not self._prices_loaded:
-            self._prices_loaded = True
-            if self.prices_path is not None:
-                with contextlib.suppress(Exception):
-                    self._prices = load_price_table(self.prices_path)
-        return self._prices
 
     def _write(
         self,
@@ -802,8 +705,7 @@ class HistoryStore(history_spool.SpoolFiles):
     ) -> history_spool._Spooled:
         """One spool entry as database rows, validated again exactly as record() validates a
         new record (shapes, enums, _looks_secret()); InvalidRecord (or another error) when it
-        is not valid. Only allowlisted keys are read. An estimate is priced again from the
-        current price table."""
+        is not valid. Only allowlisted keys are read."""
         if not isinstance(entry, dict):
             raise InvalidRecord("not a spool entry")
         operation, attempts = entry.get("operation"), entry.get("attempts")
@@ -823,7 +725,7 @@ class HistoryStore(history_spool.SpoolFiles):
             if not isinstance(attempt, dict):
                 raise InvalidRecord("not a spool entry")
             at = {name: attempt.get(name) for name in ATTEMPT_COLUMNS}
-            rows.append(_attempt_row(op_id, seq, at, self._price_table(), extra))
+            rows.append(_attempt_row(op_id, seq, at, extra))
         return op_row, rows
 
     def _spool_or_mark(

@@ -221,10 +221,6 @@ class FileSecretStore:
         except Exception:  # an unknown answer, reported as such
             return None
 
-    def exposed(self) -> bool:
-        """The file is known to be open to other accounts (see _open)."""
-        return self._open() is True
-
     def exposure(self) -> str | None:
         """The repair-mode finding about the file's permissions, or None when it is private
         or missing. Names no value. Only the management commands ask, never a trigger."""

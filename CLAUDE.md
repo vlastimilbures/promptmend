@@ -6,20 +6,15 @@ user-facing behaviour.
 
 ## What this is
 
-A Python CLI (`promptmend`, PromptMend; the old `prompt-workflow` alias was removed in #275)
-invoked by Espanso text-expansion triggers to rewrite a clipboard/stdin
-draft into a more precise prompt via a local or cloud LLM. Espanso match files in
-`espanso/match/` call the CLI from `type: script` vars (an argv list, no shell) and paste back
-stdout. Besides the triggers (`improve`, `persona`) there are management commands
-(`src/promptmend/commands/`) and a Textual interface (`promptmend ui`, `src/promptmend/tui/`).
+A Python CLI (`promptmend`, PromptMend) invoked by Espanso text-expansion triggers to rewrite
+a clipboard/stdin draft into a more precise prompt via a local or cloud LLM. Espanso match
+files in `espanso/match/` call the CLI from `type: script` vars and paste back stdout. Besides
+the triggers (`improve`, `persona`) there are management commands (`src/promptmend/commands/`)
+and a Textual interface (`promptmend ui`, `src/promptmend/tui/`).
 
 ## Commands
 
-Contributor install: `scripts/install_macos.sh` / `scripts/install_windows.ps1` (an editable
-`uv tool install` plus `espanso deploy`; agents never run them, see below).
-
-Checks (CONTRIBUTING "Checks"; CI runs `uv sync --locked`, then these; `--cov`, held to
-`fail_under = 95`, on Python 3.14 only, and Python 3.15 only in the weekly and dispatched runs):
+Checks (what CI runs on which Python: CONTRIBUTING "Checks"), after `uv sync --locked`:
 
 ```bash
 uv run pytest --cov                             # unit tests, offline
@@ -37,36 +32,33 @@ uv run pre-commit run --all-files               # also YAML checks, gitleaks and
   `setup --deploy` or `espanso` itself: they read or rewrite the user's live Espanso match
   files, and a deploy restarts Espanso.
 - Tests stay offline: no external API calls; mock HTTP (`fake_http` in `tests/conftest.py`).
-  conftest also refuses every external command (`deploy.run_command`), the PyPI update check
+  conftest also refuses `deploy.run_command` (Espanso, uv, brew), the PyPI update check
   and the local-server probe, stubs the clipboard guard, and points `PROMPTMEND_ENV`,
   `HOME`, `XDG_*`, `APPDATA` and the project root at temp dirs. Keep new tests inside those fences.
 - Every user-visible change gets a CHANGELOG `## Unreleased` entry and an update of the README
   or the relevant docs/ page.
+- A comment or docstring says what holds now and why; past behaviour belongs in the CHANGELOG.
 - After editing `espanso/match/`, rerun `scripts/update_match_history.py` (it regenerates
   `match_history.KNOWN_SOURCES`; `tests/test_deploy.py` checks it).
 - The fixed wordings live only in `src/promptmend/prompts/default.md` (parsed by
   `scripts/wordings.py`). After editing one, run `scripts/render_prompt_template.py`
   (`tests/test_wordings.py` fails while the `-p-` template is stale), then
   `scripts/update_match_history.py`, and keep the in-file few-shot examples in step (tested).
-  `tests/test_bench.py::test_needles_are_unchanged` fails when a needle moves. Before shipping a `default` change, ask the owner to re-run the benchmark
-  (`--suite all --system-prompt-file`) on both default models. `general.md` is scored with
-  `--profile general` and pinned by `tests/test_prompts.py::test_general_profile_contract`.
-  Known weaknesses are in CONTRIBUTING.md.
-- After a `tui/` screen change, run `UPDATE_SNAPSHOTS=1 uv run pytest
-  tests/test_tui_snapshots.py`; the Home and Try snapshots are also `docs/interface.svg` and
-  `docs/try.svg`.
+  `tests/test_bench.py::test_needles_are_unchanged` fails when a needle moves. Before shipping
+  a `default` change, ask the owner to re-run the benchmark (`--suite all
+  --system-prompt-file`) on both default models. `general.md`, the benchmark and the known
+  gaps: CONTRIBUTING "Common changes".
+- After a `tui/` screen change, regenerate the SVG snapshots (CONTRIBUTING "Checks").
 - A test that runs `entry.main()` for `improve`/`persona` in process patches
   `entry.discard_stderr`; never let it point pytest's own fd 2 at the null device.
-- Never tag, release, publish to PyPI, push the Homebrew formula or submit WinGet manifests
-  (see Releases).
+- Never tag, release, publish to PyPI, push the Homebrew formula or submit WinGet manifests:
+  `.github/workflows/release.yml` is the only way a version is tagged and released, and the
+  rest are owner steps (CONTRIBUTING "Releasing").
 
 ## Docs map
 
-README.md is the landing page and the PyPI long description: absolute links and images only;
-HTML only `<details>`/`<summary>` and `<picture>`/`<source>`/`<img>`; no mermaid block or
-`> [!` alerts. Its flow diagram is `docs/flow.mmd`, rendered by `scripts/render_diagram.py`
-into `docs/flow-light.svg`/`flow-dark.svg`; rerun it after editing the `.mmd` (the SVGs carry
-its hash).
+README.md is the landing page and the PyPI long description; what it may contain and how its
+flow diagram is rendered: CONTRIBUTING "Ground rules".
 
 The depth lives in `docs/` (index `docs/README.md`): `install`, `usage`, `commands` (the only
 home of the exit codes), `configuration` (the only home of the settings tables, matched
@@ -86,9 +78,13 @@ tree, every link and anchor, README's PyPI safety and each page's skeleton (`DOC
   with the stable absolute path of the installed CLI; there is no `cd`.
 - A nonzero exit **or any stderr output** fails the expansion. So `improve`/`persona` keep
   stderr empty (`entry.main()`'s `quiet_trigger()` silences warnings and points fd 2 at the
-  null device before importing the CLI), catch every failure, print a `[promptmend: ...]`
-  marker on stdout and exit 0. Never `ignore_error: true`: a crash must still fail visibly.
-- Everything printed goes through `trigger.emit()`. Markers are pasted into the focused app, so an error that quotes a value goes through
+  null device before importing the CLI), catch every failure and exit 0: `improve` prints a
+  `[promptmend: ...]` marker on stdout, `persona` the persona alone or its placeholder (or the
+  watchdog's marker when the settings load stalls). Never `ignore_error: true`: a crash must
+  still fail visibly.
+- `improve` and `persona` print through `trigger.emit()`; only the watchdog, which ends a
+  stuck run, writes its marker (through the same `clean()`) straight to fd 1. Markers are
+  pasted into the focused app, so an error that quotes a value goes through
   `redaction.safe_repr()` / `redact_words()`.
 - `tests/test_yaml.py` enforces, for every match (commented-out ones too): `force_mode:
   clipboard` on every CLI match, its own `label:` (`PromptMend: …`), `left_word: true`, and a
@@ -102,9 +98,10 @@ tree, every link and anchor, README's PyPI safety and each page's skeleton (`DOC
 - `espanso/match/prompts-core.yml` holds static snippets (no CLI call); `-ic-` (Anthropic)
   and `-io-` (OpenAI) stay commented out. `tests/test_triggers.py` replays every match's args
   as a real process against `smoke`'s stub.
-- Nothing is ever deployed to Espanso's `config/`; `deploy` writes only into
-  `<espanso>/match/`, never overwrites a file the user edited without an explicit choice, and
-  routes every external command through `deploy.run_command`.
+- Nothing is ever deployed to Espanso's `config/`: in Espanso's folder `deploy` writes only
+  `match/` (its manifest is in the user data folder). It never overwrites a file the user
+  edited without an explicit choice, and routes every external command through
+  `deploy.run_command`.
 
 ## Data-protection gate
 
@@ -127,9 +124,10 @@ tree, every link and anchor, README's PyPI safety and each page's skeleton (`DOC
 - The smoke and Try-tab stub runs get `smoke.PLACEHOLDER_KEY`, never the real key.
 - `providers.base.post_json()` is the only HTTP call that carries a draft (doctor's PyPI and
   local-server checks make their own GETs); a loopback URL bypasses env/system
-  proxies. Its https client verifies with `tls.verify()` (the OS trust store via
-  `truststore`, or the bundle `SSL_CERT_FILE`/`SSL_CERT_DIR` names); never `verify=False`,
-  and a new https client that carries a draft uses `tls.verify()` too. The gate is a heuristic, not a guarantee (say so in docs).
+  proxies. Every https client verifies with `tls.verify()` (the OS trust store via
+  `truststore`, or the bundle `SSL_CERT_FILE`/`SSL_CERT_DIR` names, or certifi when
+  truststore cannot load); never `verify=False`.
+- The gate is a heuristic, not a guarantee (say so in docs).
 
 ## Settings
 
@@ -141,9 +139,9 @@ tree, every link and anchor, README's PyPI safety and each page's skeleton (`DOC
   the secrets file < the real environment; per-call overrides come after
   (`Settings.for_call()`/`with_overrides()`). It never reads the cwd, never writes
   `os.environ`, and takes only `env_names()` keys (a `.env` cannot set `HTTPS_PROXY` or
-  anything else). Strict mode (the triggers, the Try tab) fails closed with a marker; repair
-  mode (`strict=False`, the management commands) reports findings and falls back a layer,
-  and reports a `.env` earlier releases read (`paths.unread_env_files()`, #275).
+  anything else). Strict mode (the triggers, the Try tab) raises the first problem, so no
+  draft is sent; repair mode (`strict=False`, the management commands) reports findings and
+  falls back a layer.
 - Renamed settings live in `config.ALIASES` (old → new): the old names are read per layer
   (the new name wins inside a layer; between layers the usual order holds), listed nowhere in
   `env_names()`, taken silently by a trigger, reported as a warning `Finding` in repair mode
@@ -161,12 +159,11 @@ tree, every link and anchor, README's PyPI safety and each page's skeleton (`DOC
   `cli.py`'s lazy imports imports `promptmend.commands`, and `setup_flow`, `settings_service`,
   `settings_checks`, `doctor`, `timing` and `try_run` reach neither Typer nor `cli`/`trigger`
   (`tests/test_layering.py`).
-- Adding a setting: a field in `config.py` (a new parser in `parsers.py`), a row in
-  docs/configuration.md, a line in `.env.example` and an entry in
-  `tui/settings_model.SETTINGS`; `tests/test_docs.py` and `tests/test_tui_settings_model.py`
-  fail without the last three.
-- File writes go through `config_files.write_atomic()` (mode 600 / owner-only DACL, no
-  plaintext fallback).
+- Adding a setting: CONTRIBUTING "Add a setting" lists the four places it goes.
+- `config.toml` and the secrets file are written only by `config_files.write_atomic()`, the
+  secrets file with `private=True` (mode 600 / owner-only DACL; a failure is an error, never a
+  less private file). A new file uses it too, unless a comment says why not, as deploy and the
+  history's side files do.
 
 ## Trigger-path import contract
 
@@ -185,14 +182,15 @@ the CLI again.
   Columns are exactly `OPERATION_COLUMNS` and `ATTEMPT_COLUMNS`; `tests/test_history.py`
   holds the allowlist. Add a column only through a new `_MIGRATIONS` step (forward only).
 - Money is exact decimal text plus a unit, never REAL; a missing cost is `unknown`, never 0.
-- `record()` never raises and stays within `_BUDGET`; recording never changes stdout, the exit
-  code or a retry. With `PROMPT_HISTORY=false` the trigger path never imports `history`,
-  `history_spool` or `sqlite3`.
+- `record()` never raises and stays within `_BUDGET` (plus `_CREATE_EXTRA` when it creates the
+  database); recording never changes stdout, the exit code or a retry. With
+  `PROMPT_HISTORY=false` the trigger path never imports `history`, `history_spool` or
+  `sqlite3`.
 
 ## Management commands
 
 - Exit codes 0 ok, 1 failed, 2 usage, 3 needs a terminal, 4 doctor/validate found problems
-  (`commands/common.py`; docs/commands.md "Exit codes" is their only doc home).
+  (`commands/common.py`).
 - Errors go to stderr via `@guard` (never a traceback; a `ServiceError` keeps its text); never
   prompt without a TTY (`stdin_is_tty()`); a key comes only from stdin or `getpass`
   (`read_secret()`), never from an option or argument; `config set` refuses secret names and
@@ -206,30 +204,20 @@ the CLI again.
 - `tests/test_commands.py` walks the whole command tree (no secret-named option, no key saved
   from a value, no traceback on broken config): add a new command to its `_commands()`.
 - `doctor` changes nothing except replaying the history spool (which also removes history
-  temp files a killed write left, once a minute old) and refreshing the
-  update-check cache; `doctor --json` keeps
-  `schema_version` 1 (only add check ids/keys; `previous_install` was removed in #246 by owner
-  decision, its PATH warning kept as `path_shadow`; since #275 `folders` keeps its `legacy`
-  and `conflicts` keys, always empty).
+  temp files a killed write left, once a minute old) and refreshing the update-check cache.
+  `doctor --json` keeps `schema_version` 1: only add check ids and keys, and keep the ones
+  that are always empty (CONTRIBUTING "Compatibility paths").
 
 ## Interface (`tui/`)
 
-- `textual` is imported only under `tui/` (`tui/teach.py` has none), reached only through
-  `commands/ui.py`.
+- `textual` is imported only under `tui/` (`tui/teach.py` has none), and outside it only
+  `commands/ui.py` and `commands/setup.py` (the wizard's options) import `tui/`, inside the
+  function that opens the interface.
 - Each action calls the same service as its headless command and adds no logic. Keys show only
   as set/not set. Destructive actions go through a dialog whose Cancel has the focus.
-- No provider call except the explicit "Test call" and a confirmed Try tab run; the Try tab
-  never touches the clipboard.
+- The only provider call is a confirmed Try tab run ("Test call" and the wizard's test run
+  against `smoke`'s stub); the Try tab never touches the clipboard.
 - Every button names its headless command: `tui/teach.BUTTONS` (or `NO_COMMAND`);
   `tests/test_tui_teach.py` parses each against the Click tree. New code that shows a
   user-typed value in a command passes it through `redaction.looks_like_a_key()` and shows
   `teach.WITHHELD` instead of a match.
-
-## Releases
-
-`.github/workflows/release.yml` is the only way a version is tagged and released (CONTRIBUTING
-"Releasing"). `scripts/release_notes.py` refuses a CHANGELOG whose newest `## X.Y.Z -
-YYYY-MM-DD` heading is not the `pyproject.toml` version (`## Unreleased` may come first). PyPI
-upload, the Homebrew formula (`scripts/brew_formula.py`) and the WinGet manifests
-(`scripts/winget_manifest.py`) are owner steps: never submit to microsoft/winget-pkgs or the
-tap from an agent.

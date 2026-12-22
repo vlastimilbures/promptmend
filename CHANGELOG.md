@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows
 ## Unreleased
 
 ### Added
+- A reply that does not follow the profile's template, such as a refusal, now ends with
+  `[promptmend: the reply does not follow the template; check it before use]` (#478). Its text
+  is kept, the clipboard copy leaves the note out, and the exit code stays 0. `general` has no
+  template, so it never gets the note.
 - `PROMPT_LOCAL_PROFILE` (#404), default `general`: the profile of an Ollama or LM Studio
   call that names no `--profile`, so the local triggers no longer have `general` fixed in
   their command line and `promptmend config set PROMPT_LOCAL_PROFILE default` gives them the
@@ -298,6 +302,12 @@ All notable changes to this project are documented here. The format follows
   that is no setting and not in the file is still a usage error (exit 2), and so is any such
   name with `PROMPTMEND_ENV` set; a `config.toml` that cannot be read is reported first
   (exit 1).
+- `OPENROUTER_MAX_TOKENS` and `OPENAI_MAX_TOKENS` default to 6000 instead of 2400 (#477), so
+  a rewrite that copies a long pasted mail has room to finish. A value you set is kept.
+  Only the tokens a reply uses are billed, so a short rewrite costs the same. A very long
+  `-ip-` rewrite can now reach the time limit instead (`PROMPT_PRO_TIMEOUT_SECONDS`), and with
+  a very low OpenRouter balance a call can now fail with HTTP 402, since OpenRouter checks the
+  whole cap against your credit first: add credits or lower the cap.
 
 ### Deprecated
 - The old names `OPENROUTER_PROVIDER`, `OPENROUTER_PRO_PROVIDER`, `ANTHROPIC_EFFORT` and
@@ -325,8 +335,7 @@ All notable changes to this project are documented here. The format follows
   after the one that made it unnecessary, and no sooner than 30 days after that release.
   CONTRIBUTING.md, "Compatibility paths", lists each one that is left with its release. For
   users: a `config.toml` list setting saved as an array (before 0.27.0) stops loading in
-  0.29.0 at the earliest and not before 2026-12-17, and the note about a `.env` that is no
-  longer read goes with the first release on or after 2026-12-16.
+  0.29.0 at the earliest and not before 2026-12-17.
 
 ### Removed
 - The `default-pro` profile name (#414), an alias of `default` since 0.14.0. A
@@ -353,6 +362,15 @@ All notable changes to this project are documented here. The format follows
   the per-trigger details are gone until then. The `keys` check no longer names a key that
   file's triggers need, the `pro_provider` check no longer warns about its `-ip-`'s OpenRouter
   pin, and Home and the Triggers tab show the triggers as the current release ships them.
+- Cost estimates from a hand-written `prices.toml` (#481). A run whose provider reports no cost
+  (Anthropic, OpenAI) now always has an unknown cost; costs OpenRouter reports are recorded as
+  before, and estimates already in the history are still shown and exported. A leftover
+  `prices.toml` is ignored: you can delete it.
+- The note about a leftover `.env` from 0.25.0 or earlier (#484), in the config folder or an
+  editable install's checkout, that the management commands and the interface showed. The file
+  is still not read, and now nothing says so. To take its settings over, save each one with
+  `promptmend config set NAME VALUE`, and each API key with `promptmend secrets set NAME`; or
+  set `PROMPTMEND_ENV` to its path to keep using it.
 
 ### Fixed
 - Ollama no longer drops the start of a long prompt (the instructions) without a word (#476).
@@ -502,6 +520,15 @@ All notable changes to this project are documented here. The format follows
 - `promptmend espanso deploy` no longer overwrites an edit you save to a match file while it
   asks (#479): it writes nothing, says the files changed and exits 1. Run it again to see the
   new plan. `setup --non-interactive --deploy` checks the same way, as the interface already did.
+- Interface: three dialog fixes (#483). In Settings, `u` on a key asks to delete that key; when
+  it was not saved, a dialog offered another saved key instead of saying so. The Set key
+  dialog names its key and no longer has a key picker. An editor that cannot start (not
+  found, or an open quote in `$VISUAL` or `$EDITOR`) is reported; the interface froze. A blank
+  variable counts as unset. A dialog's title shows a long path, or one with `[brackets]`,
+  whole.
+- Interface: in Settings, a key pressed right after an arrow (typed fast, or over a slow link)
+  acts on the highlighted row (#501). `u` and Space could act on the row just left, and `u`
+  resets a setting without asking. A `u` typed right after `/` no longer resets one either.
 
 ## 0.27.0 - 2026-11-17
 

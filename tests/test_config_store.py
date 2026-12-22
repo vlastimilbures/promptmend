@@ -107,9 +107,7 @@ def test_saved_layers_precedence(saved_mode: Path, monkeypatch: pytest.MonkeyPat
 
 
 # Outside legacy mode no .env is read, with config.toml or without (#275): neither the
-# checkout's nor one in the user config folder. Repair mode reports both (the checkout's for
-# an editable install), so their settings never vanish without a word; strict mode (the
-# triggers) stays silent.
+# checkout's nor one in the user config folder. No mode reports one.
 @pytest.mark.parametrize("saved", [True, False], ids=["config.toml", "no-config.toml"])
 def test_no_dotenv_is_read_outside_legacy_mode(
     saved_mode: Path, project: Path, saved: bool
@@ -123,19 +121,7 @@ def test_no_dotenv_is_read_outside_legacy_mode(
     assert settings.openrouter_model == ("x/saved" if saved else Settings().openrouter_model)
     assert settings.ollama_model == Settings().ollama_model
     repair = ConfigLayers.resolve(strict=False)
-    message = (
-        ".env is no longer read: save its settings with `promptmend setup`, then remove it; "
-        "or set PROMPTMEND_ENV to it"
-    )
-    assert [(f.source, f.message) for f in repair.findings] == [
-        (f"file:{saved_mode / '.env'}", message),
-        (f"file:{project / '.env'}", message),  # an editable install's checkout
-    ]
-    (project / "pyproject.toml").unlink()  # a release install: the package dir is no checkout
-    assert [f.source for f in ConfigLayers.resolve(strict=False).findings] == [
-        f"file:{saved_mode / '.env'}"
-    ]
-    assert ConfigLayers.resolve().findings == ()
+    assert repair.findings == ()
     assert not any(layer.source.endswith(".env") for layer in repair.layers)
 
 
@@ -918,18 +904,18 @@ _WINDOWS_OPEN = f"the secrets file's access list or owner is not private to your
 _WINDOWS_UNKNOWN = f"could not check the secrets file's access list; {_FIX}"
 
 
-# exposed() on Windows reads the owner and DACL of the file a symlink points to (Windows API
+# exposure() on Windows reads the owner and DACL of the file a symlink points to (Windows API
 # mocked, so this runs on every OS); repair mode (doctor, config validate) then reports it
 # with the Windows fix, strict mode (the triggers) never asks. A descriptor that cannot be
 # read, whatever the error, is reported as not checked and never breaks the settings.
 @pytest.mark.parametrize(
-    ("descriptor", "exposed", "finding"),
+    ("descriptor", "finding"),
     [
-        (f"O:{SID}D:P(A;;FA;;;{SID})(A;;FR;;;BU)", True, _WINDOWS_OPEN),
-        (f"O:S-1-5-21-9-9-9-1002D:P(A;;FA;;;{SID})", True, _WINDOWS_OPEN),
-        (f"O:{SID}D:P(A;;FA;;;{SID})", False, None),
-        (OSError(5, "denied"), False, _WINDOWS_UNKNOWN),
-        (RuntimeError("ctypes"), False, _WINDOWS_UNKNOWN),
+        (f"O:{SID}D:P(A;;FA;;;{SID})(A;;FR;;;BU)", _WINDOWS_OPEN),
+        (f"O:S-1-5-21-9-9-9-1002D:P(A;;FA;;;{SID})", _WINDOWS_OPEN),
+        (f"O:{SID}D:P(A;;FA;;;{SID})", None),
+        (OSError(5, "denied"), _WINDOWS_UNKNOWN),
+        (RuntimeError("ctypes"), _WINDOWS_UNKNOWN),
     ],
     ids=["widened", "foreign-owner", "private", "os-error", "other-error"],
 )
@@ -937,7 +923,6 @@ def test_windows_exposed_secrets_file_is_reported(
     saved_mode: Path,
     monkeypatch: pytest.MonkeyPatch,
     descriptor: str | Exception,
-    exposed: bool,
     finding: str | None,
 ) -> None:
     path = _write(saved_mode / "secrets.toml", f'OPENROUTER_API_KEY = "{OPENROUTER_VALUE}"\n')
@@ -953,7 +938,7 @@ def test_windows_exposed_secrets_file_is_reported(
     monkeypatch.setattr(winacl, "current_user_sid", lambda: SID)
     monkeypatch.setattr(winacl, "_canonical_dacl", lambda sddl: sddl)
     monkeypatch.setattr(winacl, "_read_security", read_security)
-    assert FileSecretStore(path).exposed() is exposed
+    assert FileSecretStore(path).exposure() == finding
     assert asked == [(Path(os.path.realpath(path)), 0x1 | 0x4)]
     assert ConfigLayers.resolve().findings == ()
     messages = [f.message for f in ConfigLayers.resolve(strict=False).findings]
@@ -966,13 +951,10 @@ def test_windows_exposed_without_a_file_or_a_sid(
 ) -> None:
     monkeypatch.setattr(config_files, "_WINDOWS", True)
     missing = FileSecretStore(saved_mode / "secrets.toml")
-    assert (missing.exposed(), missing.exposure()) == (False, None)
+    assert missing.exposure() is None
     path = _write(saved_mode / "secrets.toml", f'OPENROUTER_API_KEY = "{OPENROUTER_VALUE}"\n')
     monkeypatch.setattr(winacl, "current_user_sid", lambda: "")
-    assert (FileSecretStore(path).exposed(), FileSecretStore(path).exposure()) == (
-        False,
-        _WINDOWS_UNKNOWN,
-    )
+    assert FileSecretStore(path).exposure() == _WINDOWS_UNKNOWN
 
 
 # POSIX: a mode that cannot be read is reported as not checked, not as private.
@@ -982,10 +964,7 @@ def test_posix_mode_that_cannot_be_checked(
 ) -> None:
     monkeypatch.setattr(config_files, "is_file", lambda path: True)
     store = FileSecretStore(saved_mode / "missing.toml")
-    assert (store.exposed(), store.exposure()) == (
-        False,
-        "could not check the secrets file's permissions",
-    )
+    assert store.exposure() == "could not check the secrets file's permissions"
 
 
 def _widen(path: Path, sddl: str) -> None:
@@ -1002,18 +981,18 @@ def test_widened_secrets_file_is_exposed_on_windows(saved_mode: Path) -> None:
     config_store.save_secret("OPENROUTER_API_KEY", OPENROUTER_VALUE)
     path = saved_mode / "secrets.toml"
     store = FileSecretStore(path)
-    assert store.exposed() is False
+    assert store.exposure() is None
     sid = winacl.current_user_sid()
     _widen(path, f"D:P(A;;FA;;;{sid})(A;;FR;;;BU)")
-    assert store.exposed() is True
+    assert store.exposure() == _WINDOWS_OPEN
     findings = [f.message for f in ConfigLayers.resolve(strict=False).findings]
     assert _WINDOWS_OPEN in findings, findings
     _widen(path, f"D:P(A;;FA;;;{sid})(A;;FA;;;SY)(A;;FA;;;BA)")
-    assert store.exposed() is False
+    assert store.exposure() is None
     _widen(path, f"D:P(A;;FA;;;{sid})(A;;FR;;;WD)")
-    assert store.exposed() is True
+    assert store.exposure() == _WINDOWS_OPEN
     config_store.save_secret("OPENROUTER_API_KEY", OPENROUTER_VALUE)
-    assert store.exposed() is False
+    assert store.exposure() is None
     assert Settings.load().openrouter_api_key == OPENROUTER_VALUE
 
 

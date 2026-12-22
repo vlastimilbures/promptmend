@@ -41,7 +41,7 @@ promptmend improve --tier pro --source clipboard   # the reasoning model behind 
 | `--source` | `argument` with `--text`; else `stdin` when stdin is a pipe or a file; else `clipboard` | `clipboard`, `stdin` or `argument` |
 | `--text` | — | The draft, with `--source argument` (or no `--source`) |
 | `--output` | `PROMPT_OUTPUT` (`paste`) | `paste` prints the rewrite; `clipboard` copies it and prints only markers (see [clipboard output](usage.md#output-paste-or-clipboard)). It overrides `PROMPT_OUTPUT` for this call, so a script that wants the rewrite on the clipboard passes `--output clipboard` |
-| `--copy` | off | With `paste` output, also copy the rewrite to the clipboard, without its notes (`sent despite`, the output limit); on success, what is printed does not change. With `clipboard` output (`--output clipboard` or `PROMPT_OUTPUT=clipboard`) it has no effect, so a script that wants the rewrite both printed and copied passes `--output paste --copy`. If the copy fails, the rewrite is still printed after the error marker |
+| `--copy` | off | With `paste` output, also copy the rewrite to the clipboard, without its notes (`sent despite`, the output limit, the template); on success, what is printed does not change. With `clipboard` output (`--output clipboard` or `PROMPT_OUTPUT=clipboard`) it has no effect, so a script that wants the rewrite both printed and copied passes `--output paste --copy`. If the copy fails, the rewrite is still printed after the error marker |
 | `--allow-flagged` | off | Send this one draft despite soft findings of the gate (what `-iok-` passes; see [overriding a block](privacy.md#overriding-a-block)) |
 | `--fail-on-marker` | off | For scripts: exit 1 when the run ends in a failure marker instead of a rewrite; the output is the same (see [Scripting contract](#scripting-contract)) |
 
@@ -66,13 +66,16 @@ Espanso something to paste:
 - Drafts over 50,000 characters are refused.
 - If the model stops at its output limit, the partial rewrite is printed with
   `[promptmend: the reply hit the model's output limit and is cut off]` at the end.
+- If a complete reply lacks a section tag of its profile's template (a refusal, say), it is
+  printed with `[promptmend: the reply does not follow the template; check it before use]` at
+  the end.
 
 For scripts, the exit code says nothing by default: `improve` exits 0 whether or not it
 rewrote. Pass `--fail-on-marker` to exit 1 whenever a failure marker is printed: a bad
 setting, a blocked or failed call, an empty draft, a timeout, and also a copy that failed or
 stalled (`--copy`, or `clipboard` output, whose deliverable is the clipboard), even though
-the rewrite is then printed after that marker. Only the `sent despite` note and the
-output-limit note are not failures: a rewrite with them still exits 0. Stdout and stderr stay
+the rewrite is then printed after that marker. Only the `sent despite` note, the
+output-limit note and the template note are not failures: a rewrite with them still exits 0. Stdout and stderr stay
 exactly as without the flag. No Espanso match passes it, since Espanso fails the expansion on
 a nonzero exit.
 
@@ -80,7 +83,7 @@ Without the flag, a run failed when its whole output is one `[promptmend: …]` 
 rewrite starts with a marker only after `--allow-flagged` (`[promptmend: sent despite: …]`)
 or a failed or stalled copy (`--copy` or `clipboard` output: `[promptmend: Clipboard
 unavailable: …; the rewrite is pasted instead]`, `[promptmend: the clipboard did not answer
-in time, …; it is pasted instead]`), and ends with one only when it is cut off. This prefix is stable. With `clipboard` output, a successful run prints nothing,
+in time, …; it is pasted instead]`), and ends with one only when it is cut off or does not follow the template. This prefix is stable. With `clipboard` output, a successful run prints nothing,
 or only those markers, and the rewrite is on the clipboard. A script passes `--output` as it
 passes `--source`, since `PROMPT_OUTPUT` decides otherwise: `--output clipboard` to get the
 rewrite on the clipboard, `--output paste` to read it from stdout (with `--copy` to copy it
@@ -154,7 +157,7 @@ read gives the `[role]` placeholder. See [Persona](profiles.md#persona).
 |---------|--------------|
 | `promptmend --version` | Prints the installed version |
 | `promptmend` / `promptmend ui` | Opens the [full-screen interface](interface.md) when stdin and stdout are a terminal. Otherwise a bare `promptmend` prints the help and exits 2, and `ui` exits 3 |
-| `promptmend setup` | First run, in a terminal one step at a time on a full screen ([Setup](interface.md#setup)): which triggers you use (cloud, local or both; local saves `PROMPT_LOCAL_ONLY=true`, cloud and both remove it), each API key those triggers need (hidden), the profile (`PROMPT_PROFILE`; after local `PROMPT_LOCAL_PROFILE`, the local triggers' own; after cloud or both `--non-interactive` also names the profile the local triggers use) and paste or clipboard output (these choices are saved in `config.toml`), the match files it deploys only when you press Deploy, and a smoke test on the path of your triggers (`-i-`'s for cloud, the first local trigger's for local, both for both) against a stub on `127.0.0.1` (never a paid call, never your real key). Names a `.env` left in the config folder (or an editable install's checkout), which is no longer read. The options prefill the wizard: `--use cloud\|local\|both`, `--profile` (`PROMPT_LOCAL_PROFILE` when the answer in force is local: `--use local`, or without `--use` a saved local answer; else `PROMPT_PROFILE`) and `--output paste\|clipboard` preselect a choice, `--deploy` focuses Deploy, `--no-deploy` and `--no-smoke-test` skip that step. Without a terminal it exits 3. `--non-interactive` asks nothing and prints each step: the given options (without `--use`, `PROMPT_LOCAL_ONLY` stays as it is), the key only with `--api-key-stdin` (OpenRouter's; local takes none), and the deploy a preview unless `--deploy`; an Espanso that is missing or not running is listed as left to do (the exit code stays 0). `--provider` is deprecated and goes in 0.30.0: with `--non-interactive` it still saves `PROMPT_PROVIDER` (which no trigger reads; it says so) and `--api-key-stdin` then reads that provider's key; on a terminal it is not saved (Welcome says so) and, without `--use`, preselects local for Ollama or LM Studio and cloud otherwise |
+| `promptmend setup` | First run, in a terminal one step at a time on a full screen ([Setup](interface.md#setup)): which triggers you use (cloud, local or both; local saves `PROMPT_LOCAL_ONLY=true`, cloud and both remove it), each API key those triggers need (hidden), the profile (`PROMPT_PROFILE`; after local `PROMPT_LOCAL_PROFILE`, the local triggers' own; after cloud or both `--non-interactive` also names the profile the local triggers use) and paste or clipboard output (these choices are saved in `config.toml`), the match files it deploys only when you press Deploy, and a smoke test on the path of your triggers (`-i-`'s for cloud, the first local trigger's for local, both for both) against a stub on `127.0.0.1` (never a paid call, never your real key). The options prefill the wizard: `--use cloud\|local\|both`, `--profile` (`PROMPT_LOCAL_PROFILE` when the answer in force is local: `--use local`, or without `--use` a saved local answer; else `PROMPT_PROFILE`) and `--output paste\|clipboard` preselect a choice, `--deploy` focuses Deploy, `--no-deploy` and `--no-smoke-test` skip that step. Without a terminal it exits 3. `--non-interactive` asks nothing and prints each step: the given options (without `--use`, `PROMPT_LOCAL_ONLY` stays as it is), the key only with `--api-key-stdin` (OpenRouter's; local takes none), and the deploy a preview unless `--deploy`; an Espanso that is missing or not running is listed as left to do (the exit code stays 0). `--provider` is deprecated and goes in 0.30.0: with `--non-interactive` it still saves `PROMPT_PROVIDER` (which no trigger reads; it says so) and `--api-key-stdin` then reads that provider's key; on a terminal it is not saved (Welcome says so) and, without `--use`, preselects local for Ollama or LM Studio and cloud otherwise |
 | `promptmend config show [--raw]` | Every setting, its value and where it comes from (default, a file or the environment), and which lower files it overrides. Keys and the persona are shown only as set or not set; a value set to empty on purpose reads `(empty)` |
 | `promptmend config get NAME` / `set NAME VALUE` / `unset NAME` | Reads one setting (the raw value; an empty line for an empty one); saves it in `config.toml` after checking it as the CLI reads it; removes it so the default applies (`unset` also removes a name that is no setting, one a release removed, when `config.toml` holds it as a plain value; a section such as `[ui]` is refused, to edit by hand). A key is refused here, except that `unset` removes one saved by hand in `config.toml`, which blocks every save until then, without showing it: save it again with `promptmend secrets set NAME`. `set` warns on stderr, naming the findings only, when the change leaves a `PROMPT_PERSONA` that `config validate` would flag; the value stays saved. A [renamed setting](configuration.md#renamed-settings)'s old name works too: `set` saves the new name and says so, `unset` removes both names |
 | `promptmend config validate` | Checks the settings as `improve` reads them and the profiles they name, and flags a `PROMPT_PERSONA` that the gate's patterns match. A gate pack that `PROMPT_GATE_PACKS` leaves off prints a `note:` line, not a problem, as does an old name of a [renamed setting](configuration.md#renamed-settings) |
@@ -173,7 +176,8 @@ provider's dashboard for what you were charged.
 
 - Costs are summed per unit as the provider reported them. OpenRouter reports credits, which
   are never converted to USD; a BYOK call's upstream cost (USD) is kept in the history and its
-  export but not added to the totals. Estimates from `prices.toml` are shown apart.
+  export but not added to the totals. Estimates that 0.27.0 and earlier
+  recorded are shown apart.
 - An unknown cost is counted as unknown (`N attempt(s) with an unknown cost`), never as 0.
 - A call counts once the CLI rendered its output, which does not mean it was pasted (with
   clipboard output, that the rewrite was copied).

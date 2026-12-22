@@ -246,8 +246,6 @@ class SetupScreen(Screen[None]):
         where = setup_flow.storage()
         if where.legacy:
             notes.append(setup_guide.LEGACY_NOTE)
-        elif where.unread:
-            notes.append(where.unread)
         if self.options.provider:
             notes.append(setup_guide.provider_not_saved(self.options.provider))
         notes.append(setup_guide.history_line(state.settings.history, legacy=bool(where.legacy)))

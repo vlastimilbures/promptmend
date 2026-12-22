@@ -62,13 +62,13 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # ...and its real user profile directory is never read either (prompt_builder).
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("APPDATA", str(tmp_path / "config"))
-    # The usage history and price table go to per-test dirs, never the developer's real ones.
+    # The usage history goes to a per-test dir, never the developer's real one.
     for key in ("XDG_DATA_HOME", "LOCALAPPDATA"):
         monkeypatch.setenv(key, str(tmp_path / "data"))
     # The home the config dir would derive from, and the editable-install root, are per-test
     # temp dirs too: a test that unsets PROMPTMEND_ENV can never read or write the developer's
-    # real files (config.toml, secrets.toml, the folders), nor have repair mode report the
-    # checkout's .env (paths.unread_env_files) or doctor call the install editable.
+    # real files (config.toml, secrets.toml, the folders), nor have doctor call the install
+    # editable.
     for name in ("HOME", "USERPROFILE"):
         monkeypatch.setenv(name, str(tmp_path / "home"))
     from promptmend import paths
@@ -163,6 +163,21 @@ def no_hard_exit(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setattr(entry, "_started", None)
     yield
     assert not calls, "improve's watchdog fired and would have ended pytest (trigger._hard_exit)"
+
+
+@pytest.fixture(autouse=True)
+def short_replies_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Most tests answer with a word or two, which pipeline.rewrite() would mark as not
+    following the `default` template (#478); a test of that note uses ``template_check``."""
+    monkeypatch.setattr("promptmend.pipeline.follows_template", lambda text, system: True)
+
+
+@pytest.fixture
+def template_check(short_replies_pass: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real template check, as improve runs it."""
+    from promptmend.prompt_builder import follows_template
+
+    monkeypatch.setattr("promptmend.pipeline.follows_template", follows_template)
 
 
 # Headers httpx adds to every request on its own; calls[i]["headers"] leaves them out so a

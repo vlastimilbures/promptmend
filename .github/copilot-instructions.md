@@ -4,8 +4,9 @@
 commands and rules; read it before changing code. `CONTRIBUTING.md` has the checks and ground
 rules. The invariants below must never be broken:
 
-- The CLI prints only through `trigger.emit()` (no trailing newline); every failure is a
-  `[promptmend: ...]` marker on stdout with exit code 0, never a traceback.
+- `improve` and `persona` print through `trigger.emit()` (no trailing newline); only the
+  watchdog writes its own marker. A failure of `improve` is a `[promptmend: ...]` marker on
+  stdout with exit code 0, never a traceback.
 - Build every provider with `factory.make_provider()`, which wraps any call that can leave the
   machine in the data-protection gate. The only overrides are `PROMPT_GATE_OVERRIDE=true` and
   `--allow-flagged` (one call, soft findings only); never add a code path around the gate.
@@ -23,5 +24,5 @@ rules. The invariants below must never be broken:
 - Tests stay offline: never call external APIs from unit tests; mock the HTTP client.
 - Update README.md or the relevant `docs/` page, and the CHANGELOG `## Unreleased` section,
   with every user-visible change.
-- Do not run the paid bench (`scripts/bench_models.py`), `pytest -m live`, the installers or
-  `espanso` commands unless asked.
+- Do not run the paid bench (`scripts/bench_models.py`) or `pytest -m live` unless asked, and
+  never the installers or `espanso` commands.

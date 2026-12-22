@@ -53,7 +53,7 @@ key, no match file), it opens by itself, once; Home's "Setup…" opens it any ti
 
 | Step | What you do |
 |------|-------------|
-| Welcome | Read what setup does and what the usage history keeps, and which `.env` it no longer reads, if one is left |
+| Welcome | Read what setup does and what the usage history keeps |
 | Cloud or local | Say which triggers you will use: cloud (`-i-`, `-iok-`, `-ip-`, `-if-` on OpenRouter), local (`-il-` on Ollama, `-ilm-` on LM Studio) or both. Each choice names the providers its triggers run on with your settings (an Ollama on another computer counts as cloud). Local saves `PROMPT_LOCAL_ONLY=true`, so the cloud triggers paste a refusal instead of sending the draft; the step names them before you press Next. Cloud or both remove `PROMPT_LOCAL_ONLY` again |
 | API keys | Paste each key the triggers need (hidden); the step opens in the first such field that is not set, names the triggers each key is for and where to get an OpenRouter key, and after local says that none is needed |
 | Profile | Pick the profile; each line says how it rewrites. After cloud or both it sets `PROMPT_PROFILE`, for the cloud triggers; after local it sets `PROMPT_LOCAL_PROFILE` (preselected: its current value, `general` by default), which `-il-` and `-ilm-` follow. The step names the triggers it is for. An empty `PROMPT_LOCAL_PROFILE` (it follows `PROMPT_PROFILE`) stays empty when you keep the profile it gives |
@@ -239,7 +239,7 @@ The list has the focus when the tab opens. Its keys:
 | Up, Down, `j`, `k` | Move |
 | Space | Switch a true/false setting, saved at once. On the fold line, show or hide the advanced settings |
 | Enter | On the fold line, show or hide the advanced settings. Elsewhere: switch a true/false setting; pick from a list (the current value and the default marked `(current)` and `(default)`); type a value (prefilled, the persona too), checked as the CLI reads it: a rejected value or one that looks like a key stays in the dialog with the reason, and nothing is saved. Both dialogs have a **Use default** button, the same as `u`. On a key's row, the Set key dialog |
-| `u` | Back to the default (`config unset`). On a key's row, the Remove key dialog; on the fold line, nothing. Only while the list has the focus |
+| `u` | Back to the default (`config unset`). On a key's row, delete that key from the secrets file, once you confirm; for a key not saved there, a message says so, and names the environment when the key comes from it. On the fold line, nothing. Only while the list has the focus |
 | `/` | Filter by name or group (a [renamed setting](configuration.md#renamed-settings) by its old name too, so `ALLOW_CLOUD_OVERRIDE` finds `PROMPT_GATE_OVERRIDE`). The filter searches all 49 settings, the advanced ones too, whether the fold is open or not, and shows the count as `N of 49`; the fold line and the two Triggers lines are hidden while it holds text. Escape clears it and goes back to the list, the fold as it was |
 
 Every change is saved in `config.toml` as `promptmend config set` saves it (keys in the secrets

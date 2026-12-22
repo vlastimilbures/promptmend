@@ -13,8 +13,8 @@ stub_server(delay=..., trickle=...) makes it slow, or never answer, for the test
 hard time limit.
 
 The timing helpers run a command through a launcher against the stub, a cold first run
-and then warm ones: `doctor --timing` (which CI's Windows jobs run) and `scripts/build_windows.py
-time` use them. They time start-up and the trigger's own work, never a provider's.
+and then warm ones, for `doctor --timing` (which CI's Windows jobs run). They time start-up
+and the trigger's own work, never a provider's.
 """
 
 from __future__ import annotations
@@ -34,10 +34,11 @@ from urllib.parse import urlsplit
 
 from .config import Settings, setting_fields
 from .entry import self_command
+from .prompt_builder import STUB_REPLY
 from .providers.registry import PROVIDERS
 
 # What the stub answers, and so what improve must print.
-REPLY = "promptmend setup check: ok"
+REPLY = STUB_REPLY
 DRAFT = "Check that promptmend can rewrite a draft end to end."
 # Sent instead of the real key, which never reaches even the stub.
 PLACEHOLDER_KEY = "setup-check-placeholder"
@@ -48,9 +49,6 @@ OUTPUT_TOKENS = 7
 
 # The trigger timed by default. The default number of warm runs is timing.WARM_RUNS.
 TRIGGER = "-i-"
-# time_trigger()'s limit per run (the local `scripts/build_windows.py time`, on a cold Windows
-# machine).
-TRIGGER_TIMEOUT = 120
 
 # Runs argv with env; returns (exit code, stdout). Tests may replace it.
 Runner = Callable[[Sequence[str], Mapping[str, str]], tuple[int, bytes]]
@@ -282,8 +280,6 @@ def time_runs(
     env: Mapping[str, str],
     runs: int,
     expect: Expect,
-    *,
-    timeout: float = TIMEOUT,
 ) -> tuple[list[float], str | None]:
     """Seconds per run of ``argv``, the first one cold, then ``runs`` warm ones; and None, or
     why a run went wrong (it is the last one timed: the rest are not run)."""
@@ -296,12 +292,12 @@ def time_runs(
                 env=dict(env),
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
-                timeout=timeout,
+                timeout=TIMEOUT,
                 check=False,
             )
         except subprocess.TimeoutExpired:
             seconds.append(time.perf_counter() - started)
-            return seconds, f"timed out after {timeout:g} s"
+            return seconds, f"timed out after {TIMEOUT} s"
         except OSError as exc:
             return seconds, f"could not run: {type(exc).__name__}: {exc}"
         seconds.append(time.perf_counter() - started)
@@ -326,44 +322,3 @@ def trigger_args(trigger: str = TRIGGER) -> list[str]:
                 args[source : source + 2] = ["--source", "argument", "--text", "draft"]
                 return args[1:]
     raise LookupError(f"no script var runs the CLI for {trigger}")
-
-
-def time_trigger(launcher: Sequence[str], runs: int) -> list[float]:
-    """Seconds per run of the trigger through ``launcher`` against the stub, the first one
-    cold and ``runs`` warm ones after it. Raises if a run fails as Espanso would see it (exit
-    code, stderr, output), with the tail of what it printed, for CI's log."""
-    args = trigger_args()
-    expect = expect_output(REPLY)
-    last: list[bytes] = [b"", b""]
-
-    def judged(code: int, out: bytes, err: bytes) -> str | None:
-        last[:] = [out, err]
-        return expect(code, out, err)
-
-    with stub_server() as stub:
-        seconds, problem = time_runs(
-            [*launcher, *args],
-            stub_env(stub.port, os.environ),
-            runs,
-            judged,
-            timeout=TRIGGER_TIMEOUT,
-        )
-    if problem:
-        out, err = last
-        raise RuntimeError(
-            f"the trigger failed: {problem}; stdout ends {out[-500:]!r}; stderr ends {err[-500:]!r}"
-        )
-    return seconds
-
-
-def summary(seconds: Sequence[float], launcher: str, trigger: str = TRIGGER) -> str:
-    import statistics
-
-    cold, warm = seconds[0], seconds[1:]
-    return (
-        f"### Trigger latency ({trigger} against the local stub)\n\n"
-        f"Launcher: `{launcher}`\n\n"
-        "| Run | ms |\n|-----|----|\n"
-        f"| first (cold) | {cold * 1000:.0f} |\n"
-        f"| warm, median of {len(warm)} | {statistics.median(warm) * 1000:.0f} |\n"
-    )
