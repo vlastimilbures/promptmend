@@ -682,9 +682,10 @@ def test_secrets_set_shows_a_stale_save_without_a_traceback(
     assert config_store.saved_secret_names() == ("ANTHROPIC_API_KEY",)
 
 
-def _link(link: Path, target: Path | str) -> None:
+def _link(link: Path, target: Path | str, *, folder: bool = False) -> None:
+    """`folder`: Windows must be told so when the target is missing."""
     try:
-        link.symlink_to(target)
+        link.symlink_to(target, target_is_directory=folder)
     except OSError:  # Windows without the symlink privilege
         pytest.skip("cannot create symlinks here")
 
@@ -1181,7 +1182,7 @@ def test_config_folder_link_without_its_target(
     saved_mode.rmdir()
     if above:
         saved_mode.parent.rmdir()
-    _link(saved_mode.parent if above else saved_mode, tmp_path / "gone")
+    _link(saved_mode.parent if above else saved_mode, tmp_path / "gone", folder=True)
     monkeypatch.setenv("OPENROUTER_API_KEY", OPENROUTER_VALUE)
     missing = (
         "the config folder is a link to a missing folder: put the folder back, or delete the link "
