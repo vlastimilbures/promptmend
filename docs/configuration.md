@@ -66,19 +66,19 @@ other project cannot change its endpoint or switch off the gate. Only the settin
 | `config.toml` | config folder | config folder |
 | `secrets.toml` | config folder, mode 600 | config folder, readable by your account alone |
 | `profiles/<name>.md` | config folder | config folder |
-| `history.sqlite3`, `history.spool`, `history.lost`, `history.lost.*.drop` | data folder | data folder |
+| `history.sqlite3`, `history.spool.<id>.json`, `history.lost.<id>.<n>.drop` | data folder | data folder |
 | `espanso-manifest.json` | data folder | data folder |
 | `update-check.json` | data folder (the [update check](privacy.md#update-check)'s last answer) | data folder |
 
-You may also find these short-lived files, which a killed process can leave behind. None of
-them is part of your history or settings, and each is safe to leave:
+You may also find these files, which a killed process or an earlier release can leave behind.
+Each is safe to leave:
 
 | File | Folder | What it is, and when it goes |
 |------|--------|------------------------------|
-| `history.lost.lock` | data | The lock held for a few milliseconds while `history.spool` or `history.lost` is written. One a killed process left is deleted by the next history write once it is 10 seconds old. |
-| `history.lost.lock.break` | data | The claim a process takes for a moment before it deletes such a stale lock. One a killed process left stays until a later history write finds a stale lock again (it is then deleted once 10 seconds old) or `promptmend history reset` deletes it. |
-| `history.lost.lock.<32 hex digits>.stale` | data | A stale lock that 0.27.0 and earlier moved aside before deleting it, left when that process was killed. `promptmend history reset` deletes it. |
-| `history.lost.<pid>.tmp`, `history.spool.<pid>.tmp` | data | A history write killed before it put the file in place. `stats`, `history last`, `history export` and `doctor` delete one older than a minute, `promptmend history reset` every one. |
+| `history.spool.<id>.tmp` | data | A history write killed before it put the file in place. `stats`, `history last`, `history export` and `doctor` delete one older than a minute, `promptmend history reset` every one. The `history.lost.<pid>.tmp` and `history.spool.<pid>.tmp` of 0.27.0 and earlier go the same way. |
+| `history.spool` | data | The waiting records of 0.27.0 and earlier, all in one file. The next recorded run stores them and deletes it. |
+| `history.lost` | data | The lost writes 0.27.0 and earlier counted. doctor still adds them to its count; `promptmend history reset` deletes the file. |
+| `history.lost.lock`, `history.lost.lock.<32 hex digits>.stale` | data | Locks 0.27.0 or earlier left when it was killed. Nothing uses them now; `promptmend history reset` deletes them. |
 | `.config.toml.<random>.tmp`, `.secrets.toml.<random>.tmp` | config | A save killed before it put the file in place, at least as private as the file it was to replace. Nothing deletes it: the `secrets.toml` one can hold your keys, so delete it yourself. |
 
 `secrets.toml` has no lock file: a save checks that the file has not changed since it read it

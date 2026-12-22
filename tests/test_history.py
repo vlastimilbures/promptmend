@@ -135,8 +135,7 @@ def _rows(store: HistoryStore, table: str) -> list[dict[str, Any]]:
 
 
 def _lost(store: HistoryStore) -> int:
-    lost: int = json.loads(store.lost_path.read_text("utf-8"))["lost_writes"]
-    return lost
+    return store.health().lost_writes
 
 
 # -- settings and paths --------------------------------------------------------------------
@@ -526,7 +525,7 @@ def test_a_corrupt_database_never_raises_and_reset_recovers(store: HistoryStore)
     store._mark_lost()
     store.reset()
     assert not store.lost_path.exists()
-    assert not store.spool_path.exists()
+    assert store._spool_files() == []
     assert store.record(_op())
     assert store.health().operations == 1
 
@@ -559,8 +558,36 @@ def _spool_one(store: HistoryStore, monkeypatch: pytest.MonkeyPatch, **op: Any) 
 
 
 def _spool(store: HistoryStore) -> dict[str, Any]:
-    spool: dict[str, Any] = json.loads(store.spool_path.read_text("utf-8"))
+    spool: dict[str, Any] = json.loads(store._spool_files()[0].read_text("utf-8"))
     return spool
+
+
+def _entry(op_id: str) -> dict[str, Any]:
+    """A valid record as a waiting file holds it, with one attempt."""
+    return {
+        "operation": {**_op(id=op_id), "occurred_at_utc": "2026-10-07T13:40:59.566218Z"},
+        "attempts": [_attempt(charged_amount="0.001")],
+    }
+
+
+def _wait(store: HistoryStore, *entries: object, name: str = "") -> Path:
+    """Writes a waiting file holding ``entries``, under ``name`` or a new id's name."""
+    name = name or f"{history_spool.SPOOL_NAME}.{history.new_operation_id()}.json"
+    store.path.parent.mkdir(parents=True, exist_ok=True)
+    path = store.path.with_name(name)
+    path.write_text(json.dumps({"version": 1, "records": entries}), "utf-8")
+    return path
+
+
+def _ids(count: int) -> list[str]:
+    return [f"{n:032x}" for n in range(count)]
+
+
+def _stored(store: HistoryStore) -> list[str]:
+    """The ids in the database, each with its one attempt."""
+    ids = sorted(r["id"] for r in _rows(store, "operations"))
+    assert sorted(r["operation_id"] for r in _rows(store, "attempts")) == ids
+    return ids
 
 
 def test_a_spooled_record_is_stored_by_the_next_write(
@@ -569,7 +596,7 @@ def test_a_spooled_record_is_stored_by_the_next_write(
     spooled = _spool_one(store, monkeypatch)
     assert store.health().spooled == 1
     assert store.record(_op())
-    assert not store.spool_path.exists()
+    assert store._spool_files() == []
     assert not store.lost_path.exists()
     ops = {r["id"] for r in _rows(store, "operations")}
     assert spooled in ops
@@ -597,10 +624,10 @@ def test_the_spool_holds_only_the_allowlisted_columns(
     entry["draft"] = "SENTINEL draft text"
     entry["operation"]["draft"] = "SENTINEL draft text"
     entry["attempts"][0]["response"] = "SENTINEL reply text"
-    store.spool_path.write_text(json.dumps(spool), "utf-8")
+    store._spool_files()[0].write_text(json.dumps(spool), "utf-8")
     assert store.replay() == 1
     assert b"SENTINEL" not in store.path.read_bytes()
-    assert not store.spool_path.exists()
+    assert store._spool_files() == []
 
 
 def test_a_secret_planted_in_the_spool_is_rejected_on_replay(
@@ -612,14 +639,14 @@ def test_a_secret_planted_in_the_spool_is_rejected_on_replay(
     bad["operation"]["id"] = planted = history.new_operation_id()
     bad["attempts"][0]["provider"] = KEY
     spool["records"].insert(0, bad)
-    store.spool_path.write_text(json.dumps(spool), "utf-8")
+    store._spool_files()[0].write_text(json.dumps(spool), "utf-8")
     assert store.record(_op())
     ids = {r["id"] for r in _rows(store, "operations")}
     assert keep in ids
     assert planted not in ids
     assert KEY.encode() not in store.path.read_bytes()
     assert _lost(store) == 1
-    assert not store.spool_path.exists()
+    assert store._spool_files() == []
 
 
 @pytest.mark.parametrize("model", ["WizardLM2:8x22b", "MiniCPM4.1-8B", KEY])
@@ -667,7 +694,7 @@ def test_a_corrupt_spool_is_ignored_and_counted(store: HistoryStore, content: by
     assert store.health().tracking_incomplete
     assert store.record(_op())
     assert _lost(store) == 1
-    assert not store.spool_path.exists()
+    assert store._spool_files() == []
     assert store.health().operations == 1
 
 
@@ -702,76 +729,256 @@ def test_a_full_spool_counts_the_record_as_lost(
     assert (health.spooled, health.lost_writes) == (2, 1)
 
 
-def test_a_spool_that_cannot_be_written_counts_the_record_as_lost(
-    store: HistoryStore, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def fail(*args: Any, **kwargs: Any) -> None:
-        raise OSError("disk full")
-
-    def timeout(*args: Any, **kwargs: Any) -> None:
-        raise TimeoutError("history write budget spent")
-
-    monkeypatch.setattr(HistoryStore, "_save_spool", fail)
-    monkeypatch.setattr(HistoryStore, "_write", timeout)
-    assert store.record(_op()) is False
-    assert _lost(store) == 1
-    assert not store.spool_path.exists()
-
-
 def _timeout(*args: Any, **kwargs: Any) -> None:
     raise TimeoutError("history write budget spent")
 
 
-# #335: under contention on Windows the spool's lock was not free in the few ms the budget
-# leaves after a failed write, and the write was neither stored, spooled nor counted.
-def test_a_write_whose_spool_lock_is_busy_is_still_counted(
+def test_a_full_disk_counts_the_record_as_lost(
     store: HistoryStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert store.record(_op())
-    real_lock = HistoryStore._sidecar_lock
+    def full(self: Path, text: str, *args: Any, **kwargs: Any) -> int:
+        self.write_bytes(text.encode()[:20])
+        raise OSError(errno.ENOSPC, "disk full")
 
-    def busy(self: HistoryStore, deadline: float) -> Any:
-        raise TimeoutError("history sidecar is locked")
+    def no_file(*args: Any, **kwargs: Any) -> int:
+        raise OSError(errno.ENOSPC, "disk full")
 
     monkeypatch.setattr(HistoryStore, "_write", _timeout)
-    monkeypatch.setattr(HistoryStore, "_sidecar_lock", busy)
+    monkeypatch.setattr(Path, "write_text", full)
     assert store.record(_op()) is False
-    monkeypatch.setattr(HistoryStore, "_sidecar_lock", real_lock)
-    assert not store.spool_path.exists()
-    assert not store.lost_path.exists()
-    health = store.health()
-    assert (health.operations, health.spooled, health.lost_writes) == (1, 0, 1)
-    assert health.tracking_incomplete
-    # The drop file holds nothing and needs no lock; reset() removes it with the marker.
+    # Half a file is not left behind: a disk that stays full would collect one per trigger.
+    assert [p for p in store.path.parent.iterdir() if p.name.startswith("history.spool")] == []
+    # An empty file still fits: it counts the loss, holds nothing, and reset() removes it.
     (drop,) = store._drop_files()
     assert drop.read_bytes() == b""
+    health = store.health()
+    assert (health.spooled, health.lost_writes, health.tracking_incomplete) == (0, 1, True)
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "open", no_file)
+        assert store.record(_op()) is False  # not even that one: nothing raises
     store.reset()
-    assert store._drop_files() == []
-    assert store.health().lost_writes == 0
+    assert list(store.path.parent.iterdir()) == []
 
 
-def test_a_marker_that_cannot_be_written_counts_in_a_drop_file(
+@pytest.mark.parametrize("op_id", ["../../outside", "A" * 32, "a" * 31, "a" * 32 + "\n", 5])
+def test_only_our_own_ids_reach_a_file_name(
+    store: HistoryStore, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, op_id: object
+) -> None:
+    monkeypatch.setattr(HistoryStore, "_write", _timeout)
+    assert store.record(_op(id=op_id)) is False
+    assert [path for path in tmp_path.rglob("*") if path.is_file()] == store._drop_files()
+    assert _lost(store) == 1
+
+
+# Each step at which a process can be killed, in a real process that ends there (os._exit).
+_KILLED = """
+import os, sys
+from pathlib import Path
+from promptmend.history import HistoryStore
+store, step, op_id = HistoryStore(Path(sys.argv[1])), sys.argv[2], sys.argv[3]
+
+def timeout(*args, **kwargs):
+    raise TimeoutError
+
+def die_in(owner, name, first=None):
+    def killed(*args, **kwargs):
+        if first:
+            first(*args, **kwargs)
+        os._exit(9)
+    setattr(owner, name, killed)
+
+if step == "file written":
+    die_in(os, "replace")
+elif step == "file in place":
+    die_in(os, "replace", os.replace)
+elif step == "taken over":
+    die_in(HistoryStore, "_load_spool")
+elif step == "committed":
+    die_in(HistoryStore, "_settle_spool")
+elif step == "loss counted":
+    die_in(Path, "unlink")
+elif step == "removed":
+    die_in(Path, "unlink", Path.unlink)
+if step.startswith("file "):
+    HistoryStore._write = timeout
+    at = {"provider": "ollama", "requested_model": "m", "endpoint": "loopback", "latency_ms": 1.0}
+    store.record({"id": op_id, "origin": "direct", "kind": "improve", "outcome": "ok"}, [at])
+else:
+    store.replay()
+"""
+
+
+@pytest.mark.parametrize(
+    ("step", "waiting"),
+    [
+        ("file written", None),
+        ("file in place", None),
+        ("taken over", history_spool.SPOOL_NAME),
+        ("committed", ""),
+        ("loss counted", ""),
+        ("removed", ""),
+    ],
+)
+def test_a_kill_at_any_step_leaves_a_record_whole_or_absent(
+    store: HistoryStore, step: str, waiting: str | None
+) -> None:
+    op_id = history.new_operation_id()
+    if waiting is not None:
+        _wait(store, _entry(op_id), "not a record", name=waiting)
+    proc = subprocess.run(
+        [sys.executable, "-c", _KILLED, str(store.path), step, op_id],
+        env={**os.environ, "PYTHONPATH": str(SRC)},
+        capture_output=True,
+        timeout=60,
+        check=False,
+    )
+    assert proc.returncode == 9, proc.stderr
+    store.replay()
+    assert store.record(_op(id="f" * 32), [_attempt()])
+    # Killed before the file is in place, record() never returned: the record is not there.
+    assert _stored(store) == sorted([*([] if step == "file written" else [op_id]), "f" * 32])
+    assert store.health().spooled == 0
+    assert _lost(store) == (0 if waiting is None else 1)  # the entry that is not valid
+    temps = list(store.path.parent.glob("*.tmp"))
+    assert len(temps) == (1 if step == "file written" else 0)
+
+
+# A 0.27.0 process that still runs during an upgrade adds a record to `history.spool` between
+# our read of it and our delete: it replaces the file with what it read plus its own.
+def test_a_record_an_old_process_adds_meanwhile_is_kept(
     store: HistoryStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def fail(self: HistoryStore, dropped: int) -> None:
-        raise PermissionError("in use by another process")
+    first, second = _ids(2)
+    _wait(store, _entry(first), name=history_spool.SPOOL_NAME)
+    real_write = HistoryStore._write
 
-    store.path.parent.mkdir(parents=True)
-    monkeypatch.setattr(HistoryStore, "_count_lost", fail)
-    assert store._mark_lost() is True
-    # The spool cannot be written, and neither can the marker (Windows: os.replace refused).
-    monkeypatch.setattr(HistoryStore, "_save_spool", fail)
-    monkeypatch.setattr(HistoryStore, "_write", _timeout)
-    assert store.record(_op()) is False
-    # An entry that is not valid, dropped when the spool is settled after a commit.
-    monkeypatch.undo()
-    monkeypatch.setattr(HistoryStore, "_count_lost", fail)
-    store.spool_path.write_text(json.dumps({"version": 1, "records": ["text"]}), "utf-8")
-    assert store.record(_op())
-    assert not store.spool_path.exists()
-    assert len(store._drop_files()) == 3
-    assert not store.lost_path.exists()
-    assert store.health().lost_writes == 3
+    def write(self: HistoryStore, *args: Any, **kwargs: Any) -> None:
+        _wait(store, _entry(first), _entry(second), name=history_spool.SPOOL_NAME)
+        real_write(self, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(HistoryStore, "_write", write)
+        store.replay()
+    store.replay()
+    assert _stored(store) == [first, second]
+    assert (store.health().spooled, store.health().lost_writes) == (0, 0)
+
+
+def test_the_files_of_an_earlier_release_are_read(store: HistoryStore) -> None:
+    ids = _ids(3)
+    _wait(store, _entry(ids[0]), _entry(ids[1]), name=history_spool.SPOOL_NAME)
+    marker = json.dumps({"lost_writes": 3, "last_lost_utc": "2026-10-01T09:00:00.000000Z"})
+    store.lost_path.write_text(marker, "utf-8")
+    health = store.health()
+    assert (health.spooled, health.lost_writes) == (2, 3)
+    assert store.record(_op(id=ids[2]), [_attempt()])
+    assert _stored(store) == ids
+    assert store._spool_files() == []
+    assert store._mark_lost()
+    assert _lost(store) == 4
+    assert store.lost_path.read_text("utf-8") == marker  # read, never written
+
+
+@pytest.mark.parametrize("refused", ["open", "replace"])
+def test_a_waiting_file_in_use_is_left_for_later(
+    store: HistoryStore, monkeypatch: pytest.MonkeyPatch, refused: str
+) -> None:
+    ids = _ids(2)
+    path = _wait(store, _entry(ids[0]), name=history_spool.SPOOL_NAME)
+
+    def in_use(*args: Any, **kwargs: Any) -> None:
+        raise PermissionError(errno.EACCES, "open elsewhere (Windows)")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, refused, in_use)
+        assert store.record(_op(id=ids[1]), [_attempt()])
+    assert _stored(store) == ids[1:]
+    assert path.exists() is (refused == "replace")
+    assert store.replay() == 1
+    assert _stored(store) == ids
+    assert _lost(store) == 0
+
+
+def test_a_waiting_file_that_cannot_be_deleted_is_stored_and_counted_once(
+    store: HistoryStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ids = _ids(3)
+    _wait(store, _entry(ids[0]), "not a record")
+
+    def held_open(self: Path, missing_ok: bool = False) -> None:
+        raise PermissionError(errno.EACCES, "open elsewhere (Windows)")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", held_open)
+        assert store.record(_op(id=ids[1]), [_attempt()])
+        assert store.record(_op(id=ids[2]), [_attempt()])
+        assert len(store._spool_files()) == 1
+        assert _lost(store) == 1
+    store.replay()
+    assert _stored(store) == ids
+    assert store._spool_files() == []
+    assert _lost(store) == 1
+
+
+def _slow_clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """A clock for record() that a test moves by hand, with the real budgets."""
+    _use_real_budget(monkeypatch)
+    now = [100.0]
+    clock = SimpleNamespace(monotonic=lambda: now[0], time=time.time, sleep=time.sleep)
+    monkeypatch.setattr(history, "time", clock)
+    monkeypatch.setattr(history_spool, "time", clock)
+    return now
+
+
+@pytest.mark.parametrize(("seconds", "taken"), [(0.0, 12), (0.03, 2), (0.06, 1)])
+def test_a_trigger_reads_waiting_files_for_a_limited_time(
+    store: HistoryStore, monkeypatch: pytest.MonkeyPatch, seconds: float, taken: int
+) -> None:
+    assert store.record(_op(id="f" * 32), [_attempt()])
+    for op_id in _ids(12):
+        _wait(store, _entry(op_id))
+    real_load = HistoryStore._load_spool
+    with monkeypatch.context() as patch:
+        now = _slow_clock(patch)
+
+        def load(self: HistoryStore, path: Path) -> list[object]:
+            now[0] += seconds
+            return real_load(self, path)
+
+        patch.setattr(HistoryStore, "_load_spool", load)
+        assert store.record(_op(id="e" * 32), [_attempt()])
+    assert len(store._spool_files()) == 12 - taken
+    assert len(_stored(store)) == 2 + taken
+    assert store.replay() == 12 - taken  # a management command takes all
+    assert _stored(store) == [*_ids(12), "e" * 32, "f" * 32]
+
+
+def test_record_stays_within_its_budget_when_every_file_is_slow(
+    store: HistoryStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert store.record(_op(id="f" * 32), [_attempt()])
+    for op_id in _ids(200):
+        _wait(store, _entry(op_id))
+    real_load, real_unlink = HistoryStore._load_spool, Path.unlink
+    with monkeypatch.context() as patch:
+        now = _slow_clock(patch)
+
+        def load(self: HistoryStore, path: Path) -> list[object]:
+            now[0] += 0.01
+            return real_load(self, path)
+
+        def unlink(self: Path, missing_ok: bool = False) -> None:
+            now[0] += 0.06
+            real_unlink(self, missing_ok)
+
+        patch.setattr(HistoryStore, "_load_spool", load)
+        patch.setattr(Path, "unlink", unlink)
+        assert store.record(_op(id="e" * 32), [_attempt()])
+        assert now[0] - 100.0 <= history._BUDGET + 0.06  # the delete under way ends
+    assert 190 < len(store._spool_files()) < 200
+    store.replay()  # storing the rest again changes nothing
+    assert _stored(store) == [*_ids(200), "e" * 32, "f" * 32]
+    assert store._spool_files() == []
 
 
 def test_health_combines_the_marker_and_the_drop_files(
@@ -781,7 +988,7 @@ def test_health_combines_the_marker_and_the_drop_files(
     store.lost_path.write_text(
         json.dumps({"lost_writes": 2, "last_lost_utc": "2026-10-01T09:00:00.000000Z"}), "utf-8"
     )
-    assert store._count_dropped(2)
+    assert store._mark_lost(2)
     health = store.health()
     assert health.lost_writes == 4
     assert health.last_lost_utc is not None
@@ -795,31 +1002,38 @@ def test_health_combines_the_marker_and_the_drop_files(
     assert (health.lost_writes, health.tracking_incomplete) == (2, True)
 
 
+def test_many_invalid_entries_take_one_drop_file(store: HistoryStore) -> None:
+    _wait(store, *[0] * 5000)
+    assert store.replay() == 0
+    (drop,) = store._drop_files()
+    assert drop.name.endswith(".5000.drop")
+    assert store._spool_files() == []
+    assert _lost(store) == 5000
+
+
+def test_past_the_limit_a_loss_only_renews_the_time_of_the_last_one(
+    store: HistoryStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(history_spool, "_DROP_LIMIT", 3)
+    store.path.parent.mkdir(parents=True)
+    for _ in range(3):
+        assert store._mark_lost()
+    old = time.time() - timedelta(days=40).total_seconds()
+    for drop in store._drop_files():
+        os.utime(drop, (old, old))
+    assert not store.health().tracking_incomplete
+    assert store._mark_lost()
+    assert len(store._drop_files()) == 3
+    health = store.health()
+    assert (health.lost_writes, health.tracking_incomplete) == (3, True)
+
+
 @pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
 def test_a_drop_file_is_owner_only(store: HistoryStore) -> None:
     store.path.parent.mkdir(parents=True)
-    assert store._count_dropped(1)
+    assert store._mark_lost(1)
     (drop,) = store._drop_files()
     assert stat.S_IMODE(drop.stat().st_mode) == 0o600
-
-
-def test_many_dropped_writes_take_one_drop_file(
-    store: HistoryStore, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def fail(self: HistoryStore, dropped: int) -> None:
-        raise PermissionError("in use by another process")
-
-    # A spool of many entries that are not valid, settled while the marker cannot be written.
-    store.path.parent.mkdir(parents=True)
-    dropped = 250_000
-    store.spool_path.write_text(json.dumps({"version": 1, "records": [0] * dropped}), "utf-8")
-    monkeypatch.setattr(history_spool, "_SPOOL_BYTES", 10 * 1024 * 1024)
-    monkeypatch.setattr(HistoryStore, "_count_lost", fail)
-    store._settle_spool(set(), (), time.monotonic() + 5)
-    (drop,) = store._drop_files()
-    assert drop.name.endswith(f".{dropped}.drop")
-    assert not store.spool_path.exists()
-    assert store.health().lost_writes == dropped
 
 
 @pytest.mark.parametrize(
@@ -852,37 +1066,18 @@ def test_a_drop_file_removed_while_health_reads_is_skipped(
     assert (health.lost_writes, health.tracking_incomplete) == (0, False)
 
 
-# A garbage lock file (not ASCII) once made the release raise after the spool was written,
-# and the write was then counted as lost too.
-def test_a_garbage_lock_file_never_fails_the_work_done_under_it(
-    store: HistoryStore, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    assert store.record(_op())
-    lock = store.lost_path.with_name(f"{history_spool.LOST_NAME}.lock")
-    real_save = HistoryStore._save_spool
-
-    def save(self: HistoryStore, records: list[object]) -> None:
-        real_save(self, records)
-        lock.write_bytes(b"\xff\xfe not ascii")
-
-    monkeypatch.setattr(HistoryStore, "_save_spool", save)
-    monkeypatch.setattr(HistoryStore, "_write", _timeout)
-    assert store.record(_op()) is False
-    lock.unlink()
-    health = store.health()
-    assert (health.spooled, health.lost_writes) == (1, 0)
-
-
-def test_a_spool_that_is_not_valid_is_replaced_and_counted_once(
+def test_a_waiting_file_that_is_not_valid_is_counted_once(
     store: HistoryStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     store.path.parent.mkdir(parents=True)
     store.spool_path.write_text("{not json", "utf-8")
-    monkeypatch.setattr(HistoryStore, "_write", _timeout)
-    assert store.record(_op()) is False
-    assert len(_spool(store)["records"]) == 1
+    with monkeypatch.context() as patch:
+        patch.setattr(HistoryStore, "_write", _timeout)
+        assert store.record(_op()) is False
+    assert len(store._spool_files()) == 2  # nothing is dropped before a write succeeds
+    assert store.replay() == 1
+    assert store._spool_files() == []
     assert _lost(store) == 1
-    assert store._drop_files() == []
 
 
 @pytest.mark.skipif(
@@ -892,7 +1087,7 @@ def test_a_spool_that_is_not_valid_is_replaced_and_counted_once(
 def test_a_folder_that_cannot_be_listed_never_hides_the_drop_files(store: HistoryStore) -> None:
     store.path.parent.mkdir(parents=True)
     for _ in range(3):
-        assert store._count_dropped(1)
+        assert store._mark_lost(1)
     # Write and search but no read (Windows: an ACL denying List Folder): Path.glob would
     # return [] here and hide all three.
     store.path.parent.chmod(0o300)
@@ -908,78 +1103,12 @@ def test_a_folder_that_cannot_be_listed_never_hides_the_drop_files(store: Histor
     assert store.health().lost_writes == 0
 
 
-def test_a_sidecar_lock_pending_deletion_on_windows_is_waited_for(
-    store: HistoryStore, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    store.path.parent.mkdir(parents=True)
-    real_open = os.open
-    refused: list[str] = []
-
-    def pending_once(path: Any, flags: int, *args: Any) -> int:
-        if str(path).endswith(".lock") and not refused:
-            refused.append(str(path))
-            raise PermissionError("delete pending")
-        return real_open(path, flags, *args)
-
-    monkeypatch.setattr(os, "open", pending_once)
-    monkeypatch.setattr(history_spool, "_WINDOWS", True)
-    with store._sidecar_lock(time.monotonic() + 1):
-        assert store.lost_path.with_name(f"{history_spool.LOST_NAME}.lock").exists()
-    assert len(refused) == 1
-    # Elsewhere a PermissionError is a real denial: it is not retried.
-    refused.clear()
-    monkeypatch.setattr(history_spool, "_WINDOWS", False)
-    with pytest.raises(PermissionError), store._sidecar_lock(time.monotonic() + 1):
-        pass
-
-
-def test_a_lock_whose_nonce_cannot_be_written_is_removed(
-    store: HistoryStore, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    store.path.parent.mkdir(parents=True)
-    lock = store.lost_path.with_name(f"{history_spool.LOST_NAME}.lock")
-    real_fdopen = os.fdopen
-    opened: list[int] = []
-
-    def no_fdopen(fd: int, *args: Any, **kwargs: Any) -> Any:
-        opened.append(fd)
-        raise OSError("no handle")
-
-    monkeypatch.setattr(os, "fdopen", no_fdopen)
-    with pytest.raises(OSError, match="no handle"), store._sidecar_lock(time.monotonic() + 1):
-        pass
-    assert not lock.exists()
-    # Closed, not leaked: EBADF (Windows raises WinError 6, ERROR_INVALID_HANDLE, which
-    # CPython maps to EBADF; the winerror check keeps it platform-neutral either way).
-    with pytest.raises(OSError) as closed:  # noqa: PT011 (checked by errno below)
-        os.fstat(opened[0])
-    assert closed.value.errno == errno.EBADF or getattr(closed.value, "winerror", None) == 6
-
-    class FullDisk:
-        def __init__(self, fd: int) -> None:
-            self.handle = real_fdopen(fd, "w", encoding="ascii")
-
-        def __enter__(self) -> Any:
-            return self
-
-        def __exit__(self, *exc: object) -> None:
-            self.handle.close()
-
-        def write(self, text: str) -> int:
-            raise OSError("disk full")
-
-    monkeypatch.setattr(os, "fdopen", lambda fd, *a, **k: FullDisk(fd))
-    with pytest.raises(OSError, match="disk full"), store._sidecar_lock(time.monotonic() + 1):
-        pass
-    assert not lock.exists()
-
-
 def test_a_drop_file_with_an_odd_time_is_still_counted(
     store: HistoryStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     store.path.parent.mkdir(parents=True)
-    assert store._count_dropped(2)
-    assert store._count_dropped(3)
+    assert store._mark_lost(2)
+    assert store._mark_lost(3)
 
     class OddTime(datetime):
         @classmethod
@@ -994,7 +1123,7 @@ def test_a_drop_file_with_an_odd_time_is_still_counted(
 def test_a_drop_file_that_cannot_be_created_is_reported(tmp_path: Path) -> None:
     blocker = tmp_path / "file"
     blocker.write_text("x")
-    assert HistoryStore(blocker / history.DB_NAME)._count_dropped(1) is False
+    assert HistoryStore(blocker / history.DB_NAME)._mark_lost(1) is False
 
 
 # #213: the first write on a slow machine (endpoint scanning) ran past its budget and was lost.
@@ -1006,7 +1135,7 @@ def test_a_first_write_that_times_out_is_replayed_by_stats(
     calls: list[float] = []
 
     def slow_first(self: HistoryStore, *args: Any, **kwargs: Any) -> None:
-        calls.append(args[2])
+        calls.append(args[1])
         if len(calls) == 1:
             raise TimeoutError("history write budget spent")
         real_write(self, *args, **kwargs)
@@ -1020,85 +1149,12 @@ def test_a_first_write_that_times_out_is_replayed_by_stats(
     assert (health.spooled, health.lost_writes) == (0, 0)
 
 
-# #241: an unlocked reader made another process's os.replace of the spool fail on Windows.
-def test_the_spool_is_read_only_under_the_sidecar_lock(
-    store: HistoryStore, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _spool_one(store, monkeypatch)
-    lock = store.lost_path.with_name(f"{history_spool.LOST_NAME}.lock")
-    real_load = HistoryStore._load_spool
-    locked: list[bool] = []
-
-    def load(self: HistoryStore) -> list[object]:
-        locked.append(lock.exists())
-        return real_load(self)
-
-    monkeypatch.setattr(HistoryStore, "_load_spool", load)
-    assert store.record(_op())
-    assert locked
-    assert all(locked)
-    assert not store.spool_path.exists()
-
-
-def test_a_spool_locked_by_another_process_is_left_for_later(
-    store: HistoryStore, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    spooled = _spool_one(store, monkeypatch)
-    lock = store.lost_path.with_name(f"{history_spool.LOST_NAME}.lock")
-    lock.touch()  # another process is reading or writing the spool
-    assert store._replayable((), time.monotonic() + 0.05) == ([], False)
-    # Waiting for the lock would spend the write budget and spool this record too.
-    assert store.record(_op())
-    assert spooled not in {r["id"] for r in _rows(store, "operations")}
-    assert len(_spool(store)["records"]) == 1
-    lock.unlink()
-    records, pending = store._replayable((), time.monotonic() + 0.05)
-    assert pending
-    assert [op[0] for op, _ in records] == [spooled]
-
-
-def test_without_a_spool_record_takes_no_sidecar_lock(
-    store: HistoryStore, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def no_lock(self: HistoryStore, deadline: float) -> None:
-        raise AssertionError("sidecar lock taken")
-
-    monkeypatch.setattr(HistoryStore, "_sidecar_lock", no_lock)
-    assert store.record(_op())
-    assert len(_rows(store, "operations")) == 1
-
-
-def test_health_reads_the_sidecar_only_under_its_lock(
-    store: HistoryStore, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    real_lock = HistoryStore._sidecar_lock
-    taken: list[float] = []
-
-    def lock(self: HistoryStore, deadline: float) -> Any:
-        taken.append(deadline)
-        return real_lock(self, deadline)
-
-    monkeypatch.setattr(HistoryStore, "_sidecar_lock", lock)
-    store.health()
-    assert taken == []  # no sidecar files: nothing to lock, nothing created
-    assert not store.path.parent.exists()
-    _spool_one(store, monkeypatch)
-    taken.clear()
-    assert store.health().spooled == 1
-    assert len(taken) == 1
-    held = store.lost_path.with_name(f"{history_spool.LOST_NAME}.lock")
-    held.touch()  # another process holds it
-    health = store.health()
-    assert (health.spooled, health.tracking_incomplete) == (0, True)
-    held.unlink()
-
-
 def test_an_empty_database_file_still_gets_the_creating_budget(
     store: HistoryStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     deadlines: list[float] = []
     monkeypatch.setattr(
-        HistoryStore, "_write", lambda self, op, rows, deadline, *a, **k: deadlines.append(deadline)
+        HistoryStore, "_write", lambda self, records, deadline, *a, **k: deadlines.append(deadline)
     )
     clock = SimpleNamespace(monotonic=lambda: 100.0, time=time.time, sleep=time.sleep)
     monkeypatch.setattr(history, "time", clock)
@@ -1176,9 +1232,9 @@ def test_last_lists_the_newest_first_with_the_last_attempt(store: HistoryStore) 
 
 def test_last_replays_the_spool(store: HistoryStore, monkeypatch: pytest.MonkeyPatch) -> None:
     _spool_one(store, monkeypatch, outcome="gate_blocked")
-    assert store.spool_path.exists()
+    assert store._spool_files()
     runs = store.last(5)
-    assert not store.spool_path.exists()
+    assert store._spool_files() == []
     assert sorted(run.outcome for run in runs) == ["gate_blocked", "ok"]
 
 
@@ -1319,10 +1375,9 @@ def test_concurrent_writers_complete_or_drop_without_duplicates(
     assert len(keys) == len(set(keys)) == 2 * len(ids)
     # Each write is one transaction: no operation without its attempts.
     assert {op_id for op_id, _ in keys} == ids
-    # Most writes get through; the rest were spooled (and are stored now) or counted as lost,
-    # even one whose spool lock was not free in time (#335). An operation that is missing had
-    # both of its calls fail (any() gets a list, so both run) and neither spooled (a spooled
-    # record is stored by now), so each of the two was counted.
+    # Most writes get through; the rest waited (and are stored now) or were counted as lost
+    # (#335). An operation that is missing had both of its calls fail (any() gets a list, so
+    # both run) and neither waits any more, so each of the two was counted.
     assert len(stored) > count
     health = store.health()
     files = sorted(p.name for p in store.path.parent.iterdir())
@@ -1338,16 +1393,59 @@ print(sum(store._mark_lost() for _ in range(25)))
 """
 
 
-def test_the_sidecar_marker_is_updated_atomically(store: HistoryStore, tmp_path: Path) -> None:
-    store.path.parent.mkdir(parents=True)
+def test_concurrent_losses_are_each_counted(store: HistoryStore, tmp_path: Path) -> None:
     outputs = _run_workers(tmp_path, _MARKER, lambda worker: [str(store.path)])
-    # Every mark is counted (no lost update), in the marker or, when its lock was not free in
-    # time, in a drop file of its own; the marker is whole JSON and no temp file is left.
-    assert sum(outputs) == 4 * 25
-    drops = store._drop_files()
-    assert _lost(store) + len(drops) == store.health().lost_writes == 4 * 25
-    names = {p.name for p in store.path.parent.iterdir()} - {p.name for p in drops}
-    assert names == {history_spool.LOST_NAME}
+    assert sum(outputs) == store.health().lost_writes == 4 * 25
+    assert set(store.path.parent.iterdir()) == set(store._drop_files())
+
+
+# Four processes meet at every round and then store the same waiting files at once: a valid
+# record is stored once and an invalid file is counted once, also where unlink() succeeds in more
+# than one of them (macOS).
+_REPLAYER = """
+import json, sys, time
+from pathlib import Path
+from promptmend.history import HistoryStore
+store, worker, meeting = HistoryStore(Path(sys.argv[1])), sys.argv[2], Path(sys.argv[3])
+waiting = json.loads((meeting / "waiting.json").read_text("utf-8"))
+
+def meet(name):
+    (meeting / f"{name}.{worker}").touch()
+    until = time.monotonic() + 60
+    while len(list(meeting.glob(f"{name}.*"))) < 4:
+        assert time.monotonic() < until, name
+        time.sleep(0.001)
+
+for n, files in enumerate(waiting):
+    meet(f"before{n}")
+    if worker == "0":
+        for name, records in files.items():
+            text = json.dumps({"version": 1, "records": records})
+            store.path.with_name(name).write_text(text, "utf-8")
+    meet(f"ready{n}")
+    store.replay()
+print("null")
+"""
+
+
+def test_replays_at_once_store_and_count_each_file_once(
+    store: HistoryStore, tmp_path: Path
+) -> None:
+    ids = _ids(400)
+    names = [f"{history_spool.SPOOL_NAME}.{op_id}.json" for op_id in ids]
+    # Three files of four hold no valid record.
+    records = [[_entry(op_id)] if n % 4 == 0 else ["bad"] for n, op_id in enumerate(ids)]
+    files = list(zip(names, records, strict=True))
+    waiting = [dict(files[n : n + 20]) for n in range(0, 400, 20)]
+    meeting = tmp_path / "meeting"
+    meeting.mkdir()
+    (meeting / "waiting.json").write_text(json.dumps(waiting), "utf-8")
+    store.path.parent.mkdir(parents=True)
+    _run_workers(tmp_path, _REPLAYER, lambda worker: [str(store.path), str(worker), str(meeting)])
+    store.replay()  # what stayed because another process had it open (Windows)
+    assert _stored(store) == ids[::4]
+    assert store._spool_files() == []
+    assert _lost(store) == 300
 
 
 # -- services ------------------------------------------------------------------------------
@@ -1532,14 +1630,13 @@ def test_creating_write_gets_extra_time(
 
     def spy(
         self: HistoryStore,
-        op: tuple[object, ...],
-        rows: list[tuple[object, ...]],
+        records: Any,
         deadline: float,
         prune_before: str | None = None,
         **kwargs: Any,
     ) -> None:
         deadlines.append(deadline)
-        return real_write(self, op, rows, deadline, prune_before, **kwargs)
+        return real_write(self, records, deadline, prune_before, **kwargs)
 
     monkeypatch.setattr(HistoryStore, "_write", spy)
     _use_real_budget(monkeypatch)
@@ -1570,7 +1667,7 @@ def _leftover_temp_files(store: HistoryStore, age: float) -> list[Path]:
 def test_reset_deletes_every_record_and_the_marker(store: HistoryStore) -> None:
     _seed(store)
     store._mark_lost()
-    _leftover_temp_files(store, 0)  # even fresh ones: reset holds the sidecar lock
+    _leftover_temp_files(store, -5)  # even one a little ahead of the clock
     store.reset()
     health = store.health()
     assert (health.operations, health.attempts, health.lost_writes) == (0, 0, 0)
@@ -1636,16 +1733,16 @@ def test_stats_leave_out_an_unreadable_operation_whole(
 
 
 def test_reset_leaves_none_of_the_history_files_behind(store: HistoryStore) -> None:
-    # #455: a stale-lock claim a killed breaker left, and a lock moved aside by an earlier
-    # release's breaker (`history.lost.lock.<hex>.stale`), stayed in the data folder for good.
+    # The files of 0.27.0 and earlier too: its lock and a lock it moved aside, left by killed
+    # processes (#455).
     _seed(store)
+    _wait(store, _entry("a" * 32))
+    _wait(store, _entry("b" * 32), name=history_spool.SPOOL_NAME)
+    assert store._mark_lost()
+    store.lost_path.write_text('{"lost_writes": 1}', "utf-8")
     lock = store.lost_path.with_name(f"{history_spool.LOST_NAME}.lock")
-    claim = lock.with_name(f"{lock.name}.break")
-    claim.touch()
-    old = time.time() - 60
-    os.utime(claim, (old, old))
-    grave = lock.with_name(f"{lock.name}.{'0' * 32}.stale")
-    grave.write_text("dead", "ascii")
+    for suffix in ("", f".{'0' * 32}.stale"):
+        lock.with_name(f"{lock.name}{suffix}").touch()
     fresh_claim_like = store.path.with_name("notes.break")  # not ours
     fresh_claim_like.touch()
     other_stale = lock.with_name(f"{lock.name}.not-hex.stale")  # not of our shape
@@ -1653,18 +1750,6 @@ def test_reset_leaves_none_of_the_history_files_behind(store: HistoryStore) -> N
     store.reset()
     names = sorted(p.name for p in store.path.parent.iterdir())
     assert names == sorted([store.path.name, "notes.break", other_stale.name])
-
-
-def test_reset_clears_a_fresh_claim_under_the_sidecar_lock(store: HistoryStore) -> None:
-    # Reset holds the (fresh) sidecar lock: a breaker's claim then decides nothing, as the
-    # breaker checks the lock's age again under it, so even a fresh one is a leftover.
-    store.path.parent.mkdir(parents=True)
-    lock = store.lost_path.with_name(f"{history_spool.LOST_NAME}.lock")
-    claim = lock.with_name(f"{lock.name}.break")
-    claim.touch()
-    store.reset()
-    assert not claim.exists()
-    assert not lock.exists()
 
 
 # -- estimated costs (recorded by 0.27.0 and earlier) --------------------------------------
@@ -1694,25 +1779,6 @@ def test_an_estimate_of_an_earlier_release_is_kept(store: HistoryStore) -> None:
     store.export(out)
     exported = json.loads(out.getvalue())["attempts"][0]
     assert {name: exported[name] for name in estimate} == estimate
-
-
-def test_a_stale_sidecar_lock_is_broken_and_a_held_one_times_out(
-    store: HistoryStore, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    store.path.parent.mkdir(parents=True)
-    lock = store.lost_path.with_name(f"{history_spool.LOST_NAME}.lock")
-    lock.touch()
-    old = time.time() - 60
-    os.utime(lock, (old, old))
-    assert store._mark_lost() is True  # left by a killed process
-    lock.touch()
-    _use_real_budget(monkeypatch)
-    # Held: give up on the marker within the lock budget, but count it in a drop file (#335).
-    assert store._mark_lost() is True
-    assert _lost(store) == 1
-    assert len(store._drop_files()) == 1
-    lock.unlink()
-    assert store.health().lost_writes == 2
 
 
 def test_a_service_migrates_an_empty_database(store: HistoryStore) -> None:
@@ -1753,14 +1819,16 @@ def test_reset_never_deletes_a_database_that_is_only_locked(
 
 
 @pytest.mark.parametrize("text", ["[]", "5", '"x"', '{"lost_writes": true}', "\xff"])
-def test_a_malformed_sidecar_never_breaks_health_and_is_rewritten(
+def test_a_malformed_count_of_an_earlier_release_stays_reported_until_reset(
     store: HistoryStore, text: str
 ) -> None:
     store.lost_path.parent.mkdir(parents=True)
     store.lost_path.write_text(text, "latin-1")
-    assert store.health().tracking_incomplete is True
     assert store._mark_lost() is True
-    assert _lost(store) == 1
+    health = store.health()
+    assert (health.lost_writes, health.tracking_incomplete) == (1, True)
+    store.reset()
+    assert (_lost(store), store.health().tracking_incomplete) == (0, False)
 
 
 @pytest.mark.skipif(
@@ -1807,100 +1875,6 @@ def test_retention_is_capped_and_prune_never_overflows(
     assert store.prune() == 0
 
 
-def test_a_fresh_lock_is_never_broken_and_only_the_holder_removes_it(store: HistoryStore) -> None:
-    store.path.parent.mkdir(parents=True)
-    lock = store.lost_path.with_name(f"{history_spool.LOST_NAME}.lock")
-    lock.write_text("someone else", "ascii")
-    assert history_spool._break_stale(lock) is False
-    assert lock.read_text("ascii") == "someone else"
-    lock.unlink()
-    with store._sidecar_lock(time.monotonic() + 1):
-        # Another process broke our lock as stale and took its own.
-        lock.write_text("someone else", "ascii")
-    assert lock.read_text("ascii") == "someone else"
-    lock.unlink()
-
-
-def test_breaking_a_stale_lock_never_leaves_two_holders(
-    store: HistoryStore, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """#413: B finds the lock a killed process left; before B acts on it, A breaks it too and
-    takes a fresh lock; then C tries to take the lock while B is at work. B must not move A's
-    fresh lock aside, or A and C would both hold the lock."""
-    store.path.parent.mkdir(parents=True)
-    lock = store.lost_path.with_name(f"{history_spool.LOST_NAME}.lock")
-    lock.write_text("dead", "ascii")
-    old = time.time() - 60
-    os.utime(lock, (old, old))
-    holders: dict[str, Any] = {}
-    tried: set[str] = set()
-
-    def take(name: str) -> None:
-        tried.add(name)
-        held = store._sidecar_lock(time.monotonic() + 0.05)
-        with contextlib.suppress(TimeoutError):
-            held.__enter__()
-            holders[name] = held
-
-    real_stat, real_replace = Path.stat, os.replace
-
-    def stat_then_a(self: Path, *, follow_symlinks: bool = True) -> os.stat_result:
-        result = real_stat(self, follow_symlinks=follow_symlinks)
-        if self == lock and not tried:
-            take("A")  # right after B's first look, which saw the dead lock
-        return result
-
-    def replace_then_c(src: Any, dst: Any) -> None:
-        real_replace(src, dst)
-        if Path(src) == lock and "A" in holders and "C" not in tried:
-            take("C")  # while the lock is out of its place
-
-    monkeypatch.setattr(Path, "stat", stat_then_a)
-    monkeypatch.setattr(os, "replace", replace_then_c)
-    assert history_spool._break_stale(lock) is False  # B
-    monkeypatch.setattr(Path, "stat", real_stat)
-    monkeypatch.setattr(os, "replace", real_replace)
-    if "C" not in tried:
-        take("C")
-    try:
-        assert "A" in holders
-        assert "C" not in holders
-    finally:
-        for held in holders.values():
-            held.__exit__(None, None, None)
-    assert not lock.exists()  # A released its own lock
-
-
-def test_a_claim_left_by_a_killed_breaker_is_cleared(store: HistoryStore) -> None:
-    store.path.parent.mkdir(parents=True)
-    lock = store.lost_path.with_name(f"{history_spool.LOST_NAME}.lock")
-    claim = lock.with_name(f"{lock.name}.break")
-    lock.write_text("dead", "ascii")
-    claim.touch()
-    old = time.time() - 60
-    os.utime(lock, (old, old))
-    assert history_spool._break_stale(lock) is False  # another process is breaking it
-    assert lock.exists()
-    assert claim.exists()
-    os.utime(claim, (old, old))
-    assert history_spool._break_stale(lock) is False  # the breaker was killed: its claim goes
-    assert not claim.exists()
-    real_unlink = Path.unlink
-
-    def held_open(self: Path, missing_ok: bool = False) -> None:
-        if self == lock:
-            raise PermissionError(errno.EACCES, "open elsewhere (Windows)")
-        real_unlink(self, missing_ok=missing_ok)
-
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(Path, "unlink", held_open)
-        assert history_spool._break_stale(lock) is False  # tried again later
-    assert not claim.exists()
-    assert history_spool._break_stale(lock) is True
-    assert not lock.exists()
-    assert not claim.exists()
-
-
 def test_replay_removes_only_old_temp_files(store: HistoryStore) -> None:
     store.path.parent.mkdir(parents=True)
     old = _leftover_temp_files(store, history_spool._STALE_TEMP + 5)
@@ -1928,24 +1902,25 @@ def test_record_never_sweeps_temp_files(
     assert swept == []
 
 
-def test_a_write_blocked_everywhere_gives_up(
+def test_a_write_that_cannot_wait_either_gives_up_and_is_counted(
     store: HistoryStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     assert store.record(_op())
-    lock = store.lost_path.with_name(f"{history_spool.LOST_NAME}.lock")
-    lock.write_text("held", "ascii")
+    for op_id in _ids(history_spool._SPOOL_LIMIT):
+        _wait(store, _entry(op_id))
     with contextlib.closing(sqlite3.connect(store.path, isolation_level=None)) as other:
         other.execute("BEGIN EXCLUSIVE")
         _use_real_budget(monkeypatch)
         started = time.monotonic()
         assert store.record(_op()) is False
-        # Generous bound; _BUDGET (0.25 s) is checked by reading the code, not the clock.
+        # Generous bound; the test of slow files holds _BUDGET itself.
         assert time.monotonic() - started < 5
         other.execute("ROLLBACK")
-    lock.unlink()
-    # Neither stored nor spooled, so counted: in a drop file, as the marker's lock was held.
-    assert not store.lost_path.exists()
     health = store.health()
-    assert (health.operations, health.spooled, health.lost_writes) == (1, 0, 1)
+    assert (health.operations, health.spooled, health.lost_writes) == (
+        1,
+        history_spool._SPOOL_LIMIT,
+        1,
+    )
     assert health.tracking_incomplete
     assert health.last_lost_utc is not None

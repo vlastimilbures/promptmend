@@ -204,9 +204,9 @@ class Watchdog:
     - claimed (emit() is printing): nothing now; the run finishes on its own, and the thread
       sleeps on until the hard deadline.
     - flushed (only the run's history write is left): the process ends at once, silently.
-      That write is then cut off: its row is lost without the lost-write count going up, and
-      a sidecar lock or temp file it held stays until history_spool._STALE_LOCK lets the next write
-      take it over.
+      That write is then cut off: its row can be lost without the lost-write count going up,
+      and a temp file it was writing stays until a management command removes it
+      (history_spool._STALE_TEMP).
 
     A claimed run that has not flushed by the hard deadline (limit + WATCHDOG_MARGIN) is left
     alone, never printed over (a run blocked writing its own output is never cut off); the

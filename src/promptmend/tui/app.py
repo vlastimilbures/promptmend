@@ -87,8 +87,8 @@ HIGH_CONTRAST = Theme(
     dark=True,
 )
 
-# Tab id -> (label, the pane's module and class in this package). The digit in each label is
-# its key. Named, not imported: a pane's module loads when its tab first opens.
+# Tab id -> its pane's module and class in this package. Named, not imported: a pane's module
+# loads when its tab first opens.
 _PANES: dict[str, tuple[str, str]] = {
     "home": ("home_pane", "HomePane"),
     "settings": ("settings_pane", "SettingsPane"),
@@ -97,9 +97,6 @@ _PANES: dict[str, tuple[str, str]] = {
     "history": ("history_pane", "HistoryPane"),
     "diagnostics": ("diagnostics_pane", "DiagnosticsPane"),
     "try": ("try_pane", "TryPane"),
-}
-TABS: dict[str, tuple[str, tuple[str, str]]] = {
-    tab: (TAB_LABELS[tab], pane) for tab, pane in _PANES.items()
 }
 _SETUP_MODULE = f"{__package__}.setup_wizard"
 
@@ -216,7 +213,7 @@ class MainScreen(Screen[None]):
     BINDINGS: ClassVar[list[BindingType]] = [
         *(
             Binding(str(n), f"show('{tab}')", label, show=False)
-            for n, (tab, (label, _)) in enumerate(TABS.items(), start=1)
+            for n, (tab, label) in enumerate(TAB_LABELS.items(), start=1)
         ),
         Binding("a", "app.about", "About", show=False),
         Binding("r", "app.reload", "Reload"),
@@ -227,7 +224,7 @@ class MainScreen(Screen[None]):
     def compose(self) -> ComposeResult:
         yield Header()
         with TabbedContent(initial="home"):
-            for tab, (label, _) in TABS.items():
+            for tab, label in TAB_LABELS.items():
                 with TabPane(label, id=tab):
                     if tab == "home":
                         yield HomePane(id="home-pane")
@@ -281,7 +278,7 @@ class MainScreen(Screen[None]):
         focus as its tab opens, so the arrows move in it at once; leaving the tab gives it to
         the tab bar (_tab_changed), so its keys (`u`, Space) never act unseen."""
         tab = event.pane.id
-        if tab in TABS:
+        if tab in TAB_LABELS:
             await self.build(tab)
         if tab == "settings" and self.built("settings") is not None:
             self.call_after_refresh(self._focus_settings_list)

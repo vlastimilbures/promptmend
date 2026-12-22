@@ -7,15 +7,14 @@ be a known enum or a short identifier with no spaces, so prose cannot get in.
 
 Writes (HistoryStore.record) are fail-open: a locked, read-only, full or corrupt database
 never raises to the caller, and a write gives up within a fixed time budget (a little more for
-the one write that creates the database). A write that misses its budget is kept in a small
-spool file of the same allowlisted columns, which the next record(), stats(), export(),
-last() or replay() stores. A record that is truly dropped (the spool is full or cannot be written,
-or its lock is not free in time) is counted: in a small sidecar marker or, when the marker's
-lock is not free in time or the marker cannot be written, in a new empty drop file of its own,
-which needs no lock. health() reports both, so lost tracking stays visible. A data folder that
-takes no new file at all (a full disk, missing permissions) loses the count; health() reports
-such a folder when it can see that it is not writable. The spool, the drop files, the sidecar
-lock and the temp-file sweep are in history_spool (HistoryStore's base class).
+the one write that creates the database). A record whose write misses its budget waits in a
+small file of its own, with the same allowlisted columns, which a later record(), stats(),
+export(), last() or replay() stores. A record that is truly dropped (too many wait already, or
+its file cannot be written) is counted by a new empty drop file. health() reports both, so lost
+tracking stays visible. A data folder that takes no new file at all (a full disk, missing
+permissions) loses the count; health() reports such a folder when it can see that it is not
+writable. The waiting files, the drop files and the temp-file sweep are in history_spool
+(HistoryStore's base class).
 
 sqlite3, csv and decimal are imported inside the functions that use them, so importing this
 module (for the paths) costs nothing on the trigger path.
@@ -54,21 +53,20 @@ DB_NAME = "history.sqlite3"
 # can leave an empty file behind.
 _NO_SCHEMA_BYTES = 8192
 
-# Time budget of one record() call, from its start: validation, importing sqlite3, connecting,
-# waiting for a lock, writing and, for a dropped write, the sidecar marker. The trigger waits
-# for it while the user waits for the paste, so it stays at what a person barely notices even
-# under contention; a write that would take longer is dropped and counted as lost. A
-# file-system call the OS itself blocks (a stalled network drive) cannot be interrupted, and
-# neither can the interpreter's own pauses; those, and the first read of the version (record()
-# does it before the clock starts), are the only things outside it.
+# Time budget of one record() call, from its start: validation, reading waiting files, importing
+# sqlite3, connecting, waiting for a lock, writing, and then either deleting the waiting files it
+# stored (which stops at the budget) or, for a write that failed, one small new file (which waits
+# for no other process). The trigger waits for it while the user waits for the paste, so it
+# stays at what a person barely notices even under contention. A file-system call the OS itself
+# blocks (a stalled network drive) cannot be interrupted, and neither can the interpreter's own
+# pauses; those, and the first read of the version (record() does it before the clock starts),
+# are the only things outside it.
 _BUDGET = 0.25
-# The database's share of _BUDGET (its busy timeout), the rest is for the sidecar marker.
-# SQLite's own lock retries overshoot the busy timeout by up to ~0.06 s (measured in WAL mode
-# on a write blocked by an exclusive lock), so the share leaves room for that: a write blocked
-# on both the database and the sidecar lock returned after 0.23-0.24 s.
+# When the write itself gives up (SQLite's busy timeout). SQLite's own lock retries overshoot
+# it by up to ~0.06 s (measured in WAL mode on a write blocked by an exclusive lock), so the
+# rest of _BUDGET leaves room for that and for the files.
 _WRITE_BUDGET = 0.15
-# Kept back from _BUDGET for writing the sidecar once its lock is taken, or a drop file when
-# the lock is not free in time.
+# An automatic prune starts only with more than this left of the write's time.
 _MARGIN = 0.02
 # Added to both budgets for a write that has to create the database (once per device, and
 # after a reset): creating the file, setting its journal mode and running the migrations costs
@@ -422,8 +420,8 @@ class Health:
     attempts: int | None
     lost_writes: int
     last_lost_utc: str | None
-    # Writes were lost in the last _LOSS_AGE (or at an unknown time), the sidecar marker cannot
-    # be read, or the files cannot be written.
+    # Writes were lost in the last _LOSS_AGE (or at an unknown time), a waiting file or the
+    # count of the losses cannot be read, or the files cannot be written.
     tracking_incomplete: bool
     # Whether the files could be created or changed (see HistoryStore._writable).
     writable: bool
@@ -431,7 +429,7 @@ class Health:
     error: str | None = None
     # The database's journal mode ("wal", "delete", ...), None while there is no database.
     journal_mode: str | None = None
-    # Records waiting in the spool for a later write to store them (0 when it cannot be read).
+    # Records waiting in files for a later write to store them.
     spooled: int = 0
 
 
@@ -525,12 +523,12 @@ class HistoryStore(history_spool.SpoolFiles):
         *,
         prune: bool = False,
     ) -> bool:
-        """Store one operation and its attempts in one short transaction, together with any
-        records waiting in the spool. True when stored (or already stored: a retried write is
+        """Store one operation and its attempts in one short transaction, together with the
+        waiting records it has time to read. True when stored (or already stored: a retried write is
         keyed by (operation_id, seq) and never duplicates a row) or when history is off; False
-        when not stored now: a write that missed its budget is kept in the spool for a later
-        write, and an invalid record (or one the full or unwritable spool, or its busy lock,
-        cannot take) is counted as lost (see _mark_lost()). Never raises.
+        when not stored now: a write that missed its budget waits in a file for a later write,
+        and an invalid record (or one that cannot wait) is counted as lost (see _mark_lost()).
+        Never raises.
 
         ``prune`` then also deletes up to _PRUNE_BATCH operations older than the retention, in
         a second short transaction after the record committed and only while the budget
@@ -549,47 +547,40 @@ class HistoryStore(history_spool.SpoolFiles):
         with contextlib.suppress(Exception):
             if self.path.stat().st_size >= _NO_SCHEMA_BYTES:
                 extra_time = 0.0
-        sidecar_deadline = start + _BUDGET + extra_time - _MARGIN
         try:
             extra = compile_extra(self.extra_patterns)
             op_id, op = _operation_row(operation, extra)
             rows = [_attempt_row(op_id, seq, at, extra) for seq, at in enumerate(attempts, start=1)]
             cutoff = self.cutoff(timedelta(days=self.retention_days)) if prune else None
         except Exception:
-            self._mark_lost(sidecar_deadline)
+            self._mark_lost()
             return False
-        # One lock try: a busy lock leaves the spool for later instead of eating the write budget.
-        spooled, pending = self._replayable(extra, time.monotonic())
+        waiting = self._replayable(extra, trigger=True)
+        records = [record for file in waiting for record in file.records]
         try:
-            self._write(op, rows, start + _WRITE_BUDGET + extra_time, cutoff, spooled=spooled)
+            self._write([*records, (op, rows)], start + _WRITE_BUDGET + extra_time, cutoff)
         except Exception:
-            self._spool_or_mark(op, rows, sidecar_deadline)
+            self._spool_or_mark(op_id, op, rows)
             return False
-        if pending:
-            self._settle_spool({row[0] for row, _ in spooled}, extra, sidecar_deadline)
+        self._settle_spool(waiting, start + _BUDGET + extra_time)
         return True
 
     def replay(self) -> int:
-        """Store the records waiting in the spool now, with a management command's time
+        """Store every waiting record now, with a management command's time
         (stats, export, last and doctor call it first). Each is validated again; one that is not
         valid is dropped and counted as lost. Returns how many were stored; never raises.
         Also removes the temp files older than _STALE_TEMP that a killed write left."""
         self._sweep_temp(history_spool._STALE_TEMP)
         try:
             extra = compile_extra(self.extra_patterns)
-            spooled, pending = self._replayable(extra, time.monotonic() + _SERVICE_TIMEOUT)
-            if not pending:
-                return 0
-            if spooled:
-                op, rows = spooled[0]
-                deadline = time.monotonic() + _SERVICE_TIMEOUT
-                self._write(op, rows, deadline, spooled=spooled[1:])
-            self._settle_spool(
-                {op[0] for op, _ in spooled}, extra, time.monotonic() + _SERVICE_TIMEOUT
-            )
+            waiting = self._replayable(extra)
+            records = [record for file in waiting for record in file.records]
+            if records:
+                self._write(records, time.monotonic() + _SERVICE_TIMEOUT)
         except Exception:
             return 0
-        return len(spooled)
+        self._settle_spool(waiting, time.monotonic() + _SERVICE_TIMEOUT)
+        return len(records)
 
     @staticmethod
     def cutoff(age: timedelta) -> str:
@@ -599,12 +590,9 @@ class HistoryStore(history_spool.SpoolFiles):
 
     def _write(
         self,
-        op: tuple[object, ...],
-        rows: list[tuple[object, ...]],
+        records: list[history_spool.Record],
         deadline: float,
         prune_before: str | None = None,
-        *,
-        spooled: Sequence[history_spool._Spooled] = (),
     ) -> None:
         import sqlite3
 
@@ -632,7 +620,6 @@ class HistoryStore(history_spool.SpoolFiles):
             try:
                 _migrate(conn)
                 remaining_ms()
-                records = [*spooled, (op, rows)]
                 placeholders = ", ".join("?" * len(OPERATION_COLUMNS))
                 conn.executemany(
                     f"INSERT OR IGNORE INTO operations VALUES ({placeholders})",  # noqa: S608
@@ -672,38 +659,12 @@ class HistoryStore(history_spool.SpoolFiles):
         finally:
             conn.close()
 
-    def _mark_lost(self, deadline: float | None = None) -> bool:
-        """Count one dropped write in the sidecar marker: read, then replace it atomically
-        (temp file + os.replace) under a short lock file, so concurrent writers never lose a
-        count or leave half a file. A marker that is not valid is counted from 0 again. When
-        the lock is not free by ``deadline``, or the marker cannot be written, the write is
-        counted in a drop file instead. False only when neither can be written. Never
-        raises."""
-        try:
-            with self._sidecar_lock(deadline or time.monotonic() + _BUDGET - _WRITE_BUDGET):
-                return self._note_lost(1)
-        except Exception:
-            return self._count_dropped(1)
-
-    def _count_lost(self, dropped: int) -> None:
-        """Add ``dropped`` to the marker; the caller holds the sidecar lock."""
-        try:
-            count = self._read_lost()[0]
-        except ValueError:
-            count = 0
-        payload = json.dumps({"lost_writes": count + dropped, "last_lost_utc": _now()})
-        # Not config_files.write_atomic(): its fsync and private-folder chmod do not fit
-        # record()'s budget.
-        temp = self.lost_path.with_name(f"{history_spool.LOST_NAME}.{os.getpid()}.tmp")
-        temp.write_text(payload, encoding="utf-8")
-        os.replace(temp, self.lost_path)
-
     # -- spool -----------------------------------------------------------------------------
 
     def _from_spool(
         self, entry: object, extra: tuple[re.Pattern[str], ...]
-    ) -> history_spool._Spooled:
-        """One spool entry as database rows, validated again exactly as record() validates a
+    ) -> history_spool.Record:
+        """One waiting record as database rows, validated again exactly as record() validates a
         new record (shapes, enums, _looks_secret()); InvalidRecord (or another error) when it
         is not valid. Only allowlisted keys are read."""
         if not isinstance(entry, dict):
@@ -729,42 +690,25 @@ class HistoryStore(history_spool.SpoolFiles):
         return op_row, rows
 
     def _spool_or_mark(
-        self, op: tuple[object, ...], rows: list[tuple[object, ...]], deadline: float
+        self, op_id: str, op: tuple[object, ...], rows: list[tuple[object, ...]]
     ) -> bool:
-        """Keep a record whose write failed in the spool, for a later write to store: only
-        the allowlisted columns of the rows record() already validated. When the spool is full
-        or cannot be written, or its lock is not free by ``deadline``, count it as lost
-        instead (in a drop file when the marker cannot be updated either). A spool that is not
-        valid is replaced (and counted once). True when spooled; never raises."""
+        """Keep a record whose write failed for a later write to store: only the allowlisted
+        columns of the rows record() already validated. When it cannot be kept, count it as
+        lost instead. True when kept; never raises."""
+        entry = {
+            "operation": dict(zip(OPERATION_COLUMNS, op, strict=True)),
+            "attempts": [dict(zip(ATTEMPT_COLUMNS, row, strict=True)) for row in rows],
+        }
         try:
-            with self._sidecar_lock(deadline):
-                try:
-                    try:
-                        entries = self._load_spool()
-                    except ValueError:
-                        self._note_lost(1)
-                        entries = []
-                    if len(entries) >= history_spool._SPOOL_LIMIT:
-                        raise ValueError("history spool is full")
-                    # Written like the lost marker, not by write_atomic() (see _count_lost()).
-                    entry = {
-                        "operation": dict(zip(OPERATION_COLUMNS, op, strict=True)),
-                        "attempts": [dict(zip(ATTEMPT_COLUMNS, row, strict=True)) for row in rows],
-                    }
-                    self._save_spool([*entries, entry])
-                except Exception:
-                    self._note_lost(1)
-                    return False
+            self._save_spool(op_id, entry)
         except Exception:
-            # The lock was not had in time: nothing was spooled, and the marker cannot be
-            # updated without it (#335).
-            self._count_dropped(1)
+            self._mark_lost()
             return False
         return True
 
     def _read_lost(self) -> tuple[int, str | None]:
-        """(dropped writes, time of the last one), (0, None) with no marker; OSError when
-        it cannot be read, ValueError when it is not a valid marker."""
+        """(dropped writes, time of the last one) as 0.27.0 and earlier counted them, (0, None)
+        with no such file; OSError when it cannot be read, ValueError when it is not valid."""
         try:
             text = self.lost_path.read_text(encoding="utf-8")
         except FileNotFoundError:
@@ -779,7 +723,7 @@ class HistoryStore(history_spool.SpoolFiles):
 
     def _writable(self) -> bool:
         """Whether a write could create or change the files: the nearest existing directory
-        takes new files (the database, its WAL, the sidecar) and existing files are not
+        takes new files (the database, its WAL, a waiting record) and existing files are not
         read-only. A probe, not a promise: a lock or a full disk still drops a write."""
         try:
             directory = self.path.parent
@@ -800,13 +744,13 @@ class HistoryStore(history_spool.SpoolFiles):
     # -- services --------------------------------------------------------------------------
 
     def health(self) -> Health:
-        """Path, schema version, row counts, the lost writes (the marker's count plus the drop
-        files), the spooled records, whether a write could succeed, the SQLite library version
-        and the database's journal mode (WAL had a rare reset bug before 3.51.3, so older
-        libraries use the rollback journal). ``tracking_incomplete`` is set when writes were
-        lost lately (_LOSS_AGE), the marker or the drop files cannot be read or the files cannot
-        be written, so a store whose database and sidecar both fail still shows.
-        Spooled records are not lost: they show in ``spooled``.
+        """Path, schema version, row counts, the lost writes (the drop files plus the count of
+        0.27.0 and earlier), the waiting records, whether a write could succeed, the SQLite
+        library version and the database's journal mode (WAL had a rare reset bug before 3.51.3,
+        so older libraries use the rollback journal). ``tracking_incomplete`` is set when writes
+        were lost lately (_LOSS_AGE), a file next to the database cannot be read or the files
+        cannot be written, so a store where nothing can be written still shows.
+        Waiting records are not lost: they show in ``spooled``.
         Never raises; never creates the database."""
         info: dict[str, Any] = {
             "path": str(self.path),
@@ -815,6 +759,7 @@ class HistoryStore(history_spool.SpoolFiles):
             "operations": None,
             "attempts": None,
             "lost_writes": 0,
+            "spooled": 0,
             "last_lost_utc": None,
             "tracking_incomplete": True,
             "writable": False,
@@ -827,18 +772,15 @@ class HistoryStore(history_spool.SpoolFiles):
         except Exception:
             info["error"] = "no sqlite3"
         try:
-            # Read under the lock, like a write; with neither file there is nothing to lock.
-            sidecar = self.lost_path.exists() or self.spool_path.exists()
-            with (
-                self._sidecar_lock(time.monotonic() + 1.0) if sidecar else contextlib.nullcontext()
-            ):
-                info["lost_writes"], info["last_lost_utc"] = self._read_lost()
-                info["spooled"] = len(self._load_spool())
+            for path in self._spool_files():
+                # One another process stores meanwhile is no longer waiting.
+                with contextlib.suppress(FileNotFoundError):
+                    info["spooled"] += len(self._load_spool(path))
+            info["lost_writes"], info["last_lost_utc"] = self._read_lost()
             sidecar_ok = True
         except Exception:
             sidecar_ok = False
         try:
-            # Drop files need no lock: each is written once, empty, and never changed.
             for drop in self._drop_files():
                 try:
                     mtime = drop.stat().st_mtime
@@ -1038,11 +980,10 @@ class HistoryStore(history_spool.SpoolFiles):
         return int(deleted)
 
     def reset(self) -> None:
-        """Delete every record (spooled ones too), compact the file and clear the lost-write
-        marker, the drop files, the temp files a killed write left and the stale-lock claim
-        and moved-aside locks a killed breaker left (#455). Rows are deleted
-        rather than the file, so a writer holding it open (or Windows, which cannot delete an
-        open file) does not stop it."""
+        """Delete every record (waiting ones too), compact the file and clear the lost-write
+        count, the temp files a killed write left and the lock files of 0.27.0 and earlier
+        (#455). Rows are deleted rather than the file, so a writer holding it open (or Windows,
+        which cannot delete an open file) does not stop it."""
         if self.path.is_file():
             try:
                 with self._service() as conn:
@@ -1061,16 +1002,14 @@ class HistoryStore(history_spool.SpoolFiles):
                     except OSError as exc:
                         raise HistoryError(f"cannot delete {self.path}{suffix}") from exc
         try:
-            with self._sidecar_lock(time.monotonic() + _SERVICE_TIMEOUT):
-                self.spool_path.unlink(missing_ok=True)
-                self.lost_path.unlink(missing_ok=True)
-                for drop in self._drop_files():
-                    drop.unlink(missing_ok=True)
-                # Under the lock, where every write makes its temp file: any one is left over.
-                self._sweep_temp()
-                self._clear_lock_leftovers()
-        except (OSError, TimeoutError) as exc:
+            for path in (*self._spool_files(), *self._drop_files(), self.lost_path):
+                path.unlink(missing_ok=True)
+            for path in self._side_files():
+                if history_spool._OLD_LOCK.fullmatch(path.name):
+                    path.unlink(missing_ok=True)
+        except OSError as exc:
             raise HistoryError(f"cannot clear {self.spool_path} or {self.lost_path}") from exc
+        self._sweep_temp(-math.inf)  # a file's time can be ahead of the clock
 
     @contextlib.contextmanager
     def _service(self) -> Iterator[sqlite3.Connection]:

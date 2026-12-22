@@ -69,18 +69,22 @@ class ProfilesPane(Pane):
         )
         table = self.query_one("#profiles", DataTable)
         # Each stage of a reload refills the table: the cursor stays on its profile.
-        kept = (
-            table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value
-            if table.row_count
-            else None
-        )
+        kept = self._cursor_key()
         table.clear()
         for name in PROFILES:
             add_row(table, name, "built in", "default" if name == cfg.profile else "", key=name)
         for profile in state.profiles:
             add_row(table, profile.name, "yours", profile.status, key=f"user:{profile.name}")
-        if kept is not None and kept in table.rows:
+        if kept in table.rows:
             table.move_cursor(row=table.get_row_index(kept), animate=False)
+
+    def _cursor_key(self) -> str:
+        """The key of the row the cursor is on (`user:NAME` for one of yours); "" for an empty
+        table."""
+        table = self.query_one("#profiles", DataTable)
+        if not table.row_count:
+            return ""
+        return table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value or ""
 
     @on(Button.Pressed, "#set-profile")
     def _set_profile(self) -> None:
@@ -99,12 +103,7 @@ class ProfilesPane(Pane):
         PROMPT_PROFILE_OVERRIDES). A file of yours that is not used (shadowed, an
         invalid name, an override without its file) names nothing to pick, so it, like an
         empty table, gives the current default."""
-        table = self.query_one("#profiles", DataTable)
-        key = (
-            table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value or ""
-            if table.row_count
-            else ""
-        )
+        key = self._cursor_key()
         if key in PROFILES:
             return key
         used = {p.name for p in state.profiles if p.status in (ADDED, OVERRIDES)}
@@ -116,10 +115,9 @@ class ProfilesPane(Pane):
             self.save_setting("PROMPT_PROFILE", values["profile"])
 
     def selected(self) -> Path | None:
-        table = self.query_one("#profiles", DataTable)
-        if self.state is None or not table.row_count:
+        if self.state is None:
             return None
-        key = table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value or ""
+        key = self._cursor_key()
         name = key.removeprefix("user:")
         found = [p.path for p in self.state.profiles if key.startswith("user:") and p.name == name]
         return found[0] if found else None

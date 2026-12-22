@@ -38,9 +38,8 @@ CHECK_AGAIN = "r: check again"
 HOW_TO_UPDATE = "a: how to update"
 _RANK = {OK: 0, WARN: 1, FAIL: 2}
 
-# Tab id -> its label; the digit in each label is its key (app.TABS adds each pane's module
-# and class, imported when its tab first opens). Short enough for 70 columns (#394): the tab
-# `diagnostics` shows as Checks.
+# Tab id -> its label; the digit in each label is its key. Short enough for 70 columns (#394):
+# the tab `diagnostics` shows as Checks.
 TAB_LABELS = {
     "home": "1 Home",
     "settings": "2 Settings",

@@ -838,8 +838,8 @@ def _history_problem(health: Health) -> str:
         problems.append("tracking incomplete: not writable; check the data folder's permissions")
     elif health.tracking_incomplete and not health.lost_writes:
         problems.append(
-            "tracking incomplete: history.lost, history.spool or the history.lost.*.drop "
-            "files in the data folder cannot be read"
+            "tracking incomplete: a history.lost* or history.spool* file in the data folder "
+            "cannot be read"
         )
     if health.lost_writes:
         problems.append(
@@ -850,7 +850,7 @@ def _history_problem(health: Health) -> str:
         )
     if health.spooled:
         problems.append(
-            f"{health.spooled} record(s) waiting in history.spool: run `promptmend stats` "
+            f"{health.spooled} record(s) waiting in history.spool.* files: run `promptmend stats` "
             "to store them, or `promptmend history reset` if the database is corrupt"
         )
     return "; ".join(problems)
@@ -861,7 +861,7 @@ def _history_checks(settings: config.Settings) -> tuple[Check, Check]:
 
     store = HistoryStore.from_settings(settings)
     if settings.history:
-        # Stores the records a write that missed its time budget left in the spool.
+        # Stores the records that wait because their write missed its time budget.
         store.replay()
     health = store.health()
     data = {"enabled": settings.history, **vars(health)}
