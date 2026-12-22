@@ -412,20 +412,8 @@ they are a minute old. Only a
 disk the operating system itself stalls (a hung network drive) can hold a write up longer.
 
 Costs are kept only as the provider reported them; an unknown cost is shown as unknown, never
-as 0. For an estimate where a provider reports no cost (Anthropic, OpenAI), create `prices.toml` in the
-[config folder](configuration.md#files-and-folders) with your prices per million tokens:
-
-```toml
-version = "2026-10-01"
-unit = "USD"
-[models."claude-sonnet-5-5"]
-input_uncached = 2.00
-cache_read = 0.10
-cache_write = 2.50
-output = 10.00
-```
-
-An estimate is stored with the table's `version` and always shown apart from reported costs.
+as 0. Anthropic and OpenAI report no cost, so theirs is unknown. Estimates that 0.27.0 and
+earlier recorded (from a `prices.toml` you wrote) are kept, and shown apart from reported costs.
 
 ## Update check
 

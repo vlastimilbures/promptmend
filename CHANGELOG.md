@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows
 ## Unreleased
 
 ### Added
+- A reply that does not follow the profile's template, such as a refusal, now ends with
+  `[promptmend: the reply does not follow the template; check it before use]` (#478). Its text
+  is kept, the clipboard copy leaves the note out, and the exit code stays 0. `general` has no
+  template, so it never gets the note.
 - `PROMPT_LOCAL_PROFILE` (#404), default `general`: the profile of an Ollama or LM Studio
   call that names no `--profile`, so the local triggers no longer have `general` fixed in
   their command line and `promptmend config set PROMPT_LOCAL_PROFILE default` gives them the
@@ -351,6 +355,10 @@ All notable changes to this project are documented here. The format follows
   the per-trigger details are gone until then. The `keys` check no longer names a key that
   file's triggers need, the `pro_provider` check no longer warns about its `-ip-`'s OpenRouter
   pin, and Home and the Triggers tab show the triggers as the current release ships them.
+- Cost estimates from a hand-written `prices.toml` (#481). A run whose provider reports no cost
+  (Anthropic, OpenAI) now always has an unknown cost; costs OpenRouter reports are recorded as
+  before, and estimates already in the history are still shown and exported. A leftover
+  `prices.toml` is ignored: you can delete it.
 
 ### Fixed
 - Ollama no longer drops the start of a long prompt (the instructions) without a word (#476).
