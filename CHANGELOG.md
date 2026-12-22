@@ -347,6 +347,12 @@ All notable changes to this project are documented here. The format follows
   pin, and Home and the Triggers tab show the triggers as the current release ships them.
 
 ### Fixed
+- The data-protection gate finds more secrets (#474): GitHub's new installation tokens
+  (`ghs_…_eyJ…`), Google `AQ.…` keys, the other GitLab and Slack token types, tokens of 15 more
+  services (such as Atlassian, Google OAuth, HashiCorp Vault, Shopify and Stripe webhooks) and
+  Slack and Discord webhook URLs, reported as the new finding `service_token`. It also reads a
+  password written as `**Password:** …`, `<password>…</password>`, `DB_PASS=…` or in JSON
+  escaped inside a string.
 - Installing or upgrading no longer pulls in Typer 0.29 and Pydantic. Typer 0.29 loads
   Pydantic on every trigger, which makes each one start slower, and it changes the help
   text. Typer is held below 0.29 (#453).

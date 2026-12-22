@@ -33,13 +33,26 @@ _KEY_WORDS = (
     r"[_-]?key(?:[_-]?base)?|client[_-]?secret|secret|api[_-]?key"
     r"|(?:auth|access|refresh)[_-]?token|token)"
 )
+# Plus DB_PASS, db_pass, PASS=. A bare "PASS:" is a test result ("--- PASS: TestLogin2").
+_PW_NAMES = rf"(?:{_PW_WORDS}|(?<=_)pass|(?-i:PASS)(?=\s{{0,32}}=))"
 # name: value, name = "value", "name": "value", 'name' => 'value' (PHP), name := "value" (Go),
-# define('NAME', 'value'), environ["NAME"] = "value". A comma counts only after a quote.
-_ASSIGN = r"(?:[\"']\]?\s{0,32}(?:=>|:=|[:=,])|\]?\s{0,32}(?:=>|:=|[:=]))\s{0,32}[\"']?"
+# define('NAME', 'value'), environ["NAME"] = "value", {\"name\":\"value\"} (JSON in a string),
+# **name:** value and **name**: value (Markdown). A comma counts only after a quote.
+_QUOTE = r"\\{0,3}[\"']"
+_BOLD = r"(?:\*\*|__)?"
+_ASSIGN = (
+    rf"(?:{_QUOTE}\]?\s{{0,32}}(?:=>|:=|[:=,])|\]?{_BOLD}\s{{0,32}}(?:=>|:=|[:=]){_BOLD})"
+    rf"\s{{0,32}}(?:{_QUOTE})?"
+)
 # The value must contain a digit, so prose such as "token: explanation" does not trip it.
 _WITH_DIGIT = r"(?=[^\s\"']{0,256}\d)"
 # A key or token also contains a letter, unlike a count or an ID (maxToken: 16384000).
 _WITH_LETTER = r"(?=[^\s\"']{0,256}[A-Za-z])"
+# <name>value</name>: the value ends at the closing tag, so its digit and letter are looked for
+# before the next "<".
+_ELEMENT_DIGIT = r"(?=[^\s<]{0,256}\d)"
+_ELEMENT_LETTER = r"(?=[^\s<]{0,256}[A-Za-z])"
+_ELEMENT_END = r"(?:</|[^\s<])"
 # A password in prose is not a description of one ("is base64-encoded", "is 6-digit").
 _NOT_A_DESCRIPTION = r"(?![^\s\"']{0,64}-[a-z]{3,20}\b)"
 
@@ -128,17 +141,63 @@ _RULES: tuple[_Rule, ...] = (
     _Rule(
         "github_token",
         "an access token (GitHub)",
-        re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22})"),
+        # The second form is an installation token that holds a JWT: ghs_<app id>_eyJ....
+        re.compile(
+            r"\b(?:gh[pousr]_[A-Za-z0-9]{36}|ghs_[A-Za-z0-9._-]{36}|github_pat_[A-Za-z0-9_]{22})"
+        ),
     ),
-    _Rule("gitlab_token", "an access token (GitLab)", re.compile(r"\bglpat-[A-Za-z0-9_-]{20}")),
+    # Every prefix GitLab documents: personal, deploy, runner, CI job, trigger, feed, mail, ...
+    _Rule(
+        "gitlab_token",
+        "an access token (GitLab)",
+        re.compile(
+            r"\bgl(?:pat|oas|dt|rt|rtr|cbt|jsrt|ptt|ft|imt|agent|wt|soat|ffct|hcat)"
+            r"-[A-Za-z0-9_-]{20}"
+        ),
+    ),
     _Rule(
         "huggingface_token", "an access token (Hugging Face)", re.compile(r"\bhf_[A-Za-z0-9]{34}")
     ),
-    _Rule("slack_token", "an access token (Slack)", re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10}")),
-    _Rule("google_api_key", "an API key (Google)", re.compile(r"\bAIza[0-9A-Za-z_-]{35}")),
+    # xapp-1-...: the digit tells an app token from a hyphenated name.
+    _Rule(
+        "slack_token",
+        "an access token (Slack)",
+        re.compile(r"\bx(?:ox[abeprs]|wfp|app-\d)-[A-Za-z0-9-]{10}"),
+    ),
+    _Rule(
+        "google_api_key",
+        "an API key (Google)",
+        re.compile(r"\b(?:AIza[0-9A-Za-z_-]{35}|AQ\.[0-9A-Za-z_-]{30})"),
+    ),
     _Rule("xai_key", "an API key (xAI)", re.compile(r"\bxai-[A-Za-z0-9]{20}")),
     # AKIA: long-term keys; ASIA: temporary (STS) keys.
     _Rule("aws_access_key", "an access key (AWS)", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
+    # Services with a distinctive prefix and no rule of their own.
+    _Rule(
+        "service_token",
+        "a service's token or webhook URL",
+        re.compile(
+            r"\b(?:GOCSPX-[A-Za-z0-9_-]{20}"  # Google OAuth client secret
+            r"|ya29\.[A-Za-z0-9._-]{20}"  # Google OAuth access token
+            r"|hv[bsr]\.[A-Za-z0-9_-]{24}"  # HashiCorp Vault
+            r"|whsec_[A-Za-z0-9+/]{24}"  # Stripe webhook signing secret
+            r"|shp(?:at|ca|pa|rt|ss)_[A-Za-z0-9]{32}"  # Shopify
+            r"|ATATT3[A-Za-z0-9_=-]{20}"  # Atlassian
+            r"|do[opr]_v1_[0-9a-f]{64}"  # DigitalOcean
+            r"|sntry[chmsu]_[A-Za-z0-9+/=_-]{43}"  # Sentry
+            r"|pypi-[A-Za-z0-9_-]{85}"
+            r"|ntn_[A-Za-z0-9]{40}"  # Notion
+            r"|lin_api_[A-Za-z0-9]{40}"  # Linear
+            # Doppler; a service token may name its config.
+            r"|dp\.(?:audit|ct|pt|sa|said|scim|st)\.(?:[a-z0-9_-]{2,35}\.)?[A-Za-z0-9]{40}"
+            r"|SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}"  # SendGrid
+            r"|dapi[0-9a-f]{32}"  # Databricks
+            r"|r8_[A-Za-z0-9]{37}"  # Replicate
+            r"|pplx-[A-Za-z0-9]{40}"  # Perplexity
+            r"|hooks\.slack\.com/(?:services|workflows|triggers)/[A-Za-z0-9/]{20}"
+            r"|discord(?:app)?\.com/api/(?:v\d{1,2}/)?webhooks/\d{17,20}/[A-Za-z0-9_-]{20})"
+        ),
+    ),
     # header.payload is enough: the header's run must end at its dot, so it is read whole
     # (possessive: no backtracking into it), and one longer than the bound counts as a match.
     # Past the dot, a payload that is base64url JSON too (eyJ + 7) shows it exists; the
@@ -175,8 +234,10 @@ _RULES: tuple[_Rule, ...] = (
         "a password or secret assigned to a name",
         re.compile(
             _NAME_START
-            + rf"(?:{_PW_WORDS}{_ASSIGN}{_NOT_A_DESCRIPTION}{_WITH_DIGIT}[^\s\"']{{6}}"
-            + rf"|{_KEY_WORDS}{_ASSIGN}{_WITH_DIGIT}{_WITH_LETTER}[^\s\"']{{8}})",
+            + rf"(?:{_PW_NAMES}(?:{_ASSIGN}{_NOT_A_DESCRIPTION}{_WITH_DIGIT}[^\s\"']{{6}}"
+            + rf"|>{_ELEMENT_DIGIT}[^\s<]{{6,256}}+{_ELEMENT_END})"
+            + rf"|{_KEY_WORDS}(?:{_ASSIGN}{_WITH_DIGIT}{_WITH_LETTER}[^\s\"']{{8}}"
+            + rf"|>{_ELEMENT_DIGIT}{_ELEMENT_LETTER}[^\s<]{{8,256}}+{_ELEMENT_END}))",
             re.IGNORECASE,
         ),
     ),

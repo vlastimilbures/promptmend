@@ -138,10 +138,14 @@ No code path builds a provider that can reach another machine without the gate.
   Express, Discover, JCB, Diners Club, UnionPay), so a millisecond timestamp or a long ID in a
   log is not taken for a card. Maestro is not in that list.
 - API keys (OpenRouter, Anthropic, OpenAI, Stripe, GitHub, GitLab, Hugging Face, Slack, Google,
-  xAI, npm, AWS including temporary `ASIA…` keys), Azure storage keys and SAS signatures, JWTs,
+  xAI, npm, AWS including temporary `ASIA…` keys), tokens of other services with a distinctive
+  prefix (Atlassian, Databricks, DigitalOcean, Doppler, Google OAuth, HashiCorp Vault, Linear,
+  Notion, Perplexity, PyPI, Replicate, SendGrid, Sentry, Shopify, Stripe webhooks), Slack and
+  Discord webhook URLs, Azure storage keys and SAS signatures, JWTs,
   bearer and `Basic` credentials, `curl -u user:password`, PEM/OpenSSH/PGP private keys and
   `user:password@` URLs.
-- Secrets assigned to a name: `DB_PASSWORD=…`, JSON `"client_secret": "…"`, camelCase
+- Secrets assigned to a name: `DB_PASSWORD=…`, `DB_PASS=…`, JSON `"client_secret": "…"` (also
+  escaped inside a string), Markdown `**Password:** …`, XML `<password>…</password>`, camelCase
   `clientSecret`/`dbPassword`, `PGPASSWORD`, `SECRET_KEY`, `PRIVATE_KEY`, `_authToken`, PHP
   `=>` and Go `:=` (the value must contain a digit), and passwords in prose (`the password is
   …`, `mật khẩu là …`).
