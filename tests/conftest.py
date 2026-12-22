@@ -336,7 +336,7 @@ def seed_history(monkeypatch: pytest.MonkeyPatch) -> SeedHistory:
     per-test usage history (or ``store``) and fails the test if it is dropped. Tests that only
     need rows use it instead of asserting record() directly: the write runs with a budget no
     runner exhausts (the real one, and even history_rows' 2 s, have dropped a write on a slow
-    Windows runner, #154), and a drop names the exception and the lost-write marker instead of
+    Windows runner, #154), and a drop names the exception and the history's files instead of
     a bare ``assert False``. The budget tests in test_history.py assert record() themselves."""
 
     def seed(
@@ -363,8 +363,8 @@ def seed_history(monkeypatch: pytest.MonkeyPatch) -> SeedHistory:
             patch.setattr(store, "_spool_or_mark", capture_spool)
             stored = store.record(operation, attempts)
         if not stored:
-            marker = store.lost_path.read_text("utf-8") if store.lost_path.is_file() else None
-            pytest.fail(f"history write dropped: {errors!r}; {store.lost_path.name}: {marker}")
+            files = sorted(path.name for path in store.path.parent.iterdir())
+            pytest.fail(f"history write dropped: {errors!r}; {files}")
         return store
 
     return seed

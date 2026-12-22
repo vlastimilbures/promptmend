@@ -394,22 +394,20 @@ never breaks a trigger and delays it by about 0.25 s at most (1 s once, for the 
 creates the file).
 
 A write that cannot finish in that time (a slow disk, antivirus or endpoint scanning, a
-locked, read-only or corrupt file) is kept in a small `history.spool` file next to the
-database, in the same [data folder](configuration.md#files-and-folders). It holds exactly the
-columns above, nothing else, and each record is checked again before it is stored. The next
-recorded run, `promptmend stats`, `promptmend history last`, `promptmend history export` and
-`promptmend doctor` move its records into the database. It holds at most 100 records; a record that does not fit (or a
-spool that cannot be written, or one still busy with another write when the time is up) is
-dropped, and a small `history.lost` file counts the dropped writes. A write dropped while that
-file is busy or cannot be written is counted in an empty `history.lost.<random>.<n>.drop`
-file of its own; doctor adds them up, and warns about them until 30 days after the last one. A data folder that takes no new file at all (a full
-disk, missing permissions) loses the count; doctor reports such a folder when it can see that
-it is not writable. `promptmend history reset` deletes the spool and these files too, and the
-`history.lost.<pid>.tmp` and `history.spool.<pid>.tmp` files a write killed halfway leaves
-behind, and the stale-lock claim and moved-aside locks a killed process left
-([Files and folders](configuration.md#files-and-folders)); `promptmend stats`, `history last`, `history export` and `doctor` delete those once
-they are a minute old. Only a
-disk the operating system itself stalls (a hung network drive) can hold a write up longer.
+locked, read-only or corrupt file) waits in a small file of its own next to the database,
+`history.spool.<id>.json`, in the same [data folder](configuration.md#files-and-folders). It
+holds exactly the columns above, nothing else, and the record is checked again before it is
+stored. Each later recorded run moves the waiting records it has time for into the database;
+`promptmend stats`, `promptmend history last`, `promptmend history export` and
+`promptmend doctor` move all of them. At most 200 wait: a record past that, or one whose file
+cannot be written, is dropped and counted in an empty `history.lost.<id>.<n>.drop` file. doctor
+adds these up, and warns about them until 30 days after the last one; past 1,000 such files the
+count stays as it is and only the time of the last loss is updated. A data folder that takes no
+new file at all (a full disk, missing permissions) loses the count; doctor reports such a
+folder when it can see that it is not writable. `promptmend history reset` deletes all these
+files too, with those of earlier releases ([Files and
+folders](configuration.md#files-and-folders)). Only a disk the operating system itself stalls (a
+hung network drive) can hold a write up longer.
 
 Costs are kept only as the provider reported them; an unknown cost is shown as unknown, never
 as 0. Anthropic and OpenAI report no cost, so theirs is unknown. Estimates that 0.27.0 and

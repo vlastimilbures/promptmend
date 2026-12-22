@@ -280,6 +280,7 @@ row when a change leaves something old working.
 | `OPENROUTER_PRO_PROVIDER`, the old name of `OPENROUTER_PRO_ENDPOINT` (#403) | as above | 0.28.0 | 0.30.0, not before 30 days after 0.28.0 |
 | `ANTHROPIC_EFFORT`, the old name of `ANTHROPIC_REASONING_EFFORT` (#403) | as above | 0.28.0 | 0.30.0, not before 30 days after 0.28.0 |
 | `ALLOW_CLOUD_OVERRIDE`, the old name of `PROMPT_GATE_OVERRIDE` (#403) | as above | 0.28.0 | 0.30.0, not before 30 days after 0.28.0 |
+| The usage history's `history.spool`, `history.lost` and `history.lost.lock*` files of 0.27.0 (#487) | `history_spool.py`: `SPOOL_NAME` alone in `_SPOOL_FILE`, the rename in `_replayable()`, `_OLD_LOCK`; `history.py`: `spool_path`, `lost_path`, `_read_lost()` | 0.28.0 | 0.30.0, not before 30 days after 0.28.0 |
 | `doctor --json` keys that are always empty: `folders.legacy`, `folders.conflicts` (#275) and `match_files.legacy` (#246) | `doctor._folders_check()`, `doctor._match_check()` | 0.26.0 and 0.25.0 | `schema_version` 2 |
 
 To remove the four renamed settings' aliases (#403): empty `config.ALIASES`. The alias
@@ -530,7 +531,7 @@ promptmend/
 │   ├── sanitize.py               clean(): strips control and invisible characters
 │   ├── tls.py                    verify(): https certificates against the OS trust store
 │   ├── history.py                local usage history (SQLite, metadata only, fail-open)
-│   ├── history_spool.py          the usage history's spool, drop files, sidecar lock, temp sweep
+│   ├── history_spool.py          the usage history's waiting files, drop files, temp sweep
 │   ├── recorder.py               records each improve/persona run in the usage history
 │   ├── prompt_builder.py         loads built-in and user profiles, fills in the persona rule
 │   ├── assets.py                 the packaged Espanso match files (importlib.resources)
