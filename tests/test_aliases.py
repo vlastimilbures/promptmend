@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+from conftest import LAUNCHER, FakeRunner
 from typer.testing import CliRunner, Result
 
 from promptmend import config, config_files, config_store, doctor, paths
@@ -498,8 +499,6 @@ def test_config_validate_still_fails_on_a_problem(layers: Layers) -> None:
 # doctor: the config check warns of an old name (never fails), its JSON keeps its shape, and
 # the exit code is what it would be without the old name.
 def test_doctor_warns_of_an_old_name(layers: Layers, monkeypatch: pytest.MonkeyPatch) -> None:
-    from test_commands import LAUNCHER, FakeRunner
-
     from promptmend import deploy
 
     monkeypatch.setattr(deploy, "run_command", FakeRunner())
@@ -626,8 +625,6 @@ def test_a_merged_new_name_in_the_env_file_drops_the_old_one(layers: Layers) -> 
 # command a CI job runs every time says nothing about it on stderr (L2). A real problem is
 # still reported everywhere.
 def test_only_the_settings_commands_warn_of_an_old_name(layers: Layers) -> None:
-    from test_commands import LAUNCHER, FakeRunner
-
     from promptmend import deploy
 
     layers.set("environ", "ALLOW_CLOUD_OVERRIDE", "false")
