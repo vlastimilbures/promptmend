@@ -4,8 +4,7 @@ config services (config_store.py) build on.
 
 This module is on the trigger path (ConfigLayers.resolve reads both files), so it stays
 light: tomllib is imported only when a file exists, the writer (tomli_w), tempfile and
-subprocess only when something is written, and hashlib (OpenSSL's libcrypto, a native module
-on Windows) only when a digest is computed.
+subprocess only when something is written.
 """
 
 from __future__ import annotations
@@ -58,12 +57,6 @@ def _position(exc: Exception) -> str:
     return f" ({found.group(1)})" if found else ""
 
 
-def digest(data: bytes) -> str:
-    import hashlib  # only the management commands compute a digest
-
-    return hashlib.sha256(data).hexdigest()
-
-
 def is_file(path: Path) -> bool:
     """``path`` is a regular file; False, never an error, when it is missing, a directory, or
     cannot be checked (its folder is a file, or unreadable)."""
@@ -75,11 +68,11 @@ def lexists(path: Path) -> bool:
     return os.path.lexists(path)
 
 
-def load_toml(path: Path) -> tuple[dict[str, Any], str] | None:
-    """The parsed table of a TOML file and the sha256 of its bytes, or None when there is no
-    such file. A folder at ``path``, or a parent that is a file or cannot be read, counts as
-    no file, so an odd config dir never switches saved mode on. Raises ConfigFileError when a
-    regular file exists but cannot be read or parsed."""
+def load_toml(path: Path) -> tuple[dict[str, Any], bytes] | None:
+    """The parsed table of a TOML file and its bytes, or None when there is no such file. A
+    folder at ``path``, or a parent that is a file or cannot be read, counts as no file, so an
+    odd config dir never switches saved mode on. Raises ConfigFileError when a regular file
+    exists but cannot be read or parsed."""
     try:
         data = path.read_bytes()
     except OSError:
@@ -95,7 +88,7 @@ def load_toml(path: Path) -> tuple[dict[str, Any], str] | None:
         raise ConfigFileError(f"{path.name} is not UTF-8 text") from None
     except tomllib.TOMLDecodeError as exc:
         raise ConfigFileError(f"{path.name} is not valid TOML{_position(exc)}") from None
-    return table, digest(data)
+    return table, data
 
 
 def scalar_text(value: object) -> str | None:
@@ -195,8 +188,8 @@ class FileSecretStore:
     def read(self) -> dict[str, str]:
         return self._load()[0]
 
-    def _load(self) -> tuple[dict[str, str], str | None]:
-        """The keys and the sha256 of the file's bytes (None with no file)."""
+    def _load(self) -> tuple[dict[str, str], bytes | None]:
+        """The keys and the file's bytes (None with no file)."""
         try:
             loaded = load_toml(self.path)
         except ConfigFileError as exc:
@@ -239,8 +232,8 @@ class FileSecretStore:
             return f"could not check the secrets file's access list; {fix}"
         return f"the secrets file's access list or owner is not private to your account; {fix}"
 
-    def _write(self, values: Mapping[str, str], read: str | None, what: str) -> None:
-        """Replace the file with ``values``, unless it changed since the read whose digest is
+    def _write(self, values: Mapping[str, str], read: bytes | None, what: str) -> None:
+        """Replace the file with ``values``, unless it changed since the read that gave
         ``read`` (StaleSecretsError): two saves at the same moment would otherwise each write
         the file they read, and the first one's key would be lost without a word. Checked
         again right before the os.replace, which is the only window left."""

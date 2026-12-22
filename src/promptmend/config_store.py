@@ -7,7 +7,6 @@ settings and files but never repeat a secret.
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -39,12 +38,8 @@ class StaleEditError(ConfigStoreError):
         super().__init__(f"{path.name} changed since it was read ({what}); read it again")
 
 
-def _env(environ: Mapping[str, str] | None) -> Mapping[str, str]:
-    return os.environ if environ is None else environ
-
-
-def config_dir(environ: Mapping[str, str] | None = None) -> Path:
-    return paths.user_config_dir(_env(environ))
+def config_dir() -> Path:
+    return paths.user_config_dir()
 
 
 # --- config.toml --------------------------------------------------------------------------
@@ -52,12 +47,12 @@ def config_dir(environ: Mapping[str, str] | None = None) -> Path:
 
 @dataclass(frozen=True)
 class SavedSettings:
-    """config.toml as read: its table and the sha256 of its bytes (None when it does not
-    exist), which save_settings() checks to refuse a write over an edit made since."""
+    """config.toml as read: its table and its bytes (None when it does not exist), which
+    save_settings() compares to refuse a write over an edit made since."""
 
     path: Path
     table: Mapping[str, Any] = field(repr=False)
-    digest: str | None
+    data: bytes | None = field(repr=False)
 
     @property
     def version(self) -> int | None:
@@ -79,11 +74,10 @@ class SavedSettings:
         return {k: v for k, v in texts.items() if v is not None}
 
 
-def read_settings(environ: Mapping[str, str] | None = None) -> SavedSettings:
+def read_settings() -> SavedSettings:
     """Read config.toml (an empty snapshot when it does not exist). Raises ConfigFileError
     when it exists but cannot be read or parsed."""
-    path = paths.settings_file(_env(environ))
-    return _snapshot(path)
+    return _snapshot(paths.settings_file())
 
 
 def _snapshot(path: Path) -> SavedSettings:
@@ -184,7 +178,7 @@ def save_settings(snapshot: SavedSettings, changes: Mapping[str, str | None]) ->
         advice = "; ".join(config.secret_in_settings_file(k, snapshot.path.name) for k in held)
         raise ConfigStoreError(f"{advice}; until then nothing is saved in {snapshot.path.name}")
     current = _snapshot(snapshot.path)
-    if current.digest != snapshot.digest:
+    if current.data != snapshot.data:
         raise StaleEditError(snapshot.path, _changed_keys(snapshot.table, current.table))
 
     table = {VERSION_KEY: CONFIG_VERSION}
@@ -215,20 +209,20 @@ def secret_name(name: str) -> str:
     return name
 
 
-def save_secret(name: str, value: str, environ: Mapping[str, str] | None = None) -> None:
+def save_secret(name: str, value: str) -> None:
     """Save an API key in the secrets file (never config.toml). Raises SecretStoreError when
     the store fails; nothing is then written anywhere else."""
     cleaned = value.strip()
     if not cleaned or any(c.isspace() or not c.isprintable() for c in cleaned):
         raise ValueError(f"{secret_name(name)} must be one line of visible characters")
-    config_files.secret_store(config_dir(environ)).set(secret_name(name), cleaned)
+    config_files.secret_store(config_dir()).set(secret_name(name), cleaned)
 
 
-def delete_secret(name: str, environ: Mapping[str, str] | None = None) -> None:
-    config_files.secret_store(config_dir(environ)).delete(secret_name(name))
+def delete_secret(name: str) -> None:
+    config_files.secret_store(config_dir()).delete(secret_name(name))
 
 
-def saved_secret_names(environ: Mapping[str, str] | None = None) -> tuple[str, ...]:
+def saved_secret_names() -> tuple[str, ...]:
     """Which secrets the store holds; their values are never returned."""
-    saved = config_files.secret_store(config_dir(environ)).read()
+    saved = config_files.secret_store(config_dir()).read()
     return tuple(name for name in secret_names() if saved.get(name))
