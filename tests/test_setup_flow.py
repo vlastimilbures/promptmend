@@ -65,19 +65,7 @@ def test_history_off_advice_follows_the_mode(monkeypatch: pytest.MonkeyPatch) ->
 def test_storage_in_legacy_mode() -> None:
     where = setup_flow.storage()
     assert where.legacy is not None
-    assert where.unread is None
     assert not where.writable
-
-
-def test_storage_names_an_unread_dotenv(
-    saved: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    old = tmp_path / "old" / ".env"
-    monkeypatch.setattr(paths, "unread_env_files", lambda: [old])
-    where = setup_flow.storage()
-    assert where.writable
-    assert where.unread is not None
-    assert where.unread.startswith(f"{old} is no longer read")
 
 
 def test_save_choice_saves_and_unsets_a_default(saved: Path) -> None:

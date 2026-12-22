@@ -359,6 +359,11 @@ All notable changes to this project are documented here. The format follows
   (Anthropic, OpenAI) now always has an unknown cost; costs OpenRouter reports are recorded as
   before, and estimates already in the history are still shown and exported. A leftover
   `prices.toml` is ignored: you can delete it.
+- The note about a leftover `.env` from 0.25.0 or earlier (#484), in the config folder or an
+  editable install's checkout, that the management commands and the interface showed. The file
+  is still not read, and now nothing says so. To take its settings over, save each one with
+  `promptmend config set NAME VALUE`, and each API key with `promptmend secrets set NAME`; or
+  set `PROMPTMEND_ENV` to its path to keep using it.
 
 ### Fixed
 - Ollama no longer drops the start of a long prompt (the instructions) without a word (#476).

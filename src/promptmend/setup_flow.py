@@ -25,7 +25,6 @@ from . import (
     config_files,
     config_store,
     deploy,
-    paths,
     settings_service,
     setup_guide,
 )
@@ -43,12 +42,9 @@ DEFAULTS = {f.metadata["env"]: f.metadata["default"] for f in setting_fields()}
 @dataclass(frozen=True)
 class Storage:
     """Where setup may save: ``legacy`` is the .env PROMPTMEND_ENV names (then neither
-    config.toml nor the secrets file is read, so nothing is saved), and ``unread`` setup's
-    note on a .env this release does not read (paths.unread_env_files()), looked for only
-    outside legacy mode."""
+    config.toml nor the secrets file is read, so nothing is saved), or None."""
 
     legacy: str | None
-    unread: str | None
 
     @property
     def writable(self) -> bool:
@@ -56,10 +52,7 @@ class Storage:
 
 
 def storage() -> Storage:
-    legacy = settings_service.legacy_env()
-    if legacy:
-        return Storage(legacy, None)
-    return Storage(None, setup_guide.unread_env_note(paths.unread_env_files()))
+    return Storage(settings_service.legacy_env())
 
 
 # --- The choices: cloud or local, profile, output (and the deprecated --provider) ---------

@@ -191,6 +191,9 @@ def _running_daemons(system: System) -> list[Path]:
 
 
 def _candidates(system: System) -> Iterator[Path]:
+    """Where espansod.exe may be, best first: the running one (the right install when a
+    portable and an installed Espanso coexist), then PATH (`espanso.cmd` sits next to
+    `espansod.exe`), the per-user install folder, the uninstall registry entry."""
     yield from _running_daemons(system)
     for name in ("espansod", "espanso"):
         hit = system.which(name)
@@ -205,13 +208,6 @@ def _candidates(system: System) -> Iterator[Path]:
     except Exception:
         return
     yield from (location / DAEMON for location in locations)
-
-
-def daemon_candidates(system: System) -> list[Path]:
-    """Where espansod.exe may be, best first: the running one (the right install when a
-    portable and an installed Espanso coexist), then PATH (`espanso.cmd` sits next to
-    `espansod.exe`), the per-user install folder, the uninstall registry entry."""
-    return list(_candidates(system))
 
 
 def find_daemon(system: System) -> Path | None:

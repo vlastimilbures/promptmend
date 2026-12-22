@@ -47,15 +47,12 @@ class _Steps:
 def _settings_writable(steps: _Steps) -> bool:
     """Whether setup may write config.toml and the secrets file: not in legacy mode, where
     neither is read."""
-    where = setup_flow.storage()
-    if not where.writable:
+    if not setup_flow.storage().writable:
         steps.later(
             f"{paths.ENV_FILE_VAR} is set, so settings and keys stay in that file; setup "
             "does not write config.toml or the secrets file"
         )
         return False
-    if where.unread:
-        typer.echo(f"  {where.unread}")
     return True
 
 

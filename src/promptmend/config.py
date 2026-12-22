@@ -31,13 +31,7 @@ from .parsers import (
     _retention_days,
     _temperature,
 )
-from .paths import (
-    ENV_FILE_VAR,
-    env_file_override,
-    settings_file,
-    unread_env_files,
-    user_config_dir,
-)
+from .paths import env_file_override, settings_file, user_config_dir
 from .providers.registry import PROVIDERS
 from .redaction import compile_extra, safe_repr, set_user_patterns
 
@@ -746,8 +740,7 @@ class ConfigLayers:
 
         The saved settings are the .env named by PROMPTMEND_ENV (legacy mode: that file alone,
         no config.toml or secrets file), else config.toml in the user config dir. No other
-        .env is ever read: repair mode reports one left in the user config dir. The
-        secrets file (secrets.toml) is read outside legacy mode.
+        .env is ever read. The secrets file (secrets.toml) is read outside legacy mode.
 
         Only env_names() keys are taken from either source, and the old names in ALIASES, each
         read as its new name's value in that layer (the new name wins there): any other key
@@ -756,8 +749,8 @@ class ConfigLayers:
         mode (``improve``, ``persona``) raises the first problem as a ValueError. Repair mode
         records each as a Finding instead and falls back to the next lower layer, so
         management commands still run on a broken config. Repair mode also notes what strict
-        mode skips silently: a .env that exists but cannot be read, a line without `=` (by
-        number, never its text), and the unread .env.
+        mode skips silently: a .env that exists but cannot be read, and a line without `=`
+        (by number, never its text).
 
         With ``only`` (a setting name), strict mode raises only the problems that can change
         that setting: an unreadable settings file, or its own value. Another setting's bad
@@ -819,12 +812,6 @@ class ConfigLayers:
                 table_layer, present = saved
                 where = f"in {config_files.SETTINGS_FILE}"
                 layers.append(unaliased(table_layer, where, present))
-            for unread in [] if strict else unread_env_files(environ):
-                note(
-                    f"file:{unread}",
-                    ".env is no longer read: save its settings with `promptmend setup`, then "
-                    f"remove it; or set {ENV_FILE_VAR} to it",
-                )
             if secrets := _secrets_layer(user_config_dir(environ), strict, fail_secrets, note):
                 layers.append(secrets)
         elif (pairs := _read_env_file(path := Path(named).expanduser(), note, fail)) is not None:

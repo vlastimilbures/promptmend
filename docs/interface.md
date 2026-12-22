@@ -53,7 +53,7 @@ time.
 
 | Step | What you do |
 |------|-------------|
-| Welcome | Read what setup does and what the usage history keeps, and which `.env` it no longer reads, if one is left |
+| Welcome | Read what setup does and what the usage history keeps |
 | Cloud or local | Say which triggers you will use: cloud (`-i-`, `-iok-`, `-ip-`, `-if-` on OpenRouter), local (`-il-` on Ollama, `-ilm-` on LM Studio) or both. Each choice names the providers its triggers run on with your settings (an Ollama on another computer counts as cloud). Local saves `PROMPT_LOCAL_ONLY=true`, so the cloud triggers paste a refusal instead of sending the draft; the step names them before you press Next. Cloud or both remove `PROMPT_LOCAL_ONLY` again |
 | API keys | Paste each key the triggers need (hidden); the step names the triggers each key is for, and after local says that none is needed |
 | Profile | Pick the profile; each line says how it rewrites. After cloud or both it sets `PROMPT_PROFILE`, for the cloud triggers; after local it sets `PROMPT_LOCAL_PROFILE` (preselected: its current value, `general` by default), which `-il-` and `-ilm-` follow. The step names the triggers it is for. An empty `PROMPT_LOCAL_PROFILE` (it follows `PROMPT_PROFILE`) stays empty when you keep the profile it gives |

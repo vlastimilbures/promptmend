@@ -1,33 +1,22 @@
-"""Build the frozen Windows zip (#185) and time a trigger through it.
+"""Build the frozen Windows zip (#185).
 
     uv sync --locked --group build
     uv run python scripts/build_windows.py build            # dist/promptmend-<v>-windows-x64.zip
-    uv run python scripts/build_windows.py time <promptmend.exe>
 
 `build` runs PyInstaller with packaging/windows/promptmend.spec (onedir: `promptmend.exe`
 next to its `_internal` folder) and zips that folder as `promptmend\\promptmend.exe` and
 `promptmend\\_internal\\...`, entries sorted with a fixed date, so the zip depends only on
 what PyInstaller built. The zip is named for the pyproject version.
-
-`time` runs the `-i-` trigger's real args (the draft as an argument) with the given launcher
-against the setup check's local stub, a cold first run and then warm ones, and prints the
-times; on GitHub Actions it also writes them to the job summary. It calls no real provider.
-The timing itself lives in promptmend.smoke, which `promptmend doctor --timing` uses too;
-the default number of warm runs is that command's (promptmend.timing.WARM_RUNS).
 """
 
 from __future__ import annotations
 
 import argparse
-import os
 import subprocess
 import sys
 import tomllib
 import zipfile
 from pathlib import Path
-
-from promptmend.smoke import summary, time_trigger
-from promptmend.timing import WARM_RUNS
 
 REPO = Path(__file__).resolve().parents[1]
 SPEC = REPO / "packaging" / "windows" / "promptmend.spec"
@@ -124,20 +113,9 @@ def build(
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("build")
-    timing = sub.add_parser("time")
-    timing.add_argument("launcher", nargs="+")
-    timing.add_argument("--runs", type=int, default=WARM_RUNS)
-    args = parser.parse_args(argv)
-    if args.command == "build":
-        print(build())
-        return
-    text = summary(time_trigger(args.launcher, max(args.runs, 1)), " ".join(args.launcher))
-    print(text)
-    if target := os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(target, "a", encoding="utf-8") as handle:
-            handle.write(text)
+    parser.add_argument("command", choices=["build"])
+    parser.parse_args(argv)
+    print(build())
 
 
 if __name__ == "__main__":

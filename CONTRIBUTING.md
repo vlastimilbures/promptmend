@@ -271,7 +271,6 @@ row when a change leaves something old working.
 
 | Path | Code | Unnecessary since | Earliest removal |
 |------|------|-------------------|------------------|
-| The note about a `.env` that earlier releases read (#275) | `paths.unread_env_files()`, read by `ConfigLayers.resolve()` (repair mode) and setup | 0.26.0 (2026-11-16) | The first release from 0.28.0 on that is out on or after 2026-12-16 |
 | A list setting saved in `config.toml` as an array (#231) | `config.saved_text()` | 0.27.0 (2026-11-17) | 0.29.0, not before 2026-12-17 |
 | doctor's "from an older release" wording for a deployed `-ip-` that still names `--provider openrouter` (#278) | The `openrouter` branch of `doctor.stale_pro_message()` only; `stale_pro_pins()` is a live check (any deployed `-ip-` pin that differs from `PROMPT_PRO_PROVIDER`, an edit of yours included) and stays | 0.27.0 (2026-11-17) | 0.29.0, not before 2026-12-17 |
 | `setup --plain`, the old name of `--non-interactive` (#405) | `commands/setup.py` | 0.28.0 | 0.30.0, not before 30 days after 0.28.0 |
@@ -554,7 +553,7 @@ promptmend/
 │   ├── install_windows.ps1       the same for Windows
 │   ├── install.ps1               Windows user installer (the exe, or uv), a Release asset (#186)
 │   ├── render_installer.py       release: install.ps1 with the version and zip hash filled in
-│   ├── build_windows.py          release: the frozen Windows zip (PyInstaller), trigger timing
+│   ├── build_windows.py          release: the frozen Windows zip (PyInstaller)
 │   ├── check_tool_lock.py        the tool venv's packages match uv.lock (#34)
 │   ├── update_match_history.py   regenerate match_history.py from the release tags
 │   ├── wordings.py               the fixed wordings, parsed from prompts/default.md (#283)

@@ -325,19 +325,6 @@ def test_headless_smoke_step_agrees_with_the_wizard(
         assert "  local: not run: no trigger stays on this computer" in shown.out
 
 
-# A .env in the user config folder is no longer read (#275), so saving config.toml cannot
-# orphan it: `config set` saves, and `config validate` reports the unread file.
-def test_config_set_saves_beside_an_unread_dotenv(saved: Path) -> None:
-    env = _dotenv(saved)
-    result = _run("config", "set", "PROMPT_TIMEOUT_SECONDS", "10")
-    assert result.exit_code == 0, result.output
-    assert "PROMPT_TIMEOUT_SECONDS = 10" in (saved / "config.toml").read_text("utf-8")
-    result = _run("config", "validate")
-    assert result.exit_code == common.PROBLEMS
-    assert f"{env}: .env is no longer read" in result.stdout
-    assert KEY not in result.output
-
-
 def test_config_validate(monkeypatch: pytest.MonkeyPatch) -> None:
     assert _run("config", "validate").exit_code == 0
     monkeypatch.setenv("PROMPT_LOCAL_ONLY", "maybe")
@@ -609,13 +596,6 @@ def test_config_unset_clears_two_secrets_one_at_a_time(saved: Path) -> None:
     assert config_store.read_settings().table == {"config_version": 1, "OLLAMA_MODEL": "m"}
     assert _run("config", "set", "OLLAMA_MODEL", "n").exit_code == 0
     assert not any(KEY in out or other in out for out in outputs)
-
-
-def _dotenv(saved: Path) -> Path:
-    saved.mkdir(parents=True, exist_ok=True)
-    env = saved / ".env"
-    env.write_text(f"PROMPT_PROFILE=general\nOPENROUTER_API_KEY={KEY}\n", "utf-8")
-    return env
 
 
 # --- secrets ------------------------------------------------------------------------------
@@ -1904,21 +1884,6 @@ def test_setup_smoke_failure_exits_1(
     result = _setup(espanso, "--non-interactive")
     assert result.exit_code == 1
     assert "smoke test failed" in result.stderr
-
-
-# --plain is --non-interactive (#244). A .env setup no longer reads is named, never changed.
-def test_setup_names_an_unread_dotenv(
-    saved: Path, espanso: Path, fake_run: FakeRunner, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(smoke, "run", lambda p: smoke.SmokeResult(True, smoke.REPLY, 1, "ok"))
-    env = _dotenv(saved)
-    before = env.read_bytes()
-    result = _setup(espanso, "--plain", "--provider", "ollama", "--profile", "general")
-    assert result.exit_code == 0, result.output
-    assert f"{env} is no longer read" in result.stdout
-    assert 'PROMPT_PROFILE = "general"' in (saved / "config.toml").read_text("utf-8")
-    assert env.read_bytes() == before
-    assert KEY not in result.output
 
 
 # --plain is hidden since #405 and still accepted: the same run as --non-interactive.

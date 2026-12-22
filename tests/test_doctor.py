@@ -269,18 +269,14 @@ def test_config_modes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     env = paths.user_config_dir() / ".env"
     env.parent.mkdir(parents=True)
     env.write_text("PROMPT_PROFILE=general\n", "utf-8")
-    # A .env no release reads any more (#275) is a finding, with config.toml or without.
-    check = _config()
-    assert (check.data["mode"], check.status) == ("defaults", "warn")
-    assert check.data["findings"][0]["source"] == f"file:{env}"
-    assert "no longer read" in check.data["findings"][0]["message"]
-    # Each finding says whether it is only a warning (an old setting name, #403): this one is not.
-    assert check.data["findings"][0]["warning"] is False
-    paths.settings_file().write_text("config_version = 1\n", "utf-8")
+    # A .env that PROMPTMEND_ENV does not name is ignored without a finding.
+    assert (_config().data["mode"], _config().status) == ("defaults", "ok")
+    paths.settings_file().write_text('config_version = 1\nNO_SETTING = "x"\n', "utf-8")
     check = _config()
     assert (check.data["mode"], check.status) == ("saved", "warn")
-    env.unlink()
-    assert _config().status == "ok"
+    assert check.data["findings"][0]["source"] == f"file:{paths.settings_file()}"
+    # Each finding says whether it is only a warning (an old setting name, #403): this one is not.
+    assert check.data["findings"][0]["warning"] is False
 
 
 def test_config_strict_error_fails() -> None:
@@ -1759,8 +1755,7 @@ def test_timing_against_the_real_cli() -> None:
 
 # One default for the warm runs, timing.WARM_RUNS: the 5 docs/commands.md and CONTRIBUTING.md
 # name. The command's own default is pinned by
-# tests/test_commands.py::test_doctor_timing_json_is_additive, and `scripts/build_windows.py
-# time`'s by tests/test_frozen.py::test_time_defaults_to_doctors_warm_runs.
+# tests/test_commands.py::test_doctor_timing_json_is_additive.
 def test_timing_defaults_to_five_warm_runs() -> None:
     assert timing.timing(_report(None), {}, timer=FakeTimer()).warm_runs == 5
 
