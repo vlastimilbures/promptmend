@@ -17,7 +17,7 @@ import httpx
 import pytest
 from textual.pilot import Pilot
 from textual.widgets import Button, Select, Static, TabbedContent, TextArea
-from tui_module import KEY, fixed_state, on_screen, quick_of
+from tui_module import KEY, fixed_state, on_screen, quick_of, settle
 
 from promptmend import pipeline, prompt_builder, smoke, try_run
 from promptmend.config import ConfigLayers
@@ -65,13 +65,6 @@ def loopback_only(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 @pytest.fixture
 def cloud(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OPENROUTER_API_KEY", "-".join(("test", "key")))
-
-
-async def settle(pilot: Pilot[int]) -> None:
-    for _ in range(4):
-        await pilot.pause()
-        await pilot.app.workers.wait_for_complete()
-    await pilot.pause()
 
 
 @dataclass(frozen=True)
