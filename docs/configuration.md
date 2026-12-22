@@ -241,7 +241,7 @@ has no certificate of its own; the server's certificate behind it is checked as 
 | `OPENROUTER_REASONING_EFFORT` | `minimal` | `none`…`high`; empty omits it (models without the control) |
 | `OPENROUTER_ALLOW_FALLBACKS` | `true` | `false` makes the pin binding |
 | `OPENROUTER_DATA_COLLECTION` | *(empty)* | `deny` routes every OpenRouter call (both tiers) only to endpoints that do not store or train on requests; `allow` permits them; empty sends nothing, so your OpenRouter account setting applies. See [Privacy](privacy.md#data-collection-preference) |
-| `OPENROUTER_MAX_TOKENS` | `6000` | Output cap (cost control), for both tiers unless `OPENROUTER_PRO_MAX_TOKENS` is set. Only the tokens a reply uses are billed, but OpenRouter checks the whole cap against your credit first (see [HTTP 402](troubleshooting.md#provider-errors)) |
+| `OPENROUTER_MAX_TOKENS` | `6000` | Output cap (cost control), for both tiers unless `OPENROUTER_PRO_MAX_TOKENS` is set. Only the tokens a reply uses are billed, but OpenRouter checks the whole cap against your credit first (see [HTTP 402](troubleshooting.md#provider-errors)). Lower it for a model that allows less output |
 | `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | API endpoint; must be `https://` |
 
 ### Pro tier
@@ -289,7 +289,7 @@ OpenAI's own API, called directly (the commented-out `-io-` trigger, `--provider
 | `OPENAI_API_KEY` | — | Required for OpenAI |
 | `OPENAI_MODEL` | `gpt-6-luna` | Model; the pro tier's model, benchmarked at effort `low` (see the [benchmark](benchmark.md)) |
 | `OPENAI_REASONING_EFFORT` | `low` | `none`…`high`, sent as `reasoning_effort` (each model accepts only some of them; OpenAI's `xhigh` and `max` are not offered, being too slow for a trigger); `--effort` sets it for one call. Empty omits it, for a model without a reasoning control, which rejects the field |
-| `OPENAI_MAX_TOKENS` | `6000` | Output cap, sent as `max_completion_tokens` (OpenAI's reasoning models reject `max_tokens`); the reasoning counts against it |
+| `OPENAI_MAX_TOKENS` | `6000` | Output cap, sent as `max_completion_tokens` (OpenAI's reasoning models reject `max_tokens`); the reasoning counts against it. Lower it for a model that allows less output |
 | `OPENAI_TEMPERATURE` | *(empty)* | Sampling temperature for OpenAI; empty sends none, since OpenAI's reasoning models return HTTP 400 for any temperature but the default. A set value is sent as is, so set it only for a model that accepts one |
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | API endpoint; must be `https://` |
 
