@@ -613,6 +613,66 @@ def test_secrets_set_from_stdin_status_and_remove(saved: Path) -> None:
     assert "not set" in _run("secrets", "status").stdout.splitlines()[-1]
 
 
+# A key of only spaces is no key, as doctor and the call say (#505).
+@pytest.mark.parametrize("args", [("secrets", "status"), ("config", "show")])
+def test_a_blank_key_is_shown_as_not_set(
+    saved: Path, monkeypatch: pytest.MonkeyPatch, args: tuple[str, str]
+) -> None:
+    monkeypatch.setenv("OPENROUTER_API_KEY", "  ")
+    line = next(x for x in _run(*args).stdout.splitlines() if "OPENROUTER_API_KEY" in x)
+    assert "not set" in line
+
+
+def test_config_show_raw_lists_a_blank_key_as_not_set(saved: Path) -> None:
+    config_store.save_secret("OPENROUTER_API_KEY", KEY)
+    secrets = saved / "secrets.toml"
+    secrets.write_text(secrets.read_text("utf-8").replace(KEY, "  "), "utf-8")
+    assert "      OPENROUTER_API_KEY = <not set>" in _run("config", "show", "--raw").stdout
+
+
+def test_secrets_status_names_a_blank_variable_over_a_saved_key(
+    saved: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_store.save_secret("OPENROUTER_API_KEY", KEY)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "  ")
+    lines = _run("secrets", "status").stdout.splitlines()
+    assert "OPENROUTER_API_KEY  empty in the environment, over the saved key" in lines
+
+
+def test_secrets_status_does_not_count_a_blank_saved_key(
+    saved: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_store.save_secret("OPENROUTER_API_KEY", KEY)
+    monkeypatch.setenv("OPENROUTER_API_KEY", KEY)
+    assert "(also set in " in _run("secrets", "status").stdout
+    secrets = saved / "secrets.toml"
+    secrets.write_text(secrets.read_text("utf-8").replace(KEY, "  "), "utf-8")
+    assert "OPENROUTER_API_KEY  set  from environment\n" in _run("secrets", "status").stdout
+
+
+@pytest.mark.parametrize("over_saved", [False, True])
+def test_setup_calls_a_blank_key_not_set(
+    saved: Path,
+    espanso: Path,
+    fake_run: FakeRunner,
+    smoke_ok: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    over_saved: bool,
+) -> None:
+    if over_saved:
+        config_store.save_secret("OPENROUTER_API_KEY", KEY)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "  ")
+    result = _setup(espanso, "--non-interactive")
+    fix = (
+        "OPENROUTER_API_KEY is set and empty in the environment and overrides the saved key: "
+        "unset OPENROUTER_API_KEY there"
+        if over_saved
+        else "OPENROUTER_API_KEY is not set; `promptmend secrets set OPENROUTER_API_KEY --stdin`"
+    )
+    assert f"  to do: {fix}" in result.stdout
+    assert "OPENROUTER_API_KEY is set (from" not in result.stdout
+
+
 def test_secrets_set_hidden_prompt(saved: Path, tty: None, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(common, "_getpass", lambda prompt: KEY)
     assert _run("secrets", "set", "ANTHROPIC_API_KEY").exit_code == 0

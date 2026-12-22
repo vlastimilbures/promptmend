@@ -354,6 +354,33 @@ def test_wizard_both_asks_for_the_key_and_tests_both_paths(
     assert not any(KEY in entry.command or KEY in entry.message for entry in app.session)
 
 
+@pytest.mark.parametrize("over_saved", [False, True])
+def test_wizard_calls_a_blank_key_not_set(
+    saved: Path, espanso: FakeRunner, monkeypatch: pytest.MonkeyPatch, over_saved: bool
+) -> None:
+    if over_saved:
+        config_store.save_secret("OPENROUTER_API_KEY", KEY)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "  ")
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        state = app.state
+        assert state is not None
+        line = _text(app, "#setup-line-OPENROUTER_API_KEY")
+        _wizard(app).go("done")
+        await settle(pilot)
+        summary = _text(app, "#setup-summary")
+        if over_saved:
+            assert "empty in the environment, over the saved key; needed by -i-" in line
+            assert "Unset OPENROUTER_API_KEY in the environment" in line
+            assert "✗ OPENROUTER_API_KEY: OPENROUTER_API_KEY is set and empty" in summary
+        else:
+            assert needs_setup(state)  # a blank key is no sign of an earlier setup
+            assert "OPENROUTER_API_KEY: not set; needed by -i-" in line
+            assert "✗ OPENROUTER_API_KEY: not set: `promptmend secrets set" in summary
+
+    drive(scenario, setup=_options(espanso))
+
+
 def test_wizard_test_failure_names_the_path(
     saved: Path, espanso: FakeRunner, monkeypatch: pytest.MonkeyPatch
 ) -> None:

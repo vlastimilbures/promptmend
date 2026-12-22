@@ -15,7 +15,7 @@ import typer
 from .. import assets, deploy, doctor, paths, settings_service, setup_flow, setup_guide, smoke
 from ..config_files import SecretStoreError
 from ..config_store import ConfigStoreError
-from ..factory import PROVIDER_KEYS, PROVIDER_NAMES
+from ..factory import PROVIDER_KEYS, PROVIDER_NAMES, missing_key
 from ..parsers import OUTPUTS
 from ..redaction import safe_repr
 from ..settings_service import ServiceError
@@ -77,7 +77,9 @@ def _key_step(steps: _Steps, use: str, *, writable: bool) -> None:
     if not writable:
         return
     for row in rows:
-        if row.source is None:
+        if row.hidden:
+            steps.later(missing_key(row.name, hidden=True))
+        elif row.source is None:
             steps.later(
                 f"{row.name} is not set; `promptmend secrets set {row.name} --stdin` sets it"
             )

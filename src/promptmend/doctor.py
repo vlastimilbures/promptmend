@@ -472,8 +472,7 @@ def _keys_check(
     hidden = settings.hidden_keys
     for name in secret_names():
         entry = layers.entries[name]
-        # Set as the key setting parses it (str.strip): a blank value is no key (#456).
-        is_set = bool(entry.value.strip())
+        is_set = bool(entry.value)
         keys[name] = {
             "set": is_set,
             "source": entry.source if is_set else None,
@@ -507,7 +506,9 @@ def _keys_check(
             f"but {_missing(bare.key, hidden)}",
             data,
         )
-    shown = ", ".join(f"{n}: {_key_state(n, bool(k['set']), hidden)}" for n, k in keys.items())
+    shown = ", ".join(
+        f"{n}: {factory.key_state(bool(k['set']), hidden=n in hidden)}" for n, k in keys.items()
+    )
     return Check("keys", OK, shown, data)
 
 
@@ -515,12 +516,6 @@ def _missing(name: str, hidden: tuple[str, ...]) -> str:
     """What sets the missing key ``name`` (factory.missing_key()); ``hidden``: the keys an
     empty environment variable hides (Settings.hidden_keys)."""
     return factory.missing_key(name, hidden=name in hidden)
-
-
-def _key_state(name: str, is_set: bool, hidden: tuple[str, ...]) -> str:
-    if is_set:
-        return "set"
-    return "empty in the environment, over the saved key" if name in hidden else "not set"
 
 
 def _local_servers_check(

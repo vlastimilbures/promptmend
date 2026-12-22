@@ -217,6 +217,7 @@ class KeyRow:
     # The active triggers that need it, in file order; empty when only PROMPT_PROVIDER does.
     triggers: tuple[str, ...]
     needed: bool
+    hidden: bool = False  # not set: empty in the environment, over a saved key
 
 
 # What a fact of setup came to, worked out once (done_rows()) for both the Done checklist
@@ -522,6 +523,7 @@ def key_rows(
                 entry.source if entry.value else None,
                 names,
                 needed,
+                route.key in settings.hidden_keys,
             )
         )
     return rows
@@ -529,7 +531,7 @@ def key_rows(
 
 def key_line(row: KeyRow) -> str:
     where = f" ({_source(row.source)})" if row.source else ""
-    status = f"set{where}" if row.set else "not set"
+    status = factory.key_state(row.set, hidden=row.hidden) + where
     if row.triggers and row.needed:
         use = f"needed by {', '.join(row.triggers)}"
     elif row.triggers:  # their provider is refused (key_rows())
@@ -539,7 +541,9 @@ def key_line(row: KeyRow) -> str:
     else:
         use = "not needed by any active trigger"
     line = f"{row.name}: {status}; {use}"
-    if row.name == "OPENROUTER_API_KEY" and row.needed and not row.set:
+    if row.hidden:
+        line += f". Unset {row.name} in the environment to use the saved key"
+    elif row.name == "OPENROUTER_API_KEY" and row.needed and not row.set:
         line += ". Get one at https://openrouter.ai/keys (the account needs credits)"
     return line
 
@@ -687,6 +691,9 @@ def done_rows(
             continue
         if key.set:
             rows.append(DoneRow(OK, key.name, "set", "keys"))
+        elif key.hidden:
+            text = factory.missing_key(key.name, hidden=True)
+            rows.append(DoneRow(FAILED, key.name, text, "keys"))
         else:
             fix = (
                 f"add {key.name}= to {legacy}" if legacy else f"`promptmend secrets set {key.name}`"

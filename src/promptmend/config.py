@@ -823,6 +823,11 @@ class ConfigLayers:
             layers.append(unaliased(Layer(source, values), "in .env", pairs.keys()))
         real = Layer(ENV_SOURCE, {k: environ[k] for k in readable if k in environ})
         layers.append(unaliased(real, "in the environment", environ.keys()))
+        # A key without the spaces around it, as its setting parses it: a blank one is empty in
+        # every layer and entry, so whatever asks whether a key is set gets the call's answer.
+        for i, layer in enumerate(layers):
+            keys = {n: layer.values[n].strip() for n in secret_names() if n in layer.values}
+            layers[i] = replace(layer, values={**layer.values, **keys})
 
         entries: dict[str, Entry] = {}
         # PROMPT_EXTRA_PATTERNS first: once it is known, every other rejected value that
@@ -863,15 +868,16 @@ class ConfigLayers:
         )
 
     def hidden_by_empty_env(self, name: str) -> bool:
-        """Whether ``name`` is set and empty (or only whitespace, which a key's str.strip
-        parse makes empty) in the real environment while a settings file below it (the
-        secrets file, or the .env PROMPTMEND_ENV names) holds a value that is not blank: the
-        empty value wins, so that saved value is not used (#456)."""
+        """Whether the key ``name`` is set and blank in the real environment while a settings
+        file below it (the secrets file, or the .env PROMPTMEND_ENV names) holds one: the
+        empty value wins, so the saved key is not used (#456)."""
         entry = self.entries.get(name)
-        if entry is None or entry.value.strip() or entry.source != ENV_SOURCE:
+        if entry is None or entry.value or entry.source != ENV_SOURCE:
             return False
-        return any(
-            layer.values.get(name, "").strip()
-            for layer in self.layers
-            if layer.source in entry.shadows
-        )
+        return bool(self.keys_below(name))
+
+    def keys_below(self, name: str) -> tuple[str, ...]:
+        """The sources that hold the key ``name`` too and lost (Entry.shadows), without those
+        where it is blank, which hold none."""
+        held = {layer.source for layer in self.layers if layer.values.get(name)}
+        return tuple(source for source in self.entries[name].shadows if source in held)
