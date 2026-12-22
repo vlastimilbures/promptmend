@@ -569,8 +569,8 @@ class HttpProvider:
     observer: UsageObserver | None = field(default=None, repr=False, compare=False)
     local: bool = False
     # The provider in each usage record and how messages name it.
-    name: str = ""
-    label: str = ""
+    name: str
+    label: str
     # The next steps its failure markers name (factory.timeout_hint(), cap_hint());
     # ``local_server`` names a local server such as Ollama for a refused loopback connection.
     # Empty names none.
