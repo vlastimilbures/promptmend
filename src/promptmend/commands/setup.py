@@ -365,7 +365,9 @@ def setup(
             steps.later("; ".join(fixes))
     else:
         _save_choices(steps, choices)
-        if problem := setup_flow.use_problem(answer, *settings_service.load_layers()):
+        layers, settings = settings_service.load_layers()
+        from_env = setup_flow.local_only_from_env(layers)
+        if problem := setup_guide.use_problem(settings, answer, from_env=from_env):
             steps.later(problem)
 
     steps.heading("API keys")
