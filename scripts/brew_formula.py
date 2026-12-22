@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from packaging.markers import Marker
+from packaging.markers import Marker, default_environment
 
 PROJECT = "promptmend"
 FORMULA = "promptmend"  # the tap's Formula/<FORMULA>.rb; the class name follows from it
@@ -77,10 +77,10 @@ def evaluate(marker: str, env: Mapping[str, str]) -> bool:
     the machine that runs this."""
     try:
         parsed = Marker(marker)
-        # str() is the public view of a marker: without its quoted values, only the variables,
-        # the operators and the parentheses are left.
-        words = set(re.findall(r"[a-z_]+", re.sub(r"\"[^\"]*\"|'[^']*'", "", str(parsed))))
-        unset = words - {"and", "or", "not", "in", "extra"} - env.keys()
+        # Every name evaluate() would look up on this machine; it does so for a quoted one too
+        # when both sides are quoted.
+        words = set(re.findall(r"[a-z_]+", str(parsed)))
+        unset = words & (default_environment().keys() - env.keys())
         if unset:
             names = ", ".join(sorted(unset))
             raise FormulaError(
