@@ -1510,8 +1510,8 @@ def _odd_rows() -> None:
     rows = [
         (b"\x00\xff", 1.0),
         ("9999-12-31T23:59:59.999999Z", 1.0),
-        ("2027-01-01 00:00:00", 1.0),
-        ("2026-12-01T00:00:00.000000Z", "soon"),
+        ("2099-06-02 00:00:00", 1.0),
+        ("2099-06-01T00:00:00.000000Z", "soon"),
     ]
     with sqlite3.connect(history.history_path()) as conn:
         for when, latency in rows:
@@ -1523,7 +1523,7 @@ def _odd_rows() -> None:
     conn.close()
 
 
-ODD_TIMES = ["?", "'9999-12-31T23:59:59.999999Z'", "'2027-01-01 00:00:00'", "2026-12-01 02:00:00"]
+ODD_TIMES = ["?", "'9999-12-31T23:59:59.999999Z'", "'2099-06-02 00:00:00'", "2099-06-01 02:00:00"]
 
 
 def test_history_last_shows_odd_rows_as_stand_ins(
@@ -1578,7 +1578,7 @@ def test_stats_json_stays_json_with_an_infinite_or_negative_latency(
     with sqlite3.connect(history.history_path()) as conn:
         for latency in (float("inf"), -5.0, float("nan")):  # SQLite stores NaN as NULL
             conn.execute(
-                "INSERT INTO operations VALUES (?, '2026-12-01T00:00:00.000000Z', 'direct',"
+                "INSERT INTO operations VALUES (?, '2099-06-01T00:00:00.000000Z', 'direct',"
                 " '-i-', 'improve', NULL, 'ok', ?, '1.0')",
                 (history.new_operation_id(), latency),
             )
@@ -1607,7 +1607,7 @@ def test_history_last_never_prints_a_key_a_huge_value_or_latency(
     record_ops(1)
     with sqlite3.connect(history.history_path()) as conn:
         conn.execute(
-            "INSERT INTO operations VALUES (?, '2026-12-01T00:00:00.000000Z', 'direct', ?,"
+            "INSERT INTO operations VALUES (?, '2099-06-01T00:00:00.000000Z', 'direct', ?,"
             " 'improve', NULL, ?, ?, '1.0')",
             (history.new_operation_id(), KEY, "x" * 1_000_000, 1e300),
         )
