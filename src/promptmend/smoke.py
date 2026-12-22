@@ -34,10 +34,11 @@ from urllib.parse import urlsplit
 
 from .config import Settings, setting_fields
 from .entry import self_command
+from .prompt_builder import STUB_REPLY
 from .providers.registry import PROVIDERS
 
 # What the stub answers, and so what improve must print.
-REPLY = "promptmend setup check: ok"
+REPLY = STUB_REPLY
 DRAFT = "Check that promptmend can rewrite a draft end to end."
 # Sent instead of the real key, which never reaches even the stub.
 PLACEHOLDER_KEY = "setup-check-placeholder"

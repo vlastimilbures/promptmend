@@ -848,32 +848,27 @@ def _launcher_check(current: str | None, manifest: deploy.Manifest | None) -> Ch
 
 def _history_problem(health: Health) -> str:
     """What is wrong with the history, why, and what to do about it."""
-    if health.lost_writes:
-        problem = (
-            f"tracking incomplete: {health.lost_writes} write(s) lost, the last at "
-            f"{health.last_lost_utc or 'an unknown time'}. A write that takes longer than its "
-            "time budget (a slow first write, or antivirus or endpoint scanning of the data "
-            "folder) now waits in history.spool for the next call or `promptmend stats`; "
-            "`promptmend history reset` clears the count"
-        )
-    elif not health.writable:
-        problem = "tracking incomplete: not writable; check the data folder's permissions"
-    elif health.tracking_incomplete:
-        problem = (
+    problems = [health.error] if health.error else []
+    if not health.writable:
+        problems.append("tracking incomplete: not writable; check the data folder's permissions")
+    elif health.tracking_incomplete and not health.lost_writes:
+        problems.append(
             "tracking incomplete: history.lost, history.spool or the history.lost.*.drop "
             "files in the data folder cannot be read"
         )
-    else:
-        problem = ""
-    if health.error:
-        problem = f"{health.error}{'; ' + problem if problem else ''}"
+    if health.lost_writes:
+        problems.append(
+            f"{health.lost_writes} write(s) lost, the last at "
+            f"{health.last_lost_utc or 'an unknown time'}. Likely causes: a slow or full disk, "
+            "antivirus or endpoint scanning of the data folder, or many triggers at once. "
+            "`promptmend history reset` clears the count, but also deletes every recorded run"
+        )
     if health.spooled:
-        waiting = (
+        problems.append(
             f"{health.spooled} record(s) waiting in history.spool: run `promptmend stats` "
             "to store them, or `promptmend history reset` if the database is corrupt"
         )
-        problem = f"{problem}; {waiting}" if problem else waiting
-    return problem
+    return "; ".join(problems)
 
 
 def _history_checks(settings: config.Settings) -> tuple[Check, Check]:
@@ -891,6 +886,8 @@ def _history_checks(settings: config.Settings) -> tuple[Check, Check]:
         history = Check("history", INFO, "off (PROMPT_HISTORY=false)", data)
     elif health.error or health.tracking_incomplete or health.spooled:
         history = Check("history", WARN, f"{_history_problem(health)} ({health.path})", data)
+    elif health.lost_writes:  # none of them lately
+        history = Check("history", INFO, f"{_history_problem(health)} ({health.path})", data)
     elif not health.exists:
         history = Check(
             "history", OK, f"no calls yet ({health.path} is created by the first)", data
