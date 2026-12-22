@@ -75,6 +75,11 @@ Windows).
    `PROMPT_LOCAL_PROFILE`.
 3. Check it with `promptmend profiles list`.
 
+If your profile lists its sections in an `<output_template>` block, as `default` does, a reply
+that lacks one of them ends with a [note](troubleshooting.md#output-problems). A section is a
+name in capitals with its closing tag (`<GOAL>` … `</GOAL>`); a placeholder such as `<NAME>`
+is not one. Keep a section the model may leave out outside the block.
+
 A name is lower-case letters, digits, `-` and `_`: no dots or spaces, and not a Windows device
 name such as `con`. The file must be named exactly `<name>.md`.
 

@@ -19,7 +19,7 @@ from promptmend.cli import app
 from promptmend.config import env_names
 from promptmend.providers.base import ProviderError
 from promptmend.providers.openai_compatible import OpenAICompatibleProvider
-from promptmend.smoke import PLACEHOLDER_KEY
+from promptmend.smoke import PLACEHOLDER_KEY, REPLY
 
 if TYPE_CHECKING:
     from conftest import FakeHttp, StubProvider
@@ -186,7 +186,7 @@ def handler(request):
     if "/api/chat" in str(request.url):
         reply = {"message": {"content": "local\\nline"}, "done_reason": "stop"}
         return httpx.Response(200, json=reply)
-    choice = {"message": {"content": "cloud"}, "finish_reason": "stop"}
+    choice = {"message": {"content": sys.argv[2]}, "finish_reason": "stop"}
     return httpx.Response(200, json={"choices": [choice]})
 
 
@@ -308,7 +308,7 @@ def trigger_run(
     env["OPENROUTER_API_KEY"] = "-".join(("test", "key"))
     out = tmp / "modules.json"
     proc = subprocess.run(
-        [sys.executable, "-c", _TRIGGER_RUN, str(out)],
+        [sys.executable, "-c", _TRIGGER_RUN, str(out), REPLY],
         capture_output=True,
         env=env,
         cwd=tmp,
@@ -328,7 +328,7 @@ def test_trigger_run_output(trigger_run: tuple[list[bytes], dict[str, Any]]) -> 
     local, cloud, cloud_error, settings_error, persona, persona_fallback, copied, rest = outputs
     assert (local, cloud, persona, persona_fallback, copied, rest) == (
         b"local" + EOL + b"line",
-        b"cloud",
+        REPLY.encode(),
         PLACEHOLDER,
         PLACEHOLDER,
         b"",
@@ -338,7 +338,7 @@ def test_trigger_run_output(trigger_run: tuple[list[bytes], dict[str, Any]]) -> 
     assert cloud_error.endswith(b"]")
     assert settings_error == SETTINGS_ERROR
     assert data["codes"] == [0] * 7
-    assert data["copied"] == ["cloud"]
+    assert data["copied"] == [REPLY]
 
 
 # Checked against everything loaded, not only what the run added, so a module loaded before
@@ -564,7 +564,7 @@ _CLOUD_RUN = (
     )
     .replace(
         '{"message": {"content": "done"}, "done_reason": "stop"}',
-        '{"choices": [{"message": {"content": "done"}, "finish_reason": "stop"}]}',
+        f'{{"choices": [{{"message": {{"content": "{REPLY}"}}, "finish_reason": "stop"}}]}}',
     )
 )
 _DEAD_PROXY = "http://127.0.0.1:9"
@@ -579,7 +579,7 @@ def test_cloud_improve_startup_budget(tmp_path: Path, typer_extensions: set[str]
     assert "ollama" not in _CLOUD_RUN
     assert "base.post_json = post_json" in _CLOUD_RUN
     stdout, data = _startup(_CLOUD_RUN, tmp_path, CLOUD_KEY)
-    assert (stdout, data["code"]) == (b"done", 0)
+    assert (stdout, data["code"]) == (REPLY.encode(), 0)
     assert "promptmend.gate" in data["added"]
     assert _loaded(data["added"], IMPROVE_FORBIDDEN) == []
     assert len(data["added"]) <= IMPROVE_CEILING, f"improve added {len(data['added'])}"

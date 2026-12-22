@@ -1,8 +1,9 @@
 """Strips what no prompt needs and what does harm where Espanso pastes the text: control
-characters, invisible and bidi format characters, stray emoji selectors and joiners, odd line
-breaks. Applied to the draft before it is sent, to the reply, and to everything the triggers
-print or the interface's Try tab shows. A module of its own, so the interface and the
-trigger run share it without importing the CLI; it builds on redaction.DEFAULT_IGNORABLE."""
+characters, invisible and bidi format characters, stray emoji selectors and joiners, lone
+surrogates, odd line breaks. Applied to the draft before it is sent, to the reply, and to
+everything the triggers print or the interface's Try tab shows. A module of its own, so the
+interface and the trigger run share it without importing the CLI; it builds on
+redaction.DEFAULT_IGNORABLE."""
 
 from __future__ import annotations
 
@@ -14,10 +15,11 @@ from .redaction import DEFAULT_IGNORABLE
 # than tab and newline (an escape sequence can end a terminal's bracketed paste, so the lines
 # after it run as commands), and every default-ignorable code point (invisible text that can
 # smuggle instructions to the next model, or make text read differently than it is: zero-width
-# and bidi characters, Unicode tags, Hangul fillers, variation selectors). The joiners and the
-# emoji presentation selectors are judged by _keep_run() instead.
+# and bidi characters, Unicode tags, Hangul fillers, variation selectors), and lone surrogates
+# (text cut in the middle of an emoji), which UTF-8 cannot encode. The joiners and the emoji
+# presentation selectors are judged by _keep_run() instead.
 _UNSAFE_CHARS = re.compile(
-    f"(?![\u200c\u200d\ufe0e\ufe0f])[\x00-\x08\x0b-\x1f\x7f-\x9f{DEFAULT_IGNORABLE}]"
+    f"(?![\u200c\u200d\ufe0e\ufe0f])[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff{DEFAULT_IGNORABLE}]"
 )
 # Other format characters (category Cf) are dropped as a class, so ones Unicode adds later are
 # too, except the visible Arabic and Kaithi prepended concatenation marks.

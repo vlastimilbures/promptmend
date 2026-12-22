@@ -4507,9 +4507,13 @@ def test_deploy_refuses_a_plan_that_changed_since_the_preview(espanso: FakeRunne
 
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
         await pilot.press("4")
-        await press(app, pilot, "#deploy")
+        app.screen.query_one("#deploy", Button).focus()
+        await pilot.press("enter")
+        await settle(pilot)
         target.write_text("matches: []  # written meanwhile\n", encoding="utf-8")
-        await press(app, pilot, "#submit")
+        app.screen.query_one("#submit", Button).focus()
+        await pilot.press("enter")
+        await settle(pilot)
         assert "changed since the preview" in pane(app, "triggers").last_message
 
     drive(scenario)

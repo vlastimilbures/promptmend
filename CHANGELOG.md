@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows
 ## Unreleased
 
 ### Added
+- A reply that does not follow the profile's template, such as a refusal, now ends with
+  `[promptmend: the reply does not follow the template; check it before use]` (#478). Its text
+  is kept, the clipboard copy leaves the note out, and the exit code stays 0. `general` has no
+  template, so it never gets the note.
 - `PROMPT_LOCAL_PROFILE` (#404), default `general`: the profile of an Ollama or LM Studio
   call that names no `--profile`, so the local triggers no longer have `general` fixed in
   their command line and `promptmend config set PROMPT_LOCAL_PROFILE default` gives them the
@@ -290,6 +294,12 @@ All notable changes to this project are documented here. The format follows
   that is no setting and not in the file is still a usage error (exit 2), and so is any such
   name with `PROMPTMEND_ENV` set; a `config.toml` that cannot be read is reported first
   (exit 1).
+- `OPENROUTER_MAX_TOKENS` and `OPENAI_MAX_TOKENS` default to 6000 instead of 2400 (#477), so
+  a rewrite that copies a long pasted mail has room to finish. A value you set is kept.
+  Only the tokens a reply uses are billed, so a short rewrite costs the same. A very long
+  `-ip-` rewrite can now reach the time limit instead (`PROMPT_PRO_TIMEOUT_SECONDS`), and with
+  a very low OpenRouter balance a call can now fail with HTTP 402, since OpenRouter checks the
+  whole cap against your credit first: add credits or lower the cap.
 
 ### Deprecated
 - The old names `OPENROUTER_PROVIDER`, `OPENROUTER_PRO_PROVIDER`, `ANTHROPIC_EFFORT` and
@@ -345,8 +355,39 @@ All notable changes to this project are documented here. The format follows
   the per-trigger details are gone until then. The `keys` check no longer names a key that
   file's triggers need, the `pro_provider` check no longer warns about its `-ip-`'s OpenRouter
   pin, and Home and the Triggers tab show the triggers as the current release ships them.
+- Cost estimates from a hand-written `prices.toml` (#481). A run whose provider reports no cost
+  (Anthropic, OpenAI) now always has an unknown cost; costs OpenRouter reports are recorded as
+  before, and estimates already in the history are still shown and exported. A leftover
+  `prices.toml` is ignored: you can delete it.
 
 ### Fixed
+- Ollama no longer drops the start of a long prompt (the instructions) without a word (#476).
+  A draft that does not fit the model's context window gives `[promptmend: Ollama: the draft
+  does not fit the model's context window; raise OLLAMA_NUM_CTX]`, and a reply that fills the
+  window ends with the output-limit note. This needs Ollama 0.12.6 or later. The `default`
+  profile alone nearly fills a 4,096-token window, so with it a small window now gives this
+  marker. See "Ollama context window" in docs/configuration.md.
+- Half an emoji at the edge of a copied text is dropped instead of failing the call with
+  `'utf-8' codec can't encode character` (#476).
+- The usage history keeps a run whose model name looks like a secret (`WizardLM2:8x22b`,
+  `MiniCPM4.1-8B`): it was dropped and counted as a lost write. The name itself is still never
+  stored; the model shows as `not-recorded` (#480).
+- `doctor` warns about lost history writes only until 30 days after the last one, then shows
+  them as information; `tracking_incomplete` in `doctor --json` follows the same rule. The
+  message says that `promptmend history reset` deletes every recorded run (#480).
+- The data-protection gate finds more secrets (#474): GitHub's new installation tokens
+  (`ghs_…_eyJ…`), Google `AQ.…` keys, the other GitLab and Slack token types, tokens of 15 more
+  services (such as Atlassian, Google OAuth, HashiCorp Vault, Shopify and Stripe webhooks) and
+  Slack and Discord webhook URLs, reported as the new finding `service_token`. It also reads a
+  password written as `**Password:** …`, `<password>…</password>`, `DB_PASS=…` or in JSON
+  escaped inside a string.
+- The data-protection gate no longer blocks some harmless drafts (#475): version pins
+  (`react@18.2.0`), git and scp addresses (`git@github.com:acme/app2.git`), a list of email
+  addresses as an address with a password (it is still an email finding, which `-iok-` can
+  send), and an assigned value that is only a placeholder (`password=${DB_PASSWORD_1}`,
+  `$DB_PASS_1`, `<your-key-1>`) or starts as code does (`hash_password(…`,
+  `config.tokens[…`). A real password of one of those shapes now passes too, and so does
+  whatever follows the bracket (`password = decrypt(Winter2026!)`).
 - Installing or upgrading no longer pulls in Typer 0.29 and Pydantic. Typer 0.29 loads
   Pydantic on every trigger, which makes each one start slower, and it changes the help
   text. Typer is held below 0.29 (#453).
@@ -464,6 +505,9 @@ All notable changes to this project are documented here. The format follows
   exited 1). In a management command's error text, and in the interface's, a key, token,
   password or card number (and what your `PROMPT_EXTRA_PATTERNS` match) is shown as
   `<redacted, N chars>`; an email address or a label in a path is kept.
+- `promptmend espanso deploy` no longer overwrites an edit you save to a match file while it
+  asks (#479): it writes nothing, says the files changed and exits 1. Run it again to see the
+  new plan. `setup --non-interactive --deploy` checks the same way, as the interface already did.
 - Interface: three dialog fixes (#483). In Settings, `u` on a key asks to delete that key; when
   it was not saved, a dialog offered another saved key instead of saying so. The Set key
   dialog names its key and no longer has a key picker. An editor that cannot start (not

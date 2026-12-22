@@ -101,15 +101,23 @@ def timeout_hint(cfg: Settings) -> str:
 def cap_hint(spec: ProviderSpec, cfg: Settings) -> str:
     """What to raise when a reply used its whole output cap before writing any text: the
     --max-tokens this call passed, else the provider's cap setting (on OpenRouter's pro tier
-    OPENROUTER_PRO_MAX_TOKENS, which alone changes that tier); empty when nothing capped the
-    request (Ollama and LM Studio without --max-tokens)."""
+    OPENROUTER_PRO_MAX_TOKENS, which alone changes that tier). Without --max-tokens a local
+    reply ends only when the context window is full: context_hint()."""
     if cfg.call_max_tokens is not None:
         return "raise --max-tokens"
     if spec.cap is None:
-        return ""
+        return context_hint(spec, cfg)
     if spec.router and cfg.call_tier == "pro":
         return "raise OPENROUTER_PRO_MAX_TOKENS"
     return f"raise {spec.cap.upper()}"
+
+
+def context_hint(spec: ProviderSpec, cfg: Settings) -> str:
+    """What to raise when the context window is too small; empty where no setting changes it
+    (LM Studio, a cloud model)."""
+    if spec.protocol != "ollama" or _is_ollama_cloud(spec.model(cfg)):
+        return ""
+    return "raise OLLAMA_NUM_CTX"
 
 
 def check_base_url(name: str, cfg: Settings) -> None:
@@ -309,6 +317,7 @@ def _build(
             local_server=local_server,
             timeout_hint=waited,
             cap_hint=capped,
+            context_hint=context_hint(spec, cfg),
         )
     if spec.protocol == "anthropic":
         # The Messages API requires max_tokens; an anthropic spec sets cap

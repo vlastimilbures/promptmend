@@ -87,6 +87,8 @@ def test_ollama_request_shape(fake_http: FakeHttp) -> None:
                 ],
                 "stream": False,
                 "think": True,
+                "truncate": False,
+                "shift": False,
                 "options": {"temperature": 0.2},
             },
             # Set by httpx from json=; Ollama needs no other header.
@@ -277,7 +279,7 @@ def test_openrouter_request_shape(fake_http: FakeHttp, monkeypatch: pytest.Monke
             {"role": "system", "content": "sys"},
             {"role": "user", "content": "draft"},
         ],
-        "max_tokens": 2400,
+        "max_tokens": 6000,
         "temperature": 0.2,
         "provider": {"order": ["google-ai-studio/flex"]},
         "reasoning": {"effort": "minimal", "exclude": True},
@@ -303,7 +305,7 @@ def test_openai_request_shape(fake_http: FakeHttp, monkeypatch: pytest.MonkeyPat
             {"role": "system", "content": "sys"},
             {"role": "user", "content": "draft"},
         ],
-        "max_completion_tokens": 2400,
+        "max_completion_tokens": 6000,
         "reasoning_effort": "low",
     }
 
@@ -320,7 +322,7 @@ def test_openai_temperature_and_empty_effort(
     body = fake_http.calls[0]["json"]
     assert {k: v for k, v in body.items() if k != "messages"} == {
         "model": "gpt-6-luna",
-        "max_completion_tokens": 2400,
+        "max_completion_tokens": 6000,
         "temperature": 1.0,
     }
 
@@ -457,6 +459,38 @@ def test_ollama_string_error(fake_http: FakeHttp) -> None:
     assert str(caught.value) == (
         "Ollama returned HTTP 404: not found (check the model and base URL); model 'x' not found"
     )
+
+
+# Each wording Ollama has for a prompt longer than the context window becomes one short marker.
+@pytest.mark.parametrize(
+    ("status", "error"),
+    [
+        (400, "the input length exceeds the context length"),
+        (
+            400,
+            "the prompt is longer than the context length currently available to the model; "
+            "shorten the prompt, adjust the context length in settings, or use a model with a "
+            "longer context length",
+        ),
+        (
+            400,
+            "request (5120 tokens) exceeds the available context size (4096 tokens), "
+            "try increasing it",
+        ),
+        (
+            500,
+            "input length (5120 tokens) exceeds the model's maximum context length (4096 tokens)",
+        ),
+    ],
+)
+def test_ollama_prompt_too_long(fake_http: FakeHttp, status: int, error: str) -> None:
+    fake_http.reply({"error": error}, status_code=status)
+    with pytest.raises(ProviderError) as caught:
+        OllamaProvider("http://x", "m", context_hint="raise OLLAMA_NUM_CTX").generate("d", "s")
+    assert str(caught.value) == (
+        "Ollama: the draft does not fit the model's context window; raise OLLAMA_NUM_CTX"
+    )
+    assert (caught.value.status, caught.value.transient) == (status, False)
 
 
 # An error page that is not JSON still gets the status and the hint.

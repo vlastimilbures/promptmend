@@ -26,8 +26,8 @@ def env_file_override(environ: Mapping[str, str] = os.environ) -> str | None:
 
 
 def user_config_dir(environ: Mapping[str, str] = os.environ) -> Path:
-    """The settings, the secrets file and the prices: %APPDATA% on Windows, $XDG_CONFIG_HOME
-    or ~/.config elsewhere."""
+    """The settings, the secrets file and the user's profiles: %APPDATA% on Windows,
+    $XDG_CONFIG_HOME or ~/.config elsewhere."""
     if os.name == "nt":
         base = Path(environ.get("APPDATA") or Path.home() / "AppData" / "Roaming")
     else:

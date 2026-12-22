@@ -30,7 +30,7 @@ def test_bare_settings_ignore_the_environment(monkeypatch: pytest.MonkeyPatch) -
     settings = Settings()
     assert settings.provider == "openrouter"
     assert settings.openrouter_api_key == ""
-    assert settings.openrouter_max_tokens == 2400
+    assert settings.openrouter_max_tokens == 6000
     for f in config.setting_fields():
         assert getattr(settings, f.name) == config.parse_setting(
             f.metadata["env"], f.metadata["parse"], f.metadata["default"]
@@ -50,7 +50,7 @@ def test_defaults() -> None:
     assert settings.openrouter_base_url == "https://openrouter.ai/api/v1"
     assert settings.openrouter_model == "google/gemini-3.5-flash-lite"
     assert settings.openrouter_api_key == ""
-    assert settings.openrouter_max_tokens == 2400
+    assert settings.openrouter_max_tokens == 6000
     assert settings.openrouter_endpoint == "google-ai-studio/flex"
     assert settings.openrouter_allow_fallbacks is True
     assert settings.openrouter_reasoning_effort == "minimal"
@@ -481,7 +481,7 @@ def test_anthropic_temperature(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_openai_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     cfg = resolved_settings()
     assert (cfg.openai_base_url, cfg.openai_model) == ("https://api.openai.com/v1", "gpt-6-luna")
-    assert (cfg.openai_max_tokens, cfg.openai_reasoning_effort) == (2400, "low")
+    assert (cfg.openai_max_tokens, cfg.openai_reasoning_effort) == (6000, "low")
     assert (cfg.openai_temperature, cfg.openai_api_key) == (None, "")
     monkeypatch.setenv("PROMPT_TEMPERATURE", "0.7")
     monkeypatch.setenv("OPENAI_TEMPERATURE", "0.3")
@@ -1023,7 +1023,7 @@ def test_repair_mode_returns_findings(tmp_path: Path, monkeypatch: pytest.Monkey
     assert "cdcd" not in repr(layers.findings)
     settings = layers.settings()
     assert (settings.persona, settings.timeout, settings.ollama_think) == ("", 30.0, False)
-    assert (settings.openrouter_max_tokens, settings.ollama_model) == (2400, "from-file")
+    assert (settings.openrouter_max_tokens, settings.ollama_model) == (6000, "from-file")
     assert layers.entries["PROMPT_TIMEOUT_SECONDS"].source == "default"
 
 
