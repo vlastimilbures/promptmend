@@ -33,7 +33,7 @@ from promptmend.config import Settings, loading_limit
 from promptmend.gate import GatedProvider
 from promptmend.pipeline import Rewrite
 from promptmend.providers import base
-from promptmend.providers.base import post_json, timed_out_message
+from promptmend.providers.base import ProviderError, post_json, timed_out_message
 from promptmend.providers.usage import (
     AttemptList,
     AttemptUsage,
@@ -116,7 +116,7 @@ def _armed(clock: FakeClock) -> tuple[Watchdog, recorder.Recorder]:
     its marker MARKER: it fires once the clock reaches _fire_time()."""
     watch, rec = _watchdog(clock)
     cfg = Settings().for_call("standard", provider="openrouter", timeout=str(LIMIT))
-    assert watch.arm(cfg, "openrouter") is None
+    watch.arm(cfg, "openrouter")
     assert watch._marker == MARKER
     return watch, rec
 
@@ -187,6 +187,15 @@ def test_watchdog_first_wins_alone(
     assert raised.value.exit_code == 0
     assert capfd.readouterr().out == MARKER
     assert exits.codes == [0]
+    assert rec.outcome == recorder.ERROR_MARKER
+
+
+# A failed run the watchdog beat to its marker leaves the watchdog's outcome on record too.
+def test_finish_run_keeps_the_watchdogs_outcome(exits: Exits, clock: FakeClock) -> None:
+    watch, rec = _armed(clock)
+    clock.advance(LATER)
+    with pytest.raises(typer.Exit):
+        trigger.finish_run("[promptmend: blocked]", watch, rec, recorder.GATE_BLOCKED)
     assert rec.outcome == recorder.ERROR_MARKER
 
 
@@ -556,7 +565,8 @@ def test_limit_counts_from_entry_start(
 
     monkeypatch.setattr(entry, "_started", clock() - ago)
     watch, _ = _watchdog(clock)
-    watch.arm(Settings(timeout=timeout), "ollama")
+    with contextlib.nullcontext() if wait else pytest.raises(ProviderError):
+        watch.arm(Settings(timeout=timeout), "ollama")
     try:
         (alarm,) = clock.alarms
         assert alarm.at is not None
@@ -1091,10 +1101,11 @@ def test_arm_words_the_load(
     watch, _ = _watchdog(clock)
     now = clock()
     watch._started, watch._load_started = now - startup - load, now - load
-    returned = watch.arm(Settings(timeout=timeout), "ollama")
+    with pytest.raises(ProviderError) if ends else contextlib.nullcontext() as raised:
+        watch.arm(Settings(timeout=timeout), "ollama")
     watch.cancel()
     assert re.fullmatch(rf"\[promptmend: {expected}\]", watch._marker)
-    assert returned == (watch._marker if ends else None)
+    assert raised is None or watch._marker == f"[promptmend: {raised.value}]"
 
 
 # arm() moves the deadline on the same alarm: the provisional limit passes and nothing fires
@@ -1107,7 +1118,7 @@ def test_provisional_limit_passes_after_arm(
     (alarm,) = clock.alarms
     provisional = clock() + 1 + trigger.WATCHDOG_MARGIN - trigger._WATCHDOG_HISTORY
     assert alarm.at == pytest.approx(provisional)
-    assert watch.arm(Settings(timeout=30), "ollama") is None
+    watch.arm(Settings(timeout=30), "ollama")
     assert clock.alarms == [alarm]  # no second thread
     real = clock() + 30 + trigger.WATCHDOG_MARGIN - trigger._WATCHDOG_HISTORY
     clock.advance_to(provisional + 0.01)
@@ -1148,7 +1159,7 @@ def test_arm_after_the_provisional_fired(
     watch, _ = _watchdog(clock)
     watch.arm_loading("1")
     clock.advance(LATER)
-    assert watch.arm(Settings(timeout=30), "ollama") is None
+    watch.arm(Settings(timeout=30), "ollama")
     (alarm,) = clock.alarms
     assert alarm.at is None
     watch.cancel()
@@ -1166,7 +1177,7 @@ def test_arm_moves_the_deadline_earlier(
     (alarm,) = clock.alarms
     provisional = alarm.at
     assert provisional is not None
-    assert watch.arm(Settings(timeout=1), "ollama") is None
+    watch.arm(Settings(timeout=1), "ollama")
     real = clock.START + 1 + trigger.WATCHDOG_MARGIN - trigger._WATCHDOG_HISTORY
     assert real < provisional
     assert clock.alarms == [alarm]  # the same thread, its time moved
@@ -1402,7 +1413,7 @@ def test_no_thread_after_arm_loading_keeps_output_and_limit(
     watch, _ = _watchdog(clock)
     watch.arm_loading("1")
     clock.no_thread = True
-    assert watch.arm(Settings(timeout=30), "ollama") is None
+    watch.arm(Settings(timeout=30), "ollama")
     trigger.emit("the rewrite", watch)
     watch.flushed()
     assert capfd.readouterr().out == "the rewrite"

@@ -30,7 +30,7 @@ from promptmend.cli import app
 from promptmend.config import Settings
 from promptmend.deploy import launcher_text
 from promptmend.prompt_builder import PERSONA_PLACEHOLDER, PROFILES, system_prompt
-from promptmend.providers.base import timed_out_message
+from promptmend.providers.base import ProviderError, timed_out_message
 from promptmend.providers.registry import PROVIDERS
 from promptmend.trigger import WATCHDOG_MARGIN, _past
 
@@ -556,10 +556,10 @@ def test_used_the_limit_matches_the_watchdog(startup: float, load: float) -> Non
     watch = Watchdog(recorder.Recorder("improve", "i"), Rewrite(), clock=clock, alarms=clock.alarm)
     now = clock()
     watch._started, watch._load_started = now - startup - load, now - load
-    marker = watch.arm(Settings(timeout=LIMIT), "openrouter")
+    with pytest.raises(ProviderError) as raised:
+        watch.arm(Settings(timeout=LIMIT), "openrouter")
     watch.cancel()
-    assert marker is not None
-    assert re.fullmatch(_used_the_limit(LIMIT), marker)
+    assert re.fullmatch(_used_the_limit(LIMIT), f"[promptmend: {raised.value}]")
     timed_out = f"[promptmend: {timed_out_message('OpenRouter', LIMIT)}]"
     assert not re.fullmatch(_used_the_limit(LIMIT), timed_out)
 

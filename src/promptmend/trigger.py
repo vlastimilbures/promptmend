@@ -4,7 +4,7 @@ improve (and of persona's settings load) and the one decision of what a run prin
 run_improve(), the run itself, which reads the draft, calls pipeline.rewrite() and prints the
 rewrite or its marker, then records the run.
 
-emit(), flush_output() and run_improve() share this module because each acts on the
+emit(), finish_run() and run_improve() share this module because each acts on the
 watchdog. It sits between cli.py (which imports it) and pipeline.py (which it imports, and
 which never imports it back), and keeps the Typer it needs for printing and typer.Exit out of
 pipeline.py. Each pipeline name has one lookup site, the pipeline module, at call time
@@ -31,7 +31,7 @@ from . import pipeline, recorder
 from .config import Settings, check_provider_options, loading_limit
 from .factory import PROVIDER_NAMES, timeout_hint
 from .parsers import CLIPBOARD
-from .providers.base import split_stop_note, timed_out_message
+from .providers.base import ProviderError, split_stop_note, timed_out_message
 from .providers.registry import PROVIDERS
 from .sanitize import clean
 
@@ -177,18 +177,14 @@ class Watchdog:
     own output (emit()) or the watchdog's marker, exactly one of them.
 
     The watchdog is one daemon thread (its alarm, _ThreadAlarm), started by arm_loading()
-    before the settings load and set to a provisional limit, config.loading_limit() (the
-    call's --timeout, else the built-in default), since a stalled file system can block
+    before the settings load. That is a run's only thread start: a process with none left
+    fails there, and each caller prints its own output then (run_improve()'s marker,
+    persona's text). Its first limit is provisional, config.loading_limit() (the call's
+    --timeout, else the built-in default), since a stalled file system can block
     Settings.load() too (#331). Firing on it, the watchdog writes only its own marker ("the
     settings did not load within ...s") and no history: whether the history is on is itself a
-    setting, and history must not be imported when it is off. arm() moves the deadline to the
-    real limit once the call's limit is known, on the same start, so a longer configured limit
-    is unaffected; its marker names a load that took _SLOW_LOAD seconds or more (measured from
-    arm_loading(), not counting start-up), instead of blaming the provider. A run whose
-    start-up and load used up the whole limit ends in arm()'s caller with a marker saying so,
-    before its draft is read or sent. persona sets only the provisional limit. arm() and
-    claim() start no thread: a process with none left fails in arm_loading(), before the
-    load, and each caller prints its own output then (run_improve()'s marker, persona's text).
+    setting, and history must not be imported when it is off. arm() then sets the real limit;
+    persona keeps the provisional one.
 
     Each wake (_wake()) decides from the state and the clock, read under the lock, what is due
     now, so a deadline arm() moved later is data, not a timer to retire: a wake that finds the
@@ -252,9 +248,8 @@ class Watchdog:
         from . import entry
 
         self._rec, self._ran = rec, ran
-        # --fail-on-marker (#407): a run that ended in a failure marker exits 1, however it
-        # ends (raise typer.Exit or _hard_exit). The run says so with failed() before its
-        # marker goes out; the watchdog's own timed-out marker sets it in _wake().
+        # For exit_code(), however the run ends (typer.Exit or _hard_exit): failed() sets
+        # _failed for the run's own marker, before it goes out, _wake() for the watchdog's.
         self._fail_on_marker = fail_on_marker
         self._failed = False
         self._clock = clock
@@ -293,19 +288,16 @@ class Watchdog:
             )
         else:
             self._marker = f"[promptmend: the settings did not load within {limit}s]"
-        # The only thread start of a run: a process with no thread left fails here, before
-        # the load (each caller turns that into its output, see run_improve() and persona).
         with self._lock:
             self._set_alarm(self._deadline - _WATCHDOG_HISTORY)
 
-    def arm(self, cfg: Settings, provider: str) -> str | None:
+    def arm(self, cfg: Settings, provider: str) -> None:
         """The call's limit is known: move the deadline from the provisional limit to the real
         one, counted from the same start. Does nothing once the provisional one has fired.
 
-        Returns the run's marker when start-up and the settings load have already used up the
-        whole limit: the run then ends with it at once and sends nothing (no call that could
-        not finish in time, nothing paid). The watchdog stays set, with that same marker, so
-        whichever of the two prints, the text is the same."""
+        Raises ProviderError when start-up and the settings load have already used up the whole
+        limit: the run then ends at once and sends nothing (nothing paid). The watchdog stays
+        set, with that same text, so whichever of the two prints, the marker is the same."""
         spec = PROVIDERS.get(provider)
         label = spec.label if spec is not None else _UNKNOWN_LABEL
         now = self._clock()
@@ -324,7 +316,7 @@ class Watchdog:
             text = timed_out_message(label, cfg.timeout, timeout_hint(cfg))
         with self._lock:
             if self._state == _FIRED:
-                return None
+                return
             self._loading = False
             self._marker = f"[promptmend: {text}]"
             self._limit = cfg.timeout
@@ -333,10 +325,9 @@ class Watchdog:
                 # The run ends at once with its marker: give its history row the same margin
                 # a run within its limit has, rather than a deadline already past.
                 self._deadline = max(self._deadline, now + WATCHDOG_MARGIN)
-            # A wake already under way for the provisional time takes the lock after this
-            # and finds the fire time moved on (_wake()).
             self._set_alarm(self._deadline - _WATCHDOG_HISTORY)
-        return self._marker if expired else None
+        if expired:
+            raise ProviderError(text)
 
     def _set_alarm(self, at: float) -> None:
         """Wake at ``at`` on the clock; the first call makes the alarm (starts its thread).
@@ -398,8 +389,7 @@ class Watchdog:
 
     def claim(self) -> None:
         """Take the output for emit(); an armed watchdog then wakes on to the hard deadline,
-        for a run that flushed but is still writing its history. Starts nothing: the thread
-        was started in arm_loading()."""
+        for a run that flushed but is still writing its history."""
         self._move(_CLAIMED)
 
     def flushed(self) -> None:
@@ -414,11 +404,7 @@ class Watchdog:
             self._exit()
 
     def _wake(self) -> None:
-        """The alarm's wake, on its thread: what is due now, read under the lock from the
-        clock, the deadline and the state. Before the fire time (arm() moved it later): sleep
-        on until it. At it, by state (class docstring): fire, end a flushed run, or, for a
-        claimed one, sleep on until the hard deadline, where a flushed run ends and one still
-        printing is left to flushed(). Once fired: nothing."""
+        """The alarm's wake, on its thread: does what is due now (class docstring)."""
         with self._lock:
             now, was = self._clock(), self._state
             fire_at = self._deadline - _WATCHDOG_HISTORY
@@ -458,12 +444,9 @@ class Watchdog:
             self._done.set()  # reached only where _hard_exit returns or raises (the tests)
 
     def _finish_run(self, text: str, *, delivering: bool, loading: bool) -> None:
-        """Close the run's observer (no attempt may start from here), give the history its
-        bounded write, then print the watchdog's marker ``text``; _wake() ends the process
-        right after it. The history is written first so its wait falls before the marker:
-        after the marker only an attempt already begun can still act, for the few
-        milliseconds until this thread holds the GIL again and exits (see the class
-        docstring). While ``loading`` the settings there is no history to write."""
+        """Close the run's observer, give the history its bounded write (none while
+        ``loading`` the settings), then print the watchdog's marker ``text``. The history goes
+        first so its wait falls before the marker; _wake() ends the process right after it."""
         rec = self._rec
         with contextlib.suppress(Exception):
             rec.timed_out()
@@ -484,10 +467,6 @@ class Watchdog:
             else:
                 text = pipeline.sent_despite_note(self._ran.built) + text
             data = clean(text).replace("\n", os.linesep).encode()
-            # From here to _hard_exit the main thread can run only while os.write's system
-            # call releases the GIL, a few milliseconds: no new request can be started (the
-            # observer is closed), but one already in a connect or TLS call may still write
-            # its bytes.
             _write_fd(1, data)
 
 
@@ -535,27 +514,26 @@ def run_improve(
             output=options.output,
         )
         # From here the run has a hard deadline: reading the clipboard can block too.
-        expired = watch.arm(cfg, provider)
-        if expired is None:
-            # An unknown name is left to make_provider(), which reports it as such.
-            if provider in PROVIDER_NAMES:
-                check_provider_options(provider, options.tier, options.effort)
-            source = pipeline.choose_source(options.source, options.text)
-            watch.reading(source)
-            raw = pipeline.read_input(source, options.text)
-            watch.proceed()
-            # The rewrite comes back cleaned, which matters here too: --copy and clipboard
-            # output put it on the clipboard.
-            result = pipeline.rewrite(
-                raw,
-                provider,
-                cfg,
-                options.profile,
-                ran,
-                allow_flagged=options.allow_flagged,
-                observer=rec.observer,
-                source=source,
-            )
+        watch.arm(cfg, provider)
+        # An unknown name is left to make_provider(), which reports it as such.
+        if provider in PROVIDER_NAMES:
+            check_provider_options(provider, options.tier, options.effort)
+        source = pipeline.choose_source(options.source, options.text)
+        watch.reading(source)
+        raw = pipeline.read_input(source, options.text)
+        watch.proceed()
+        # The rewrite comes back cleaned, which matters here too: --copy and clipboard
+        # output put it on the clipboard.
+        result = pipeline.rewrite(
+            raw,
+            provider,
+            cfg,
+            options.profile,
+            ran,
+            allow_flagged=options.allow_flagged,
+            observer=rec.observer,
+            source=source,
+        )
     except typer.Exit:
         # proceed()'s: the watchdog has ended the run, so no marker of its own follows.
         raise
@@ -564,25 +542,11 @@ def run_improve(
         # visible bracketed marker instead of a blank expansion (exit 1 only with
         # --fail-on-marker, which no match passes).
         watch.failed()
-        emit(pipeline.sent_despite_note(ran.built) + pipeline.marker(exc), watch)
-        rec.emitted()
-        flush_output(watch)
         rec.profile_id = ran.profile_id
-        rec.outcome = pipeline.failure_outcome(exc, rec)
-        # After the paste text is out, so history can never change it (see recorder.py).
-        rec.finish()
-        raise typer.Exit(watch.exit_code()) from None
+        text = pipeline.sent_despite_note(ran.built) + pipeline.marker(exc)
+        finish_run(text, watch, rec, pipeline.failure_outcome(exc, rec))
+        return
 
-    if expired is not None:
-        # No time left for the call: end here, with nothing sent (#331). Outside the try, as
-        # the rewrite's own output is, so a failing write cannot lead to a second emit.
-        watch.failed()
-        emit(expired, watch)
-        rec.emitted()
-        flush_output(watch)
-        rec.outcome = recorder.ERROR_MARKER
-        rec.finish()
-        raise typer.Exit(watch.exit_code())
     rec.profile_id = ran.profile_id
     note = pipeline.sent_despite_note(ran.built)
     if cfg.output == CLIPBOARD or options.copy:
@@ -601,16 +565,22 @@ def run_improve(
     if rec.outcome == recorder.CLIPBOARD_FAILED:
         # The copy failed: its marker is a failure for --fail-on-marker, rewrite pasted or not.
         watch.failed()
-    emit(printed, watch)
+    finish_run(printed, watch, rec)
+
+
+def finish_run(
+    text: str, watch: Watchdog, rec: recorder.Recorder, outcome: str | None = None
+) -> None:
+    """The end of a run: print ``text``, then record the run, so history can never change what
+    was pasted (see recorder.py). ``outcome`` is set only once the output is claimed, so it
+    cannot replace the one the watchdog records. Exits 1 as exit_code() says."""
+    emit(text, watch)
     rec.emitted()
-    flush_output(watch)
-    rec.finish()
-    if watch.exit_code():
-        raise typer.Exit(watch.exit_code())
-
-
-def flush_output(watch: Watchdog) -> None:
-    """Flush the output, then tell the watchdog only the history is left."""
     with contextlib.suppress(Exception):
         sys.stdout.flush()
     watch.flushed()
+    if outcome is not None:
+        rec.outcome = outcome
+    rec.finish()
+    if watch.exit_code():
+        raise typer.Exit(watch.exit_code())
