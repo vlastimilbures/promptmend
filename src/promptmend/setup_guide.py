@@ -103,14 +103,9 @@ def profile_value(settings: Settings, name: str) -> str:
 def _follow(triggers: Sequence[assets.Trigger], settings: Settings, *, local: bool) -> list[str]:
     """The active rewrite triggers that name no --profile and run on a local provider
     (``local``) or on a cloud one, in file order."""
-    found = []
-    for t in triggers:
-        if not (t.active and t.command == "improve" and t.profile is None):
-            continue
-        spec = PROVIDERS.get(t.provider or settings.provider_for(t.tier or "standard"))
-        if spec is not None and spec.cloud != local:
-            found.append(t.trigger)
-    return found
+    unnamed = [t for t in triggers if t.profile is None]
+    paths = settings_checks.trigger_providers(unnamed, settings)
+    return [t for t, p in paths if PROVIDERS[p].cloud != local]
 
 
 def local_profile_line(
@@ -273,16 +268,6 @@ def as_answered(settings: Settings, use: str) -> Settings:
     return replace(settings, local_only=use == LOCAL)
 
 
-def _paths(triggers: Sequence[assets.Trigger], settings: Settings) -> list[tuple[str, str]]:
-    """Each active rewrite trigger with the provider it runs on, in file order."""
-    on = {
-        name: p
-        for p, names in settings_checks.rewrites(triggers, settings).items()
-        for name in names
-    }
-    return [(t.trigger, on[t.trigger]) for t in triggers if t.trigger in on]
-
-
 def _label(provider: str) -> str:
     spec = PROVIDERS.get(provider)
     return spec.label if spec else provider
@@ -297,7 +282,7 @@ def _split(
 ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
     """The active rewrite triggers that leave this computer under the settings (what
     PROMPT_LOCAL_ONLY=true refuses, factory.leaves_machine()) and those that stay."""
-    paths = _paths(triggers, settings)
+    paths = settings_checks.trigger_providers(triggers, settings)
     away = [(t, p) for t, p in paths if factory.leaves_machine(p, settings)]
     return away, [(t, p) for t, p in paths if (t, p) not in away]
 
@@ -335,41 +320,27 @@ def local_note(
     the person's edit too). ``headless`` names the options instead of the wizard's answers.
     Which providers it refuses, and a local relay, are docs/privacy.md's."""
     away, kept = _split(triggers, settings)
-    refused = ""
-    if away:
-        names = _and([t for t, _ in away])
-        refused = (
-            f"{names} {{}}paste a refusal instead of sending your draft to {_and(_labels(away))}."
-        )
-    if legacy and not already:
+    names = _and([t for t, _ in away])
+    refusal = f"paste a refusal instead of sending your draft to {_and(_labels(away))}."
+    if already:
+        text = "PROMPT_LOCAL_ONLY=true is set" + (f": {names} {refusal}" if away else ".")
+    elif legacy:
         text = (
             f"Local needs PROMPT_LOCAL_ONLY=true, which this setup cannot save: add it to {legacy}."
-        )
-        if refused:
-            text += f" Then {refused.format('')}"
-    elif already:
-        text = (
-            f"PROMPT_LOCAL_ONLY=true is set: {refused.format('')}"
-            if refused
-            else ("PROMPT_LOCAL_ONLY=true is set.")
-        )
+        ) + (f" Then {names} {refusal}" if away else "")
     else:
-        text = (
-            f"Local saves PROMPT_LOCAL_ONLY=true: {refused.format('then ')}"
-            if refused
-            else ("Local saves PROMPT_LOCAL_ONLY=true.")
-        )
+        text = "Local saves PROMPT_LOCAL_ONLY=true" + (f": {names} then {refusal}" if away else ".")
     if kept:
         use = f"Use {' or '.join(f'{t} ({_label(p)})' for t, p in kept)}."
     else:
         why = _why_not_local(settings)
         use = f"No trigger stays on this computer{f' ({why})' if why else ''}."
-    if legacy and not already:
-        return f"{text} {use}"
     if legacy:
-        return f"{text} {use} Remove it from {legacy} to turn it off."
-    off = "`--use cloud` or `--use both`" if headless else "Cloud or Both"
-    return f"{text} {use} {off} turns it off again."
+        off = f" Remove it from {legacy} to turn it off." if already else ""
+    else:
+        answers = "`--use cloud` or `--use both`" if headless else "Cloud or Both"
+        off = f" {answers} turns it off again."
+    return f"{text} {use}{off}"
 
 
 def use_choices(triggers: Sequence[assets.Trigger], settings: Settings) -> list[Choice]:
@@ -401,7 +372,7 @@ def smoke_runs(use: str, triggers: Sequence[assets.Trigger], settings: Settings)
     unless Ollama is elsewhere or a cloud model) for local, both for both. Never
     PROMPT_PROVIDER, which no trigger reads. With no local trigger the local run has no
     provider: nothing runs, and it never counts as a pass."""
-    paths = _paths(triggers, settings)
+    paths = settings_checks.trigger_providers(triggers, settings)
     runs = []
     if use in (CLOUD, BOTH):
         found = next(((t, p) for t, p in paths if PROVIDERS[p].cloud), None)
@@ -642,7 +613,7 @@ def _writes(plan: deploy.Plan) -> list[deploy.FileStep]:
 
 
 def deploy_summary(plan: deploy.Plan) -> str:
-    if plan.is_noop or plan.only_forgets:
+    if plan.in_sync:
         return "Every match file is up to date; nothing to deploy."
     writes = _writes(plan)
     if not writes:

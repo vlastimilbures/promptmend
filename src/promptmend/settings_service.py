@@ -3,7 +3,7 @@ check and save, the repair-mode settings, and the legacy-mode refusal.
 
 The commands (commands/settings.py), setup (setup_flow.py) and the interface (tui/) all go
 through these, so a rule about what may be saved lives here once. Nothing here prints or
-imports Typer, Click or Textual (tests/test_setup_flow.py checks it): a refusal is a
+imports Typer, Click or Textual (tests/test_layering.py checks it): a refusal is a
 ServiceError, whose text is this project's own and is shown as it is; commands.common.guard
 turns it into `error: …` and an exit code (USAGE when ``usage``, else FAILED), and
 tui/base.error_message into a message. Writes go through config_store.py. Never on the

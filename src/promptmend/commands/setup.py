@@ -13,9 +13,12 @@ from dataclasses import replace
 import typer
 
 from .. import assets, deploy, doctor, paths, settings_service, setup_flow, setup_guide, smoke
-from ..factory import PROVIDER_NAMES
+from ..config_files import SecretStoreError
+from ..config_store import ConfigStoreError
+from ..factory import PROVIDER_KEYS, PROVIDER_NAMES
 from ..parsers import OUTPUTS
 from ..redaction import safe_repr
+from ..settings_service import ServiceError
 from . import common
 from . import ui as ui_cmd
 from .common import guard
@@ -44,43 +47,24 @@ class _Steps:
         self.todo.append(message)
 
 
-def _settings_writable(steps: _Steps) -> bool:
-    """Whether setup may write config.toml and the secrets file: not in legacy mode, where
-    neither is read."""
-    if not setup_flow.storage().writable:
-        steps.later(
-            f"{paths.ENV_FILE_VAR} is set, so settings and keys stay in that file; setup "
-            "does not write config.toml or the secrets file"
-        )
-        return False
-    return True
-
-
 def _save_choices(steps: _Steps, choices: Sequence[tuple[str, str]]) -> None:
-    saved = setup_flow.save_choices(choices, lambda line: typer.echo(f"  {line}"))
-    if saved.error is not None:
-        steps.fail("settings", saved.error)
-    elif saved.created is not None:
-        typer.echo(f"  Saved in {saved.created}")
-    elif not saved.messages:
-        typer.echo("  Unchanged.")
+    """Save each choice, printing its line before the next write; the first failure ends it."""
+    changed = False
+    try:
+        for name, value in choices:
+            if message := setup_flow.save_choice(name, value):
+                typer.echo(f"  {message}")
+                changed = True
+        if not changed:
+            created = setup_flow.create_settings_file()
+            typer.echo(f"  Saved in {created}" if created else "  Unchanged.")
+    except (ValueError, ServiceError, ConfigStoreError) as exc:
+        steps.fail("settings", str(exc))
 
 
-def _key_step(
-    steps: _Steps, use: str, provider: str | None, *, writable: bool, from_stdin: bool
-) -> None:
-    """With --api-key-stdin, the cloud key the answer ``use`` needs (the deprecated
-    --provider's, when given); else every key the triggers or the provider need, unless
-    PROMPT_LOCAL_ONLY refuses them."""
+def _key_step(steps: _Steps, use: str, *, writable: bool) -> None:
+    """Every key the triggers or the provider need, unless PROMPT_LOCAL_ONLY refuses them."""
     layers, settings = settings_service.load_layers()
-    if from_stdin:
-        source = provider if provider is not None else setup_flow.key_provider(use, settings)
-        name = setup_flow.stdin_key(source) if source is not None else None
-        if name is None:
-            steps.fail("key", f"--api-key-stdin was given, but {provider or use} takes no key")
-            return
-        _one_key(steps, name, writable=writable, from_stdin=True)
-        return
     rows = setup_flow.needed_keys(layers, settings, use)
     if not rows:
         # Local where it cannot be saved (legacy mode) and is not set yet: not needed once it is.
@@ -90,27 +74,32 @@ def _key_step(
         return
     for row in rows:
         typer.echo(f"  {setup_guide.key_line(row)}")
-    for row in rows:
-        _one_key(steps, row.name, writable=writable, from_stdin=False)
-
-
-def _one_key(steps: _Steps, name: str, *, writable: bool, from_stdin: bool) -> None:
-    layers, _ = settings_service.load_layers()
-    entry = layers.entries[name]
     if not writable:
-        if from_stdin:
-            steps.fail("key", "the key was not saved: the settings cannot be written (see above)")
         return
-    if not from_stdin:
-        if not entry.value:
-            steps.later(f"{name} is not set; `promptmend secrets set {name} --stdin` sets it")
+    for row in rows:
+        if row.source is None:
+            steps.later(
+                f"{row.name} is not set; `promptmend secrets set {row.name} --stdin` sets it"
+            )
         else:
-            typer.echo(f"  {name} is set (from {common.source_label(entry.source)}).")
+            typer.echo(f"  {row.name} is set (from {common.source_label(row.source)}).")
+
+
+def _stdin_key(steps: _Steps, use: str, provider: str | None, *, writable: bool) -> None:
+    """--api-key-stdin: the cloud key the answer ``use`` needs, or the deprecated --provider's."""
+    settings = settings_service.load_layers()[1]
+    source = provider if provider is not None else setup_flow.key_provider(use, settings)
+    name = PROVIDER_KEYS.get(source) if source is not None else None
+    if name is None:
+        steps.fail("key", f"--api-key-stdin was given, but {provider or use} takes no key")
+        return
+    if not writable:
+        steps.fail("key", "the key was not saved: the settings cannot be written (see above)")
         return
     value = common.read_secret(name, from_stdin=True)
     try:
-        setup_flow.save_key(name, value)
-    except setup_flow.KEY_ERRORS as exc:
+        settings_service.store_key(name, value)
+    except (ValueError, ServiceError, SecretStoreError) as exc:
         steps.fail("key", str(exc))
         return
     typer.echo(f"  {name} saved in the secrets file.")
@@ -134,10 +123,10 @@ def _deploy_step(
     width = max((len(step.name) for step in the_plan.steps), default=0)
     for name, words in setup_guide.file_rows(the_plan):
         typer.echo(f"  {name:<{width}}  {words}")
-    if setup_flow.in_sync(the_plan):
+    if the_plan.in_sync:
         if the_plan.only_forgets:
             try:
-                forgot = setup_flow.forget(the_plan)  # the manifest only: no file is written
+                forgot = deploy.apply(the_plan)  # the manifest only: no file is written
             except (deploy.DeployError, OSError) as exc:
                 steps.fail("deploy", str(exc))
                 return
@@ -150,7 +139,7 @@ def _deploy_step(
         steps.later("deploy the match files: `promptmend espanso deploy`")
         return
     try:
-        outcome = setup_flow.install(the_plan)  # an edited file is kept: no silent overwrite
+        outcome = deploy.apply(the_plan)  # an edited file is kept: no silent overwrite
     except (deploy.DeployError, OSError) as exc:
         steps.fail("deploy", str(exc))
         return
@@ -282,7 +271,7 @@ def setup(
             _check_profile(
                 profile,
                 settings_service.load_layers()[1].profile_overrides,
-                setup_flow.profile_setting(use),
+                setup_guide.profile_setting(use),
             )
         ui_cmd.open_setup(
             SetupOptions(
@@ -316,16 +305,19 @@ def setup(
         typer.echo(f"  {line}")
 
     steps.heading("Settings")
-    writable = _settings_writable(steps)
-    if writable:
-        layers, settings = settings_service.load_layers()
+    legacy = settings_service.legacy_env()
+    if legacy:
+        steps.later(
+            f"{paths.ENV_FILE_VAR} is set, so settings and keys stay in that file; setup "
+            "does not write config.toml or the secrets file"
+        )
     # An option not given keeps what config.toml holds (saved_settings()): a value only the
     # shell gives is never written, nor a saved one removed, without being chosen.
     saved = setup_flow.saved_settings(settings)
     # Without --use nothing about PROMPT_LOCAL_ONLY changes: the answer is the saved one.
     answer = use if use is not None else setup_flow.current_use(saved)
     # The answer decides which setting --profile is: PROMPT_LOCAL_PROFILE after local.
-    profile_name = setup_flow.profile_setting(answer)
+    profile_name = setup_guide.profile_setting(answer)
     picked = setup_flow.picked_profile(answer, saved, profile)
     _check_profile(picked, settings.profile_overrides, profile_name)
     picked = setup_flow.profile_choice(profile_name, picked, saved)
@@ -343,7 +335,6 @@ def setup(
         f"  Triggers: {answer}; profile: {profile_line}; "
         f"output: {setup_guide.shown_choice('PROMPT_OUTPUT', out, over)}"
     )
-    legacy = setup_flow.storage().legacy
     if answer == setup_guide.LOCAL:
         # What is true here: saved now (--use local), set already (config.toml, or in legacy
         # mode the .env, holds it), or for the person to add (legacy mode).
@@ -358,9 +349,7 @@ def setup(
         choices.insert(0, (setup_flow.LOCAL_ONLY, setup_flow.local_only_value(use)))
     if provider is not None:
         choices.append(("PROMPT_PROVIDER", provider))
-    if writable:
-        _save_choices(steps, choices)
-    else:
+    if legacy:
         fixes = [
             f"remove {name} from {legacy}"
             if value == setup_flow.DEFAULTS[name]
@@ -370,13 +359,18 @@ def setup(
         ]
         if fixes:
             steps.later("; ".join(fixes))
-    if writable:
-        problem = setup_flow.use_problem(answer, *settings_service.load_layers())
-        if problem:
+    else:
+        _save_choices(steps, choices)
+        layers, settings = settings_service.load_layers()
+        from_env = setup_flow.local_only_from_env(layers)
+        if problem := setup_guide.use_problem(settings, answer, from_env=from_env):
             steps.later(problem)
 
     steps.heading("API keys")
-    _key_step(steps, answer, provider, writable=writable, from_stdin=api_key_stdin)
+    if api_key_stdin:
+        _stdin_key(steps, answer, provider, writable=not legacy)
+    else:
+        _key_step(steps, answer, writable=not legacy)
 
     steps.heading("Espanso match files")
     if deploy_files is False:
