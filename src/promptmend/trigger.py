@@ -565,6 +565,7 @@ def run_improve(
     if rec.outcome == recorder.CLIPBOARD_FAILED:
         # The copy failed: its marker is a failure for --fail-on-marker, rewrite pasted or not.
         watch.failed()
+    # Outside the try: a failing write must not lead to a second emit (#331).
     finish_run(printed, watch, rec)
 
 

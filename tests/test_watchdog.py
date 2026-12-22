@@ -12,6 +12,7 @@ alarm (trigger._ThreadAlarm) has a few tests of its own, with tiny real waits.""
 from __future__ import annotations
 
 import contextlib
+import io
 import math
 import os
 import socket
@@ -197,6 +198,40 @@ def test_finish_run_keeps_the_watchdogs_outcome(exits: Exits, clock: FakeClock) 
     with pytest.raises(typer.Exit):
         trigger.finish_run("[promptmend: blocked]", watch, rec, recorder.GATE_BLOCKED)
     assert rec.outcome == recorder.ERROR_MARKER
+
+
+# A rewrite whose write fails once it is out (a flush error) is not followed by a marker.
+def test_failing_write_prints_no_marker(
+    monkeypatch: pytest.MonkeyPatch, clock: FakeClock, stub_provider: StubProvider
+) -> None:
+    class FailsOnce(io.StringIO):
+        failed = False
+
+        def flush(self) -> None:
+            if not self.failed and self.getvalue():
+                self.failed = True
+                raise OSError("disk full")
+
+    stub_provider.result = "the rewrite"
+    out = FailsOnce()
+    monkeypatch.setattr(sys, "stdout", out)
+    with pytest.raises(OSError, match="disk full"):
+        app(["improve", "--source", "argument", "--text", "draft"])
+    assert out.getvalue() == "the rewrite"
+
+
+# finish_run() tells the watchdog the output is flushed: a slow history write is cut off.
+def test_finish_run_lets_the_watchdog_cut_a_slow_history(
+    monkeypatch: pytest.MonkeyPatch,
+    exits: Exits,
+    clock: FakeClock,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    watch, rec = _armed(clock)
+    monkeypatch.setattr(rec, "finish", lambda: clock.advance(LATER))
+    trigger.finish_run("the rewrite", watch, rec)
+    assert exits.codes == [0]
+    assert capfd.readouterr().out == "the rewrite"
 
 
 # A race of the two prints exactly one result, every round.
