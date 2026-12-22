@@ -306,6 +306,22 @@ def test_setup_reports_a_failed_settings_step(saved: Path, monkeypatch: pytest.M
     assert "settings failed" in result.stderr
 
 
+def test_setup_reports_a_setting_it_refuses_to_remove(saved: Path) -> None:
+    """A ServiceError: the answer is the default, but config.toml holds a section there."""
+    from typer.testing import CliRunner
+
+    from promptmend.cli import app
+
+    saved.mkdir(parents=True, exist_ok=True)
+    _settings_file().write_text("[PROMPT_OUTPUT]\nx = 1\n", "utf-8")
+    args = ["--output", "paste", "--no-deploy", "--no-smoke-test"]
+    result = CliRunner().invoke(app, ["setup", "--non-interactive", *args])
+    assert result.exit_code == 1, result.output
+    assert "  failed: 'PROMPT_OUTPUT' in " in result.stderr
+    assert "is a section, not a setting" in result.stderr
+    assert "setup did not finish: settings failed" in result.stderr
+
+
 def test_setup_reports_a_settings_file_it_cannot_create(
     saved: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

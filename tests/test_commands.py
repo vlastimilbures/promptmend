@@ -604,6 +604,21 @@ def test_secrets_status_names_a_blank_variable_over_a_saved_key(
     assert "OPENROUTER_API_KEY  empty in the environment, over the saved key" in lines
 
 
+def test_a_blank_secrets_file_key_is_not_hidden_by_a_blank_variable(
+    saved: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unsetting the variable would leave the blank key of secrets.toml, over config.toml's."""
+    config_store.save_secret("OPENROUTER_API_KEY", KEY)
+    secrets = saved / "secrets.toml"
+    secrets.write_text(secrets.read_text("utf-8").replace(KEY, "  "), "utf-8")
+    (saved / "config.toml").write_text(f'OPENROUTER_API_KEY = "{KEY}"\n', "utf-8")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "  ")
+    layers, settings = settings_service.load_layers()
+    assert layers.keys_below("OPENROUTER_API_KEY")  # config.toml's
+    assert settings.hidden_keys == ()
+    assert "OPENROUTER_API_KEY  not set" in _run("secrets", "status").stdout
+
+
 def test_secrets_status_does_not_count_a_blank_saved_key(
     saved: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1742,6 +1757,7 @@ def test_setup_non_interactive_end_to_end(saved: Path, espanso: Path, fake_run: 
     result = _setup(espanso, "--non-interactive", "--api-key-stdin", input=f"{KEY}\n")
     assert result.exit_code == 0, result.output
     assert (saved / "config.toml").is_file()
+    assert f"  Saved in {saved / 'config.toml'}" in result.stdout
     assert KEY in (saved / "secrets.toml").read_text("utf-8")
     assert KEY not in result.output
     assert "Dry run: nothing was written." in result.stdout
@@ -1752,6 +1768,25 @@ def test_setup_non_interactive_end_to_end(saved: Path, espanso: Path, fake_run: 
     assert _changes(fake_run.calls) == []  # no restart, nothing deployed
     # The stub improve is a health check, not usage: nothing is recorded (#116).
     assert json.loads(_run("history", "export").stdout)["operations"] == []
+
+
+@pytest.mark.parametrize("variable", ["  ", "another-key"])
+def test_setup_names_a_variable_over_the_key_it_saved(
+    saved: Path,
+    espanso: Path,
+    fake_run: FakeRunner,
+    smoke_ok: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    variable: str,
+) -> None:
+    monkeypatch.setenv("OPENROUTER_API_KEY", variable)
+    result = _setup(espanso, "--non-interactive", "--api-key-stdin", input=f"{KEY}\n")
+    assert result.exit_code == 0, result.output
+    assert "OPENROUTER_API_KEY saved in the secrets file." in result.stdout
+    assert (
+        "  to do: the environment variable OPENROUTER_API_KEY is set and overrides the saved value"
+    ) in result.stdout
+    assert "another-key" not in result.output
 
 
 def test_setup_needs_a_terminal_or_non_interactive(espanso: Path) -> None:
@@ -2476,6 +2511,7 @@ def test_setup_output_clipboard_and_back(
     result = _setup(espanso, "--non-interactive", "--output", "clipboard", "--no-smoke-test")
     assert result.exit_code == 0, result.output
     assert "PROMPT_OUTPUT=clipboard saved in " in result.stdout
+    assert "Unchanged." not in result.stdout
     assert settings_service.load_layers()[1].output == "clipboard"
     result = _setup(espanso, "--non-interactive", "--output", "paste", "--no-smoke-test")
     assert "PROMPT_OUTPUT removed from " in result.stdout

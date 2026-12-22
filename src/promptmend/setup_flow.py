@@ -100,7 +100,7 @@ def saved_settings(settings: config.Settings) -> config.Settings:
 def env_overrides(layers: config.ConfigLayers, saved: config.Settings) -> dict[str, str]:
     """The profiles and output an environment variable makes differ from what setup shows
     (saved_settings()): {name: effective value}, for the line or row showing that choice.
-    PROMPT_LOCAL_ONLY has its own line (use_problem())."""
+    PROMPT_LOCAL_ONLY has its own line (setup_guide.use_problem())."""
     found = {}
     for name in (setup_guide.PROFILE, setup_guide.LOCAL_PROFILE, "PROMPT_OUTPUT"):
         entry = layers.entries[name]
@@ -219,21 +219,12 @@ def local_only_from_env(layers: config.ConfigLayers) -> bool:
     return layers.entries[LOCAL_ONLY].source == config.ENV_SOURCE
 
 
-def use_problem(
-    use: str, layers: config.ConfigLayers, settings: config.Settings, legacy: str | None = None
-) -> str | None:
-    """setup_guide.use_problem() for the settings now: both flows check the answer with it."""
-    return setup_guide.use_problem(
-        settings, use, legacy=legacy, from_env=local_only_from_env(layers)
-    )
-
-
 def needed_keys(
     layers: config.ConfigLayers, settings: config.Settings, use: str
 ) -> list[setup_guide.KeyRow]:
     """The keys `setup --non-interactive` reports: those an active trigger or the provider
     needs, unless PROMPT_LOCAL_ONLY as the answer ``use`` sets it refuses it (a mismatch with
-    the effective value has its own line, use_problem()). The wizard lists every key."""
+    the effective value has its own line, setup_guide.use_problem()). The wizard lists every key."""
     answered = setup_guide.as_answered(settings, use)
     rows = setup_guide.key_rows(layers, answered, assets.triggers())
     return [row for row in rows if row.needed]

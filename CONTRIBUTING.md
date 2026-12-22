@@ -199,7 +199,7 @@ Releases are cut by `.github/workflows/release.yml`, never by hand-made tags.
      -p 'promptmend-X.Y.Z.tar.gz' -D /tmp/epr-X.Y.Z
    gh attestation verify /tmp/epr-X.Y.Z/promptmend-X.Y.Z.tar.gz \
      -R vlastimilbures/promptmend
-   python3 scripts/brew_formula.py --sdist /tmp/epr-X.Y.Z/promptmend-X.Y.Z.tar.gz \
+   uv run python scripts/brew_formula.py --sdist /tmp/epr-X.Y.Z/promptmend-X.Y.Z.tar.gz \
      -o ../homebrew-tap/Formula/promptmend.rb
    ```
 
@@ -666,12 +666,14 @@ Snippets that need no model go in `espanso/match/prompts-core.yml`, as plain Esp
 ### Add a provider
 
 1. Implement `generate(prompt, system_prompt) -> str` (the `Provider` protocol) in
-   `src/promptmend/providers/`. Use `post_json()` and `finalize_content()` from
-   `providers/base.py` so transport errors and `<think>` stripping behave like the other providers.
-   Pass the response's raw stop reason to `finalize_content(..., stop_reason=...)`, so a cut-off,
-   failed or filtered reply is marked instead of pasted as complete. Take an optional
-   `observer` and, when it is set, pass `post_json(..., meter=Meter(...))` with a parser in
+   `src/promptmend/providers/`, in a dataclass on `HttpProvider` (`providers/base.py`), which
+   holds the fields every wire format shares. Send with its `_post()` and return through
+   `finalize_content()`, so transport errors, usage records and `<think>` stripping behave like
+   the other providers; a key field is `field(repr=False)`. `_post()` takes a parser in
    `providers/usage.py` that maps the body's tokens and cost (a missing cost stays `None`).
+   Pass the response's raw stop reason and the cap's hint to
+   `finalize_content(..., stop_reason=..., cap_hint=self.cap_hint)`, so a cut-off, failed or
+   filtered reply is marked instead of pasted as complete, with what to raise.
 2. Add a `ProviderSpec` to `PROVIDERS` in `providers/registry.py` and its settings
    (`{name}_base_url`, `{name}_model`, and for a cloud API `{name}_api_key` and its cap) to
    `config.py` (see [Add a setting](#add-a-setting)). A cloud API is `cloud=True`: then
