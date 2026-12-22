@@ -464,6 +464,11 @@ All notable changes to this project are documented here. The format follows
   exited 1). In a management command's error text, and in the interface's, a key, token,
   password or card number (and what your `PROMPT_EXTRA_PATTERNS` match) is shown as
   `<redacted, N chars>`; an email address or a label in a path is kept.
+- Interface: three dialog fixes (#483). In Settings, `u` on a key asks to delete that key; when
+  it was not saved, a dialog offered another saved key instead of saying so. The Set key
+  dialog names its key and no longer has a key picker. A blank `$VISUAL` or `$EDITOR` counts
+  as unset, and one with an open quote is reported. A dialog's title shows a long path, or
+  one with `[brackets]`, whole.
 
 ## 0.27.0 - 2026-11-17
 
