@@ -8,7 +8,8 @@ name: release
 # trusted publishing (the pypi job, in the GitHub environment "pypi").
 #
 # A release happens only for the current head of main, when its pyproject version has no
-# published Release yet:
+# published Release yet and test.yml has passed for that commit (plan waits for a run that is
+# still going, as it is right after a push):
 # - manual dispatch with dry-run unticked (dry-run is the default: it builds and tests, nothing more);
 # - a push to main, only while the repository variable RELEASE_ON_PUSH is "true", so merging
 #   a branch never releases by surprise.
@@ -25,9 +26,10 @@ permissions: {}
 jobs:
   plan:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 70  # up to an hour of it waiting for test.yml
     permissions:
       contents: read
+      actions: read  # test.yml's runs
     outputs:
       version: ${{ steps.plan.outputs.version }}
       build: ${{ steps.plan.outputs.build }}
@@ -71,6 +73,21 @@ jobs:
             release=true
           else
             echo "::notice::$tag is not released yet: run the release workflow with dry-run unticked."
+          fi
+          if [ "$build" = true ]; then
+            for _ in {1..120}; do
+              tests=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/test.yml/runs?head_sha=$GITHUB_SHA" \
+                --jq 'if any(.workflow_runs[]; .conclusion == "success") then "passed"
+                  elif any(.workflow_runs[]; .status != "completed") then "still running"
+                  else "not passed" end')
+              if [ "$release" = false ] || [ "$tests" != "still running" ]; then break; fi
+              sleep 30
+            done
+            echo "::notice::The test workflow for $GITHUB_SHA: $tests."
+            if [ "$release" = true ] && [ "$tests" != passed ]; then
+              echo "::error::Not releasing $tag: run the test workflow on main, then dispatch this one again when it is green."
+              exit 1
+            fi
           fi
           {
             echo "version=$version"

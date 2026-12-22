@@ -48,10 +48,11 @@ It reads the same settings as a release (`config.toml` and `secrets.toml`, see
 
 ## Checks
 
-Run these before opening a pull request. CI runs the same, except that it runs the tests as
+Run these before opening a pull request. CI runs lint and type checks once, and the tests on
+macOS, Windows and Linux with Python 3.12 to 3.14; the 3.14 jobs run them as
 `uv run pytest --cov`, which fails below 95 % coverage (`fail_under` in `pyproject.toml`).
-It runs lint and type checks once, and the tests on macOS, Windows and Linux with Python 3.12
-to 3.14. Gitleaks scans every push for secrets.
+The same workflow runs every Monday, and by hand with `gh workflow run test.yml`; those runs
+also test Python 3.15 on Linux. Gitleaks scans every push for secrets.
 
 ```bash
 uv run pytest                                   # unit tests, no network
@@ -169,10 +170,12 @@ Releases are cut by `.github/workflows/release.yml`, never by hand-made tags.
    default and stops after the artifact tests; untick it to release. A dry run attests nothing,
    so it leaves no provenance record for files that were never released. The workflow releases
    only the current head of `main`, checked again just before tagging, and does nothing for a
-   version that already has a published Release. If a release run fails half way, re-run it: an
-   annotated tag already on the same commit and a draft Release are reused, while a tag on any
-   other commit, or a lightweight one, stops it. The Release is marked *Latest* only when no
-   published Release has a higher version.
+   version that already has a published Release. It also refuses unless the **test** workflow has
+   passed for that commit: it waits up to an hour for a run that is still going; after a
+   failed one, get **test** green, then dispatch **release** again (a dry run only reports the
+   state). If a release run fails half way, re-run it: an annotated tag already on the same commit
+   and a draft Release are reused, while a tag on any other commit, or a lightweight one, stops
+   it. The Release is marked *Latest* only when no published Release has a higher version.
 3. Check the result: `gh release download vX.Y.Z` and `gh attestation verify <file> -R
    vlastimilbures/promptmend` for each file. The first real release is also the
    first check that attestation works end to end.
