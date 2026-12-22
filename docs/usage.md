@@ -87,6 +87,9 @@ have none. A match file you edited keeps the `--provider openrouter` that `-ip-`
 releases, so it stays on OpenRouter until you remove that pair. The settings are in
 [Configuration](configuration.md#pro-tier).
 
+A very long rewrite, such as a long pasted mail copied in full, can reach the time limit (45
+seconds by default) before the output cap: raise `PROMPT_PRO_TIMEOUT_SECONDS`.
+
 Each match has a label starting with `PromptMend:`, which Espanso's search bar
 (Alt+Space / Option+Space by default) shows instead of the `{{output}}` placeholder.
 
@@ -173,7 +176,8 @@ Everything that is not the rewrite still pastes, so you see it where you typed:
 - the `[promptmend: sent despite: …]` note of `-iok-` (the clipboard then holds only the
   rewrite, without the note);
 - the cut-off note of a reply that hit its output limit (the clipboard holds the partial
-  rewrite).
+  rewrite);
+- the note of a reply that does not follow the template (the clipboard holds the reply).
 
 If the clipboard cannot be written, the rewrite is pasted after a
 `[promptmend: Clipboard unavailable: …]` marker, so it is never lost. `-p-` and the other

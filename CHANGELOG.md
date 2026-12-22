@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows
 ## Unreleased
 
 ### Added
+- A reply that does not follow the profile's template, such as a refusal, now ends with
+  `[promptmend: the reply does not follow the template; check it before use]` (#478). Its text
+  is kept, the clipboard copy leaves the note out, and the exit code stays 0. `general` has no
+  template, so it never gets the note.
 - `PROMPT_LOCAL_PROFILE` (#404), default `general`: the profile of an Ollama or LM Studio
   call that names no `--profile`, so the local triggers no longer have `general` fixed in
   their command line and `promptmend config set PROMPT_LOCAL_PROFILE default` gives them the
@@ -290,6 +294,12 @@ All notable changes to this project are documented here. The format follows
   that is no setting and not in the file is still a usage error (exit 2), and so is any such
   name with `PROMPTMEND_ENV` set; a `config.toml` that cannot be read is reported first
   (exit 1).
+- `OPENROUTER_MAX_TOKENS` and `OPENAI_MAX_TOKENS` default to 6000 instead of 2400 (#477), so
+  a rewrite that copies a long pasted mail has room to finish. A value you set is kept.
+  Only the tokens a reply uses are billed, so a short rewrite costs the same. A very long
+  `-ip-` rewrite can now reach the time limit instead (`PROMPT_PRO_TIMEOUT_SECONDS`), and with
+  a very low OpenRouter balance a call can now fail with HTTP 402, since OpenRouter checks the
+  whole cap against your credit first: add credits or lower the cap.
 
 ### Deprecated
 - The old names `OPENROUTER_PROVIDER`, `OPENROUTER_PRO_PROVIDER`, `ANTHROPIC_EFFORT` and

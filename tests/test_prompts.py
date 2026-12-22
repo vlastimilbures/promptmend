@@ -6,6 +6,7 @@ import pytest
 from promptmend.prompt_builder import (
     PROFILES,
     TEMPLATE_MARKER,
+    follows_template,
     repair_template_tags,
     strip_outer_fence,
     system_prompt,
@@ -185,6 +186,32 @@ def test_repair_leaves_pasted_slip() -> None:
 )
 def test_repair_template_tags_leaves_other_text(text: str) -> None:
     assert repair_template_tags(text) == text
+
+
+# The few-shot rewrites of a template profile follow its own template, and a rewrite that lost
+# any one of the twelve section tags does not.
+def test_follows_template() -> None:
+    system = system_prompt("default", PERSONA)
+    examples = re.findall(r"<rewrite>\n(.*?)\n</rewrite>", system, re.DOTALL)
+    assert len(examples) == 2
+    for example in examples:
+        tags = re.findall(r"^</?[A-Z]+>$", example, re.MULTILINE)
+        assert len(tags) == 12
+        assert follows_template(example, system)
+        for tag in tags:
+            assert not follows_template(example.replace(tag, ""), system), tag
+
+
+# A user's own profile is held to the sections it lists itself, not to the built-in's; a
+# placeholder in its template is no section.
+def test_follows_template_reads_the_profiles_own_sections() -> None:
+    system = (
+        "<output_template>\n<KEY_POINTS>\nDear <NAME>, ...\n</KEY_POINTS>\n</output_template>\n"
+        "Never write <GOAL>...</GOAL>."
+    )
+    assert follows_template("<KEY_POINTS>\nDear Ms Lopez, ...\n</KEY_POINTS>", system)
+    assert not follows_template("Dear Ms Lopez, ...", system)
+    assert follows_template("A memo.", "Rewrite the draft.")
 
 
 # The general profile (the local triggers) treats the draft as data and promises a pasteable

@@ -165,6 +165,21 @@ def no_hard_exit(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     assert not calls, "improve's watchdog fired and would have ended pytest (trigger._hard_exit)"
 
 
+@pytest.fixture(autouse=True)
+def short_replies_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Most tests answer with a word or two, which pipeline.rewrite() would mark as not
+    following the `default` template (#478); a test of that note uses ``template_check``."""
+    monkeypatch.setattr("promptmend.pipeline.follows_template", lambda text, system: True)
+
+
+@pytest.fixture
+def template_check(short_replies_pass: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real template check, as improve runs it."""
+    from promptmend.prompt_builder import follows_template
+
+    monkeypatch.setattr("promptmend.pipeline.follows_template", follows_template)
+
+
 # Headers httpx adds to every request on its own; calls[i]["headers"] leaves them out so a
 # test sees what the provider set (plus the Content-Type httpx derives from json=).
 _HTTPX_OWN_HEADERS = frozenset(

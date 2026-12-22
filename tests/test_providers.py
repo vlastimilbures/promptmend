@@ -279,7 +279,7 @@ def test_openrouter_request_shape(fake_http: FakeHttp, monkeypatch: pytest.Monke
             {"role": "system", "content": "sys"},
             {"role": "user", "content": "draft"},
         ],
-        "max_tokens": 2400,
+        "max_tokens": 6000,
         "temperature": 0.2,
         "provider": {"order": ["google-ai-studio/flex"]},
         "reasoning": {"effort": "minimal", "exclude": True},
@@ -305,7 +305,7 @@ def test_openai_request_shape(fake_http: FakeHttp, monkeypatch: pytest.MonkeyPat
             {"role": "system", "content": "sys"},
             {"role": "user", "content": "draft"},
         ],
-        "max_completion_tokens": 2400,
+        "max_completion_tokens": 6000,
         "reasoning_effort": "low",
     }
 
@@ -322,7 +322,7 @@ def test_openai_temperature_and_empty_effort(
     body = fake_http.calls[0]["json"]
     assert {k: v for k, v in body.items() if k != "messages"} == {
         "model": "gpt-6-luna",
-        "max_completion_tokens": 2400,
+        "max_completion_tokens": 6000,
         "temperature": 1.0,
     }
 
