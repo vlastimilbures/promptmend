@@ -239,7 +239,7 @@ def gather(group_by: str = "trigger", first: State | None = None) -> State:
         )
     # The folder doctor read its deployed triggers from, so Home and doctor never disagree,
     # with or without a plan (a launcher not found, say).
-    espanso = next((c for c in report.checks if c.id == "espanso"), None)
+    espanso = report.check("espanso")
     folder = espanso.data.get("config_dir") if espanso else None
     deployed = None
     if isinstance(folder, str) and folder:

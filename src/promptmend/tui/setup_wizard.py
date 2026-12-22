@@ -274,7 +274,7 @@ class SetupScreen(Screen[None]):
         for name in secret_names():
             self.query_one(f"#setup-key-{name}", Input).display = not legacy
         self.query_one("#setup-save-keys", Button).display = not legacy
-        servers = next((c for c in state.report.checks if c.id == "local_servers"), None)
+        servers = state.report.check("local_servers")
         line = servers.message if servers else ""
         if not state.full:  # a quick State
             line = (
@@ -448,7 +448,7 @@ class SetupScreen(Screen[None]):
             saved=saved,
             overrides=setup_flow.env_overrides(state.layers, saved),
             reading=self.plan is None and self.plan_error is None,
-            espanso=next((c for c in state.report.checks if c.id == "espanso"), None),
+            espanso=state.report.check("espanso"),
         )
 
     def _repaint(self) -> None:
