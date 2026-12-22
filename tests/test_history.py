@@ -1677,22 +1677,23 @@ def test_an_estimate_of_an_earlier_release_is_kept(store: HistoryStore) -> None:
         "estimated_unit": "USD",
         "price_table_version": "2026-10-01",
     }
-    attempts = [
-        _attempt(charged_amount=None, charged_unit=None, **estimate),
-        _attempt(charged_amount="0.001"),
-    ]
-    operation = {**_op(), "occurred_at_utc": "2026-10-07T13:40:59.566218Z"}
-    records = [{"operation": operation, "attempts": attempts}]
-    store.path.parent.mkdir(parents=True)
-    store.spool_path.write_text(json.dumps({"version": 1, "records": records}), "utf-8")
+    unknown = _attempt(charged_amount=None, charged_unit=None, cost_state="unknown")
+    assert store.record(_op(), [unknown, _attempt(charged_amount="0.001")])
+    with contextlib.closing(sqlite3.connect(store.path)) as conn, conn:
+        conn.execute(
+            "UPDATE attempts SET cost_state = :cost_state, estimated_amount = :estimated_amount, "
+            "estimated_unit = :estimated_unit, price_table_version = :price_table_version "
+            "WHERE seq = 1",
+            estimate,
+        )
     (row,) = store.stats()
     assert row.estimated == {"USD": Decimal("0.0111")}
     assert row.reported == {"credits": Decimal("0.001")}
     assert row.unknown_cost_attempts == 0
     out = io.StringIO()
     store.export(out)
-    for stored in (_rows(store, "attempts")[0], json.loads(out.getvalue())["attempts"][0]):
-        assert {name: stored[name] for name in estimate} == estimate
+    exported = json.loads(out.getvalue())["attempts"][0]
+    assert {name: exported[name] for name in estimate} == estimate
 
 
 def test_a_stale_sidecar_lock_is_broken_and_a_held_one_times_out(

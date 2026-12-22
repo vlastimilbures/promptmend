@@ -378,17 +378,12 @@ def _attempt_row(
     upstream, upstream_unit = _amount(at, "upstream_cost", "upstream_unit")
     tokens = {name: _int(at.get(name)) for name in TOKEN_FIELDS}
     model = _ident(at.get("requested_model"), _MODEL, extra) or MODEL_NOT_RECORDED
-    # Only a record that 0.27.0 or earlier left in the spool has one.
-    estimate = (
-        *_amount(at, "estimated_amount", "estimated_unit"),
-        _ident(at.get("price_table_version"), _VERSION, extra),
-    )
-    # `reported` exactly when there is a charge, `estimated` when there is only an estimate.
+    # `reported` exactly when there is a charge; no new row is `estimated`.
     cost_state = _choice(at.get("cost_state", "unknown"), COST_STATES)
     if charged is not None:
         cost_state = "reported"
     elif cost_state != "not_applicable":
-        cost_state = "unknown" if estimate[0] is None else "estimated"
+        cost_state = "unknown"
     error_kind = at.get("error_kind")
     return (
         op_id,
@@ -410,7 +405,9 @@ def _attempt_row(
         upstream,
         upstream_unit,
         *(_float(at.get(name)) for name in SERVER_FIELDS),
-        *estimate,
+        None,  # the estimate columns
+        None,
+        None,
     )
 
 
