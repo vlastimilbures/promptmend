@@ -6,7 +6,7 @@ import math
 import re
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import KW_ONLY, dataclass, field
 from typing import TYPE_CHECKING, Protocol
 from urllib.parse import urlsplit
 
@@ -22,6 +22,8 @@ from .usage import (
     ERROR_TRANSPORT,
     ERROR_UNEXPECTED,
     Meter,
+    UsageObserver,
+    UsageParser,
 )
 
 if TYPE_CHECKING:
@@ -234,36 +236,43 @@ def post_json(
     the local server a refused loopback connection names (timed_out_message(),
     refused_message()); make_provider() decides both.
     """
-    wording = _Wording(timeout_hint, local_server)
     encoded = _encode_headers(label, headers)
+    call = _Call(label, url, timeout, json, encoded, meter, timeout_hint, local_server)
     deadline = time.monotonic() + timeout
-    first = _Outcome()
+    first = _Outcome(1)
     try:
-        return _attempt(label, url, timeout, timeout, json, encoded, meter, first, wording)
+        return _attempt(call, timeout, first)
     except _Retry as retry:
         budget = deadline + first.observer_seconds - time.monotonic() - retry.delay
         if budget < MIN_RETRY_BUDGET:
             raise retry.error from retry.error.__cause__
         _sleep(retry.delay)
     try:
-        return _attempt(label, url, timeout, budget, json, encoded, meter, _Outcome(2), wording)
+        return _attempt(call, budget, _Outcome(2))
     except _Retry as retry:
         raise retry.error from retry.error.__cause__
 
 
-@dataclass(frozen=True)
-class _Wording:
-    """post_json()'s ``timeout_hint`` and ``local_server``, for the markers _exchange() words."""
+@dataclass(frozen=True, repr=False)
+class _Call:
+    """What both attempts of one post_json() call share: its arguments, the headers encoded.
+    No repr: the headers hold the API key and the body the draft."""
 
-    timeout_hint: str = ""
-    local_server: str = ""
+    label: str
+    url: str
+    timeout: float
+    json: object
+    headers: httpx.Headers
+    meter: Meter | None
+    timeout_hint: str
+    local_server: str
 
 
 class _Outcome:
     """What one attempt saw, filled in by _exchange() as it goes, for the usage record, and
     how long the observer then took with it."""
 
-    def __init__(self, number: int = 1) -> None:
+    def __init__(self, number: int) -> None:
         self.number = number
         self.status: int | None = None
         self.error_kind: str | None = None
@@ -271,24 +280,14 @@ class _Outcome:
         self.observer_seconds = 0.0
 
 
-def _attempt(
-    label: str,
-    url: str,
-    timeout: float,
-    budget: float,
-    json: object,
-    headers: httpx.Headers,
-    meter: Meter | None = None,
-    outcome: _Outcome | None = None,
-    wording: _Wording | None = None,
-) -> dict[str, object]:
-    """One request, reported to ``meter`` (if any) however it ends."""
-    outcome = outcome or _Outcome()
+def _attempt(call: _Call, budget: float, outcome: _Outcome) -> dict[str, object]:
+    """One request, reported to the call's meter (if any) however it ends."""
+    meter, loopback = call.meter, is_loopback(call.url)
     if meter is not None:
-        meter.begin(loopback=is_loopback(url), attempt=outcome.number)
+        meter.begin(loopback=loopback, attempt=outcome.number)
     started = time.monotonic()
     try:
-        return _exchange(label, url, timeout, budget, json, headers, outcome, wording or _Wording())
+        return _exchange(call, budget, outcome)
     except BaseException:
         outcome.error_kind = outcome.error_kind or ERROR_UNEXPECTED
         raise
@@ -296,7 +295,7 @@ def _attempt(
         if meter is not None:
             ended = time.monotonic()
             meter.record(
-                loopback=is_loopback(url),
+                loopback=loopback,
                 attempt=outcome.number,
                 status=outcome.status,
                 error_kind=outcome.error_kind,
@@ -354,24 +353,6 @@ def _failed(label: str, exc: BaseException) -> str:
 TLS_REASON_MAX = 80
 
 
-def _tls_failure(exc: BaseException) -> ssl.SSLCertVerificationError | None:
-    """The certificate failure (``ssl.SSLCertVerificationError``: an untrusted or
-    self-signed certificate, a hostname mismatch) that caused ``exc``, if one did. Other TLS
-    errors, such as a handshake the network dropped (``SSLEOFError``), may pass on a second
-    try."""
-    import ssl  # httpx has loaded it already
-
-    return _cause(exc, ssl.SSLCertVerificationError)
-
-
-def _tls_error(exc: BaseException) -> bool:
-    """Whether a TLS error of any kind caused ``exc``: the server answered, so it is running
-    (an https base URL for a server that speaks plain HTTP ends this way)."""
-    import ssl  # httpx has loaded it already
-
-    return _cause(exc, ssl.SSLError) is not None
-
-
 def _cause[E: BaseException](exc: BaseException, kind: type[E]) -> E | None:
     """The first ``kind`` in ``exc``'s chain of causes, ``exc`` itself included."""
     seen: set[int] = set()
@@ -398,16 +379,7 @@ def tls_message(label: str, error: ssl.SSLCertVerificationError) -> str:
     )
 
 
-def _exchange(
-    label: str,
-    url: str,
-    timeout: float,
-    budget: float,
-    json: object,
-    headers: httpx.Headers,
-    outcome: _Outcome,
-    wording: _Wording,
-) -> dict[str, object]:
+def _exchange(call: _Call, budget: float, outcome: _Outcome) -> dict[str, object]:
     """One request, given ``budget`` seconds in total. httpx's own timeouts apply to each
     network operation, and its read timer restarts with every chunk, so a server that
     trickles bytes is cut off here once the budget is spent."""
@@ -415,18 +387,19 @@ def _exchange(
 
     from ..tls import verify
 
-    trust = verify(url)
-    transport = httpx.HTTPTransport(verify=trust) if is_loopback(url) else None
+    label, url = call.label, call.url
+    trust, loopback = verify(url), is_loopback(url)
+    transport = httpx.HTTPTransport(verify=trust) if loopback else None
     limits = httpx.Timeout(budget, connect=min(budget, CONNECT_TIMEOUT_MAX))
     stop_at = time.monotonic() + budget
     timed_out = ProviderError(
-        timed_out_message(label, timeout, wording.timeout_hint), transient=True
+        timed_out_message(label, call.timeout, call.timeout_hint), transient=True
     )
     content = bytearray()
     try:
         with (
             httpx.Client(timeout=limits, transport=transport, verify=trust) as client,
-            client.stream("POST", url, json=json, headers=headers) as response,
+            client.stream("POST", url, json=call.json, headers=call.headers) as response,
         ):
             outcome.status = response.status_code
             for chunk in response.iter_bytes():
@@ -449,12 +422,15 @@ def _exchange(
         ) from exc
     except httpx.ConnectError as exc:
         outcome.error_kind = ERROR_REFUSED
-        tls = _tls_failure(exc)
-        loopback = is_loopback(url)
+        import ssl  # httpx has loaded it already
+
+        # An untrusted or self-signed certificate, or a hostname mismatch. Any other TLS error,
+        # such as a handshake the network dropped, may pass on a second try.
+        tls = _cause(exc, ssl.SSLCertVerificationError)
         if tls is not None:
             message = tls_message(label, tls)
-        elif loopback and not _tls_error(exc):
-            message = refused_message(label, url, wording.local_server)
+        elif loopback and _cause(exc, ssl.SSLError) is None:  # a TLS error: a server answered
+            message = refused_message(label, url, call.local_server)
         else:
             message = _failed(label, exc)
         refused = ProviderError(message, transient=tls is None)
@@ -575,3 +551,53 @@ def finalize_content(
     if reason in _FILTERED:
         return result + FILTERED_NOTE.format(reason=reason)
     return result
+
+
+@dataclass
+class HttpProvider:
+    """What the three wire formats share: where a call goes, its limits, and what its usage
+    records and failure markers say. make_provider() fills it from the registry spec and the
+    call's settings."""
+
+    base_url: str
+    model: str
+    _: KW_ONLY
+    timeout: float = 30
+    temperature: float | None = None
+    # Receives one AttemptUsage per HTTP attempt; see providers/usage.py. ``local`` says the
+    # model runs on this machine (loopback, not a cloud model), so it has no cost to report.
+    observer: UsageObserver | None = field(default=None, repr=False, compare=False)
+    local: bool = False
+    # The provider in each usage record and how messages name it.
+    name: str = ""
+    label: str = ""
+    # The next steps its failure markers name (factory.timeout_hint(), cap_hint());
+    # ``local_server`` names a local server such as Ollama for a refused loopback connection.
+    # Empty names none.
+    timeout_hint: str = ""
+    cap_hint: str = ""
+    local_server: str = ""
+
+    def __post_init__(self) -> None:
+        self.base_url = self.base_url.rstrip("/")
+
+    def _post(
+        self,
+        path: str,
+        payload: object,
+        parse: UsageParser,
+        headers: Mapping[str, str] | None = None,
+    ) -> dict[str, object]:
+        meter = None
+        if self.observer is not None:
+            meter = Meter(self.observer, self.name, self.model, parse, self.local)
+        return post_json(
+            self.label,
+            self.base_url + path,
+            self.timeout,
+            json=payload,
+            headers=headers,
+            meter=meter,
+            timeout_hint=self.timeout_hint,
+            local_server=self.local_server,
+        )
