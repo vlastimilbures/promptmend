@@ -347,6 +347,20 @@ All notable changes to this project are documented here. The format follows
   pin, and Home and the Triggers tab show the triggers as the current release ships them.
 
 ### Fixed
+- Ollama no longer drops the start of a long prompt (the instructions) without a word (#476).
+  A draft that does not fit the model's context window gives `[promptmend: Ollama: the draft
+  does not fit the model's context window; raise OLLAMA_NUM_CTX]`, and a reply that fills the
+  window ends with the output-limit note. This needs Ollama 0.12.6 or later. The `default`
+  profile alone nearly fills a 4,096-token window, so with it a small window now gives this
+  marker. See "Ollama context window" in docs/configuration.md.
+- Half an emoji at the edge of a copied text is dropped instead of failing the call with
+  `'utf-8' codec can't encode character` (#476).
+- The usage history keeps a run whose model name looks like a secret (`WizardLM2:8x22b`,
+  `MiniCPM4.1-8B`): it was dropped and counted as a lost write. The name itself is still never
+  stored; the model shows as `not-recorded` (#480).
+- `doctor` warns about lost history writes only until 30 days after the last one, then shows
+  them as information; `tracking_incomplete` in `doctor --json` follows the same rule. The
+  message says that `promptmend history reset` deletes every recorded run (#480).
 - The data-protection gate finds more secrets (#474): GitHub's new installation tokens
   (`ghs_…_eyJ…`), Google `AQ.…` keys, the other GitLab and Slack token types, tokens of 15 more
   services (such as Atlassian, Google OAuth, HashiCorp Vault, Shopify and Stripe webhooks) and
@@ -477,6 +491,9 @@ All notable changes to this project are documented here. The format follows
   exited 1). In a management command's error text, and in the interface's, a key, token,
   password or card number (and what your `PROMPT_EXTRA_PATTERNS` match) is shown as
   `<redacted, N chars>`; an email address or a label in a path is kept.
+- `promptmend espanso deploy` no longer overwrites an edit you save to a match file while it
+  asks (#479): it writes nothing, says the files changed and exits 1. Run it again to see the
+  new plan. `setup --non-interactive --deploy` checks the same way, as the interface already did.
 
 ## 0.27.0 - 2026-11-17
 

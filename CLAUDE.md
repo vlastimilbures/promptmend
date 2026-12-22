@@ -18,8 +18,8 @@ stdout. Besides the triggers (`improve`, `persona`) there are management command
 Contributor install: `scripts/install_macos.sh` / `scripts/install_windows.ps1` (an editable
 `uv tool install` plus `espanso deploy`; agents never run them, see below).
 
-Checks (CONTRIBUTING "Checks"; CI runs `uv sync --locked`, then these, with `pytest --cov`
-held to `fail_under = 95`):
+Checks (CONTRIBUTING "Checks"; CI runs `uv sync --locked`, then these; `--cov`, held to
+`fail_under = 95`, on Python 3.14 only, and Python 3.15 only in the weekly and dispatched runs):
 
 ```bash
 uv run pytest --cov                             # unit tests, offline

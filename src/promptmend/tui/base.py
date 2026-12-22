@@ -1,5 +1,5 @@
 """What the interface's tabs and screens share: the Pane every tab is, its buttons,
-results and errors, and the deploy preview's digest."""
+results and errors."""
 
 from __future__ import annotations
 
@@ -199,19 +199,3 @@ def error_message(exc: Exception) -> str:
     if isinstance(exc, EXPECTED):
         return f"error: {common.redacted(str(exc) or type(exc).__name__)}"
     return f"error: {common.redacted(f'unexpected {type(exc).__name__}: {exc}')}"
-
-
-def manifest_digest(manifest: deploy.Manifest) -> list[tuple[str, dict[str, Any]]]:
-    return sorted((key, vars(entry)) for key, entry in manifest.entries.items())
-
-
-def plan_digest(plan: deploy.Plan) -> tuple[object, ...]:
-    """What a deploy preview showed: each file's state and content, the
-    launcher and the manifest it was compared with."""
-    return (
-        plan.espanso_dir,
-        plan.launcher,
-        [(s.name, s.state, s.current) for s in plan.steps],
-        manifest_digest(plan.manifest),
-        plan.orphans,
-    )
