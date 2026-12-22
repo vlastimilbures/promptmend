@@ -271,7 +271,6 @@ row when a change leaves something old working.
 
 | Path | Code | Unnecessary since | Earliest removal |
 |------|------|-------------------|------------------|
-| The note about a `.env` that earlier releases read (#275) | `paths.unread_env_files()`, read by `ConfigLayers.resolve()` (repair mode) and setup | 0.26.0 (2026-11-16) | The first release from 0.28.0 on that is out on or after 2026-12-16 |
 | A list setting saved in `config.toml` as an array (#231) | `config.saved_text()` | 0.27.0 (2026-11-17) | 0.29.0, not before 2026-12-17 |
 | doctor's "from an older release" wording for a deployed `-ip-` that still names `--provider openrouter` (#278) | The `openrouter` branch of `doctor.stale_pro_message()` only; `stale_pro_pins()` is a live check (any deployed `-ip-` pin that differs from `PROMPT_PRO_PROVIDER`, an edit of yours included) and stays | 0.27.0 (2026-11-17) | 0.29.0, not before 2026-12-17 |
 | `setup --plain`, the old name of `--non-interactive` (#405) | `commands/setup.py` | 0.28.0 | 0.30.0, not before 30 days after 0.28.0 |
@@ -554,7 +553,7 @@ promptmend/
 │   ├── install_windows.ps1       the same for Windows
 │   ├── install.ps1               Windows user installer (the exe, or uv), a Release asset (#186)
 │   ├── render_installer.py       release: install.ps1 with the version and zip hash filled in
-│   ├── build_windows.py          release: the frozen Windows zip (PyInstaller), trigger timing
+│   ├── build_windows.py          release: the frozen Windows zip (PyInstaller)
 │   ├── check_tool_lock.py        the tool venv's packages match uv.lock (#34)
 │   ├── update_match_history.py   regenerate match_history.py from the release tags
 │   ├── wordings.py               the fixed wordings, parsed from prompts/default.md (#283)
@@ -689,7 +688,7 @@ Add a pattern to `_PATTERNS` in `src/promptmend/redaction.py`, with a validator 
 `_VALIDATORS` if the raw regex is too broad. Bound every repeat that can run over ordinary text
 and match a value only for its existence (`{8}`, not `{8,}`), then add an input to
 `test_scan_is_fast_on_adversarial_input`. Add a row to the `MUST_DETECT` corpus and a near-miss
-row to `MUST_PASS` in `tests/test_redaction.py`; every bench draft must still scan clean. Rules
+row to `MUST_PASS` in `tests/gate_corpus.py`; every bench draft must still scan clean. Rules
 about the whole draft (like `bare_token`) belong in `scan_draft()`, which only the gate calls:
 `safe_repr()` uses `scan()` and must keep quoting short setting values. Build fake keys at runtime (`"sk-ant-" + body`) so no key-shaped
 literal lands in the repo. Patterns specific to one organisation belong in the user's

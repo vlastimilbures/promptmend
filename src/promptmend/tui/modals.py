@@ -50,7 +50,6 @@ class Field:
     options: Sequence[str] = ()
     value: str = ""
     secret: bool = False
-    placeholder: str = ""
 
 
 class _Dialog[T](ModalScreen[T]):
@@ -63,11 +62,12 @@ class _Dialog[T](ModalScreen[T]):
         self.cancel_value = cancel_value
 
     def heading(self) -> ComposeResult:
-        yield Label(self.dialog_title, classes="dialog-title")
+        yield Label(self.dialog_title, classes="dialog-title", markup=False)
         if self.preview:
             with VerticalScroll(classes="preview"):
                 yield Static(self.preview, markup=False)
 
+    @on(Button.Pressed, "#cancel")
     def action_cancel(self) -> None:
         self.dismiss(self.cancel_value)
 
@@ -107,10 +107,6 @@ class ConfirmModal(_Dialog[bool]):
     @on(Button.Pressed, "#confirm")
     def _confirm(self) -> None:
         self.dismiss(True)
-
-    @on(Button.Pressed, "#cancel")
-    def _cancel(self) -> None:
-        self.dismiss(False)
 
 
 class TextModal(_Dialog[None]):
@@ -175,10 +171,6 @@ class PickModal(_Dialog[str | UseDefault | None]):
     def _picked(self, event: OptionList.OptionSelected) -> None:
         self.dismiss(self.choices[event.option_index][1])
 
-    @on(Button.Pressed, "#cancel")
-    def _cancel(self) -> None:
-        self.dismiss(None)
-
     @on(Button.Pressed, "#use-default")
     def _use_default(self) -> None:
         self.dismiss(USE_DEFAULT)
@@ -227,10 +219,6 @@ class EditModal(_Dialog[str | UseDefault | None]):
             return
         self.query_one("#edit-error", Static).update(problem)
 
-    @on(Button.Pressed, "#cancel")
-    def _cancel(self) -> None:
-        self.dismiss(None)
-
     @on(Button.Pressed, "#use-default")
     def _use_default(self) -> None:
         self.dismiss(USE_DEFAULT)
@@ -239,7 +227,7 @@ class EditModal(_Dialog[str | UseDefault | None]):
 class FormModal(_Dialog[dict[str, str] | None]):
     """A few fields and a submit button; returns the values by field id, or None when
     cancelled. Its submit button is the confirmation for what the preview describes, except
-    prune and remove-key, which ask once more.
+    prune, which asks once more.
 
     Cancel has the focus when it opens, so Enter right after opening changes nothing. A
     caller whose first Enter destroys nothing passes ``focus``, a field id, to open in that
@@ -274,12 +262,7 @@ class FormModal(_Dialog[dict[str, str] | None]):
                         id=item.id,
                     )
                 else:
-                    yield Input(
-                        item.value,
-                        placeholder=item.placeholder,
-                        password=item.secret,
-                        id=item.id,
-                    )
+                    yield Input(item.value, password=item.secret, id=item.id)
             with Horizontal(classes="buttons"):
                 yield Button("Cancel", id="cancel")
                 yield Button(self.submit, id="submit", variant="primary")
@@ -302,7 +285,3 @@ class FormModal(_Dialog[dict[str, str] | None]):
     @on(Input.Submitted)
     def _submit(self) -> None:
         self.dismiss(self.values())
-
-    @on(Button.Pressed, "#cancel")
-    def _cancel(self) -> None:
-        self.dismiss(None)

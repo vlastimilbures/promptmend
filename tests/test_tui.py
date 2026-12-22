@@ -12,30 +12,43 @@ import json
 import os
 import re
 import sys
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Callable, Iterator
 from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from conftest import resolved_settings
+from conftest import FakeRunner, _plain, odd_rows, resolved_settings
 from rich.cells import cell_len
+from textual import events
 from textual.pilot import Pilot
+from textual.screen import ModalScreen
 from textual.widgets import Button, Input, OptionList, Select, Static
-from textual.worker import WorkerCancelled
+from tui_module import (
+    KEY,
+    BlockedLoad,
+    _with_env,
+    drive,
+    landed,
+    press,
+    ready,
+    settle,
+    tab_changes,
+    threads_now,
+    until,
+)
 
 from promptmend import (
     config,
     config_store,
     deploy,
     history,
-    paths,
     settings_service,
     smoke,
     update_check,
 )
 from promptmend.factory import PROVIDER_NAMES
-from promptmend.history import HistoryStore
+from promptmend.history import HistoryStore, history_path
 from promptmend.prompt_builder import PROFILES
 from promptmend.tui import (
     base,
@@ -55,7 +68,6 @@ from promptmend.tui.state import FULL, QUICK, State, gather, quick
 
 if TYPE_CHECKING:
     from conftest import SeedHistory
-    from textual.app import App
     from textual.widget import Widget
     from typer.testing import Result
 
@@ -63,94 +75,12 @@ if TYPE_CHECKING:
 
 # Kept at import, before the espanso fixture replaces it.
 REAL_RESOLVE_LAUNCHER = deploy.resolve_launcher
-# Built at runtime, so no key-shaped literal lands in the repo (gitleaks).
-KEY = "sk-or-v1-" + "cd34" * 16
-SIZE = (120, 50)
-
-
-class FakeRunner:
-    def __init__(self, answers: dict[str, str | deploy.CommandFailure]) -> None:
-        self.answers = answers
-        self.calls: list[list[str]] = []
-        # The Espanso folder the espanso fixture made (it answers `espanso path config`).
-        self.root = Path()
-
-    def __call__(self, argv: list[str]) -> str | deploy.CommandFailure | None:
-        self.calls.append(list(argv))
-        return self.answers.get(" ".join(argv))
 
 
 @pytest.fixture
-def espanso(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeRunner:
-    """Espanso's folder, found and running through a fake runner, and this install's
-    launcher resolved to a fixed path."""
-    root = tmp_path / "espanso"
-    (root / "match").mkdir(parents=True)
-    fake = FakeRunner(
-        {
-            "espanso path config": f"{root}\n",
-            "espanso status": "espanso is running",
-            "espanso restart": "",
-        }
-    )
-    monkeypatch.setattr(deploy, "run_command", fake)
-    launcher = tmp_path / "bin" / "promptmend"
-    launcher.parent.mkdir()
-    launcher.write_text("", encoding="utf-8")
-    monkeypatch.setattr(deploy, "resolve_launcher", lambda **_: deploy.Launcher(launcher, "uv"))
-    fake.root = root
-    return fake
-
-
-@pytest.fixture
-def saved(monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Saved mode: config.toml and the secrets file are read and written (per-test dirs)."""
-    monkeypatch.delenv("PROMPTMEND_ENV")
-    return paths.user_config_dir()
-
-
-async def settle(pilot: Pilot[int]) -> None:
-    """Let every worker (the state load, an action) and what it set off finish."""
-    for _ in range(4):
-        await pilot.pause()
-        # A newer state load cancels an older one (exclusive group "load"), as a deploy's
-        # early reload and _done()'s do on a slow runner (#215): that one never completes.
-        waits = [worker.wait() for worker in pilot.app.workers]
-        # Bounded (#375): a worker that never ends fails here with every thread's stack.
-        try:
-            results = await asyncio.wait_for(asyncio.gather(*waits, return_exceptions=True), 30)
-        except TimeoutError:
-            raise AssertionError(f"a worker never ended\n{threads_now(pilot.app)}") from None
-        for result in results:
-            if isinstance(result, BaseException) and not isinstance(result, WorkerCancelled):
-                raise result
-    await pilot.pause()
-
-
-def drive(
-    scenario: Callable[[ManageApp, Pilot[int]], Awaitable[None]],
-    *,
-    settled: bool = True,
-    size: tuple[int, int] = SIZE,
-    **kwargs: Any,
-) -> ManageApp:
-    """Run ``scenario`` on a ManageApp(**kwargs) in a ``size`` terminal, once every load has
-    ended (``settled``) or at once (a scenario whose loader blocks waits itself, see
-    until())."""
-    app = ManageApp(**kwargs)
-
-    async def main() -> None:
-        async with app.run_test(size=size) as pilot:
-            if settled:
-                await settle(pilot)
-            await scenario(app, pilot)
-            # A check still on its way would land while run_test() tears the screens down,
-            # which repaints a pane whose widgets are gone (#350): it lands here first.
-            if app.state is not None and app.state.pending is not None:
-                await landed(app, pilot)
-
-    asyncio.run(main())
-    return app
+def espanso(running_espanso: FakeRunner) -> FakeRunner:
+    """Found and running here, where the other files' ``espanso`` is only its folder."""
+    return running_espanso
 
 
 def _state(app: ManageApp) -> State:
@@ -382,15 +312,6 @@ async def focus_a_key_field(wizard: SetupScreen, pilot: Pilot[int]) -> Input:
     return field
 
 
-async def landed(app: ManageApp, pilot: Pilot[int]) -> State:
-    """Wait (pausing, at most ~10 s) until the late update check is on screen."""
-    for _ in range(1000):
-        if app.state is not None and app.state.update.state != update_check.CHECKING:
-            return app.state
-        await pilot.pause(0.01)
-    raise AssertionError("the update check never landed")
-
-
 def test_the_version_row_fills_in_on_every_screen(
     espanso: FakeRunner, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -542,55 +463,6 @@ ONE_THREAD = pytest.param(
         sys.platform == "win32", reason="Textual's timers sleep in the pool on Windows"
     ),
 )
-
-
-def threads_now(app: App[Any] | None = None) -> str:
-    """Every thread's stack (and the app's workers): what a wait that never ended was held by,
-    for a CI run no one can step through (the Windows 3.12 runs of #317)."""
-    import sys
-    import threading
-    import traceback
-
-    frames = sys._current_frames()
-    parts: list[str] = []
-    for thread in threading.enumerate():
-        frame = frames.get(thread.ident or -1)
-        stack = "".join(traceback.format_stack(frame)) if frame else "  (no frame)\n"
-        parts.append(f"--- thread {thread.name!r} daemon={thread.daemon}\n{stack}")
-    if app is not None:
-        workers = [f"{w.group}/{w.name}: {w.state.name}" for w in app.workers]
-        parts.append(f"--- workers {workers}")
-    return "\n".join(parts)
-
-
-async def until(
-    pilot: Pilot[int], done: Callable[[], bool], why: Callable[[], object] = lambda: ""
-) -> None:
-    """Pause (at most ~10 s of pauses) until ``done()``: for a scenario whose full load is
-    blocked, which settle() would wait for. ``why()`` says what was seen when it never is,
-    followed by every thread's stack."""
-    for _ in range(1000):
-        if done():
-            return
-        await pilot.pause(0.01)
-    raise AssertionError(f"never happened: {why()}\n{threads_now(pilot.app)}")
-
-
-class BlockedLoad:
-    """gather(), held until released: the full stage of a slow doctor and plan."""
-
-    def __init__(self) -> None:
-        import threading
-
-        self.release = threading.Event()
-        self.calls = 0
-        self.firsts: list[State | None] = []
-
-    def __call__(self, group_by: str, first: State | None = None) -> State:
-        self.calls += 1
-        self.firsts.append(first)
-        assert self.release.wait(10), f"never released\n{threads_now()}"
-        return gather(group_by, first)
 
 
 def _home_text(app: ManageApp) -> str:
@@ -1246,11 +1118,6 @@ def table_rows(app: ManageApp, tab: str, selector: str) -> dict[str, list[str]]:
     return found
 
 
-async def press(app: ManageApp, pilot: Pilot[int], selector: str) -> None:
-    app.screen.query_one(selector, Button).press()
-    await settle(pilot)
-
-
 async def click_on(app: ManageApp, pilot: Pilot[int], selector: str) -> None:
     """A real click that lands on ``selector``. Pilot.click() says whether the widget was
     under the pointer when the click arrived; on a slow runner it can miss while the pane is
@@ -1336,37 +1203,6 @@ async def pick(app: ManageApp, pilot: Pilot[int], name: str, value: str) -> None
     await settle(pilot)
 
 
-@pytest.fixture
-def record_ops(seed_history: SeedHistory) -> Callable[..., None]:
-    """record_ops(n) seeds n recorded -i- calls to OpenRouter."""
-
-    def record(n: int = 2) -> None:
-        for _ in range(n):
-            op = {
-                "id": history.new_operation_id(),
-                "origin": "espanso_managed",
-                "trigger_id": "-i-",
-                "kind": "improve",
-                "profile_id": "default",
-                "outcome": "ok",
-                "latency_ms": 1000.0,
-            }
-            attempt = {
-                "provider": "openrouter",
-                "requested_model": "google/gemini-3.5-flash-lite",
-                "endpoint": "remote",
-                "status": 200,
-                "latency_ms": 900.0,
-                "output": 30,
-                "input_uncached": 100,
-                "charged_amount": Decimal("0.0001"),
-                "charged_unit": "credits",
-            }
-            seed_history(op, [attempt])
-
-    return record
-
-
 # --- app, keys, theme ---------------------------------------------------------------------
 
 
@@ -1397,19 +1233,6 @@ def test_digits_switch_tabs_and_t_toggles_contrast(espanso: FakeRunner) -> None:
 DIGITS = {tab: str(n) for n, tab in enumerate(TABS, start=1)}
 # What has the focus as a tab opens: its list on Home and Settings, the tab bar elsewhere.
 ARRIVAL = {"home": "#home-rows", "settings": "#settings-list"}
-
-
-def tab_changes(app: ManageApp) -> list[str]:
-    """Every value TabbedContent.active takes from now on."""
-    from textual.widgets import TabbedContent
-
-    changes: list[str] = []
-
-    def changed(tab: str) -> None:
-        changes.append(tab)
-
-    app.main.watch(app.main.query_one(TabbedContent), "active", changed, init=False)
-    return changes
 
 
 def _takes_text(widget: Widget) -> bool:
@@ -1868,8 +1691,7 @@ def test_a_form_refuses_to_focus_a_field_it_does_not_have() -> None:
 
 
 def test_set_key_opens_with_the_cursor_in_a_field(saved: Path, espanso: FakeRunner) -> None:
-    """#392: with the key picked, typing goes into the hidden value and Enter saves it;
-    without one, the key picker has the focus."""
+    """#392: typing goes into the hidden value and Enter saves it."""
 
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
         await on_row(app, pilot, "OPENROUTER_API_KEY", "enter")
@@ -1879,10 +1701,6 @@ def test_set_key_opens_with_the_cursor_in_a_field(saved: Path, espanso: FakeRunn
         await settle(pilot)
         assert not isinstance(app.screen, FormModal)
         assert settings_rows(app)["OPENROUTER_API_KEY"].value == "set"
-        settings_tab(app).set_key()
-        await settle(pilot)
-        assert isinstance(app.screen, FormModal)
-        assert _focused_id(app) == "key-name"
 
     drive(scenario)
     assert config_store.saved_secret_names() == ("OPENROUTER_API_KEY",)
@@ -1895,9 +1713,6 @@ def test_a_destructive_dialog_still_opens_on_cancel(saved: Path, espanso: FakeRu
 
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
         await on_row(app, pilot, "ANTHROPIC_API_KEY", "u")
-        assert isinstance(app.screen, FormModal)
-        assert _focused_id(app) == "cancel"
-        await press(app, pilot, "#submit")
         assert isinstance(app.screen, ConfirmModal)
         assert _focused_id(app) == "cancel"
         await pilot.press("enter")
@@ -2075,7 +1890,7 @@ def test_settings_set_a_key_never_shows_it(saved: Path, espanso: FakeRunner) -> 
         await pilot.press("enter")
         await settle(pilot)
         assert isinstance(app.screen, FormModal)
-        assert app.screen.query_one("#key-name", Select).value == "OPENROUTER_API_KEY"
+        assert app.screen.dialog_title == "Save OPENROUTER_API_KEY in the secrets file"
         assert app.screen.query_one("#key-value", Input).password
         await fill(app, pilot, key_value=f"  {KEY} ")
         assert KEY not in app.export_screenshot()
@@ -2110,21 +1925,91 @@ def test_settings_refuse_an_empty_key_and_legacy_mode(espanso: FakeRunner) -> No
     drive(scenario)
 
 
+async def type_ahead(app: ManageApp, pilot: Pilot[int], *keys: str) -> None:
+    """Send ``keys`` at once, as a slow link delivers them: no pause between two keys."""
+    for key in keys:
+        name = "slash" if key == "/" else key
+        app.post_message(events.Key(name, key if len(key) == 1 else None))
+    await settle(pilot)
+
+
+@pytest.mark.parametrize(
+    ("key", "command"),
+    [
+        ("u", "config unset PROMPT_GATE_LOCAL"),
+        ("space", "config set PROMPT_GATE_LOCAL false"),
+        ("enter", "config set PROMPT_GATE_LOCAL false"),
+    ],
+)
+@pytest.mark.parametrize("query", ["", "privacy"])
+def test_settings_keys_act_on_the_highlighted_row_without_a_pause(
+    saved: Path, espanso: FakeRunner, key: str, command: str, query: str
+) -> None:
+    """#501: a key between two arrows acts on the row highlighted when it is pressed, neither
+    the one just left nor the next; with the filter on too."""
+    for name in ("PROMPT_LOCAL_ONLY", "PROMPT_GATE_LOCAL"):
+        settings_service.save_setting(name, "true")
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await open_tab(app, pilot, "settings")
+        settings = settings_tab(app)
+        settings.query_one("#settings-filter", Input).value = query
+        await on_row(app, pilot, "PROMPT_LOCAL_ONLY")
+        await type_ahead(app, pilot, "down", key, "down")
+        assert [entry.command for entry in app.session] == [f"promptmend {command}"]
+        listing = settings.query_one(settings_pane.SettingsList)
+        assert settings.cursor == "PROMPT_GATE_OVERRIDE"
+        assert listing.highlighted == listing.get_option_index("PROMPT_GATE_OVERRIDE")
+
+    drive(scenario)
+
+
+def test_settings_a_refill_between_two_keys_keeps_the_highlighted_row(
+    saved: Path, espanso: FakeRunner
+) -> None:
+    """#501: a reload's refill between Down and u put the cursor back on the row just left."""
+    settings_service.save_setting("PROMPT_GATE_LOCAL", "true")
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await on_row(app, pilot, "PROMPT_LOCAL_ONLY")
+        settings = settings_tab(app)
+        listing = settings.query_one(settings_pane.SettingsList)
+        listing.action_cursor_down()
+        settings.show(_state(app))
+        listing.action_reset()
+        await settle(pilot)
+        assert app.session[-1].command == "promptmend config unset PROMPT_GATE_LOCAL"
+        assert settings.cursor == "PROMPT_GATE_LOCAL"
+        assert listing.highlighted == listing.get_option_index("PROMPT_GATE_LOCAL")
+
+    drive(scenario)
+
+
+def test_settings_a_filter_typed_without_a_pause_resets_nothing(
+    saved: Path, espanso: FakeRunner
+) -> None:
+    """#501: the u of `/url` reached the list, which reset the highlighted setting."""
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await on_row(app, pilot, "OPENROUTER_MODEL")
+        await type_ahead(app, pilot, *"/url")
+        assert app.session == []
+        assert app.focused is settings_tab(app).query_one(settings_pane.FilterInput)
+
+    drive(scenario)
+
+
 def test_settings_remove_a_key_after_confirming(saved: Path, espanso: FakeRunner) -> None:
     config_store.save_secret("ANTHROPIC_API_KEY", KEY)
 
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
-        # u on a key's row is Remove key, with that key picked.
         await on_row(app, pilot, "ANTHROPIC_API_KEY", "u")
-        assert isinstance(app.screen, FormModal)
-        assert app.screen.query_one("#key-name", Select).value == "ANTHROPIC_API_KEY"
-        await press(app, pilot, "#submit")
         assert isinstance(app.screen, ConfirmModal)
+        assert app.screen.dialog_title == "Delete ANTHROPIC_API_KEY from the secrets file?"
         await press(app, pilot, "#cancel")
         assert config_store.saved_secret_names() == ("ANTHROPIC_API_KEY",)
         await pilot.press("u")
         await settle(pilot)
-        await fill(app, pilot)
         await pilot.press("y")
         await settle(pilot)
         assert pane(app, "settings").last_message == (
@@ -2132,12 +2017,35 @@ def test_settings_remove_a_key_after_confirming(saved: Path, espanso: FakeRunner
         )
         assert app.session[-1].command == "promptmend secrets remove ANTHROPIC_API_KEY"
         assert settings_rows(app)["ANTHROPIC_API_KEY"].value == "not set"
-        await pilot.press("u")
-        await settle(pilot)
-        assert "holds no key" in pane(app, "settings").last_message
 
     drive(scenario)
     assert config_store.saved_secret_names() == ()
+
+
+@pytest.mark.parametrize(
+    ("environment", "elsewhere"), [(False, ""), (True, " It comes from environment.")]
+)
+def test_settings_u_on_an_unsaved_key_only_says_so(
+    saved: Path,
+    espanso: FakeRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    environment: bool,
+    elsewhere: str,
+) -> None:
+    """#483: another key that is saved is never offered instead."""
+    config_store.save_secret("ANTHROPIC_API_KEY", KEY)
+    if environment:
+        monkeypatch.setenv("OPENROUTER_API_KEY", KEY)
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await on_row(app, pilot, "OPENROUTER_API_KEY", "u")
+        assert not isinstance(app.screen, ModalScreen)
+        assert pane(app, "settings").last_message == (
+            f"OPENROUTER_API_KEY is not saved in the secrets file; nothing to do.{elsewhere}"
+        )
+
+    drive(scenario)
+    assert config_store.saved_secret_names() == ("ANTHROPIC_API_KEY",)
 
 
 def test_settings_remove_a_key_still_set_elsewhere(
@@ -2148,7 +2056,6 @@ def test_settings_remove_a_key_still_set_elsewhere(
 
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
         await on_row(app, pilot, "OPENROUTER_API_KEY", "u")
-        await fill(app, pilot)
         await press(app, pilot, "#confirm")
         assert pane(app, "settings").last_message.endswith("it is still set, from environment.")
 
@@ -2925,8 +2832,6 @@ def test_settings_summary_line_of_a_failing_row_without_detail() -> None:
     """#389: a deployed trigger naming a provider no route knows is a FAIL with no detail;
     its summary line says so in Home's status word, never looking healthy. A stale deployed
     -ip- says redeploy, as Home does."""
-    from test_tui_home import _with_env, ready
-
     unknown = [
         dataclasses.replace(t, provider="nosuch") if t.trigger == "-i-" else t
         for t in ready().triggers
@@ -3085,7 +2990,7 @@ def test_settings_keys_act_only_on_their_tab(espanso: FakeRunner) -> None:
     ("name", "key", "modal"),
     [
         ("OPENROUTER_API_KEY", "enter", FormModal),
-        ("OPENROUTER_API_KEY", "u", FormModal),
+        ("OPENROUTER_API_KEY", "u", ConfirmModal),
         ("PROMPT_PROVIDER", "enter", PickModal),
         ("PROMPT_PRO_PROFILE", "enter", PickModal),
         ("OLLAMA_MODEL", "enter", EditModal),
@@ -3318,24 +3223,32 @@ def test_editor_command() -> None:
     assert profiles_pane.editor_command({}, windows=True, which=nowhere) == ["notepad"]
     both = {"VISUAL": "vim", "EDITOR": "code --wait"}
     assert profiles_pane.editor_command(both, windows=False, which=nowhere) == ["vim"]
+    blank = {"VISUAL": "  ", "EDITOR": "nano"}
+    assert profiles_pane.editor_command(blank, windows=False, which=nowhere) == ["nano"]
+    blank["EDITOR"] = " "
+    assert profiles_pane.editor_command(blank, windows=False, which=nowhere) == ["vi"]
 
 
+@pytest.mark.parametrize("editor", ["no-such-editor", '"open quote'])
 def test_profiles_editor_that_cannot_start(
-    espanso: FakeRunner, monkeypatch: pytest.MonkeyPatch
+    espanso: FakeRunner, monkeypatch: pytest.MonkeyPatch, editor: str
 ) -> None:
+    """One that is not there, or whose command has an open quote (#483): the app resumes."""
+    from contextlib import contextmanager
+
     _user_profile()
+    monkeypatch.setenv("VISUAL", editor)
+    resumed: list[bool] = []
 
-    def missing(target: Path) -> int:
-        raise FileNotFoundError("no-such-editor")
-
-    monkeypatch.setattr(profiles_pane, "run_editor", missing)
+    @contextmanager
+    def suspend() -> Iterator[None]:
+        yield
+        resumed.append(True)  # like Textual's: not reached when the block raises
 
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
-        from contextlib import nullcontext
-
         from textual.widgets import DataTable
 
-        monkeypatch.setattr(app, "suspend", nullcontext)
+        monkeypatch.setattr(app, "suspend", suspend)
         await pilot.press("3")
         table = pane(app, "profiles").query_one("#profiles", DataTable)
         table.move_cursor(row=table.get_row_index("user:mine"))
@@ -3343,6 +3256,7 @@ def test_profiles_editor_that_cannot_start(
         assert "could not start the editor" in pane(app, "profiles").last_message
 
     drive(scenario)
+    assert resumed == [True]
 
 
 def test_run_editor(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -3688,6 +3602,23 @@ def test_history_stats_export_prune_reset(
     assert len(json.loads(out.read_text("utf-8"))["operations"]) == 2
 
 
+def test_the_reset_confirmation_shows_the_whole_path(
+    espanso: FakeRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#483: `[work]` in the path is text, not markup, and a long path wraps."""
+    for name in ("XDG_DATA_HOME", "LOCALAPPDATA"):
+        monkeypatch.setenv(name, str(tmp_path / ("long" * 10) / "[work]"))
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await pilot.press("5")
+        await press(app, pilot, "#reset")
+        title = app.screen.query_one(".dialog-title", Static)
+        assert str(title.render()) == f"Delete every usage record in {history_path()}?"
+        assert title.region.right <= app.screen.query_one(".dialog").region.right
+
+    drive(scenario)
+
+
 PLUS_TWO = "UTC+2"
 
 
@@ -3853,26 +3784,6 @@ def test_history_last_runs_on_a_read_error(
     drive(scenario)
 
 
-def _odd_rows() -> None:
-    """Rows no record() writes (another tool edited the database), newer than the rest."""
-    import sqlite3
-
-    rows = [
-        (b"\x00\xff", 1.0),
-        ("9999-12-31T23:59:59.999999Z", 1.0),
-        ("2027-01-01 00:00:00", 1.0),
-        ("2026-12-01T00:00:00.000000Z", "soon"),
-    ]
-    with sqlite3.connect(history.history_path()) as conn:
-        for when, latency in rows:
-            conn.execute(
-                "INSERT INTO operations VALUES (?, ?, 'direct', NULL, 'improve', NULL, 'ok', ?,"
-                " '1.0')",
-                (history.new_operation_id(), when, latency),
-            )
-    conn.close()
-
-
 def test_odd_stored_rows_never_break_the_history_tab(
     espanso: FakeRunner, seed_history: SeedHistory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -3880,7 +3791,7 @@ def test_odd_stored_rows_never_break_the_history_tab(
     gated buttons and the tabs painted after History are all there."""
     _plus_two(monkeypatch)
     _seed_runs(seed_history, 1)
-    _odd_rows()
+    odd_rows(None)
 
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
         await pilot.press("5")
@@ -3890,8 +3801,8 @@ def test_odd_stored_rows_never_break_the_history_tab(
         assert [row[0] for row in rows] == [
             "?",
             "'9999-12-3…",
-            "'2027-01-0…",
-            "12-01 02:00",
+            "'2099-06-0…",
+            "06-01 02:00",
             "11-28 11:00",
         ]
         assert rows[3][1] == "(none)"
@@ -4653,8 +4564,6 @@ def test_ui_opens(terminal: dict[str, Any], args: tuple[str, ...]) -> None:
 # The intro is gone (#245), and so, since #414, is its `--no-intro`: a usage error, which
 # opens nothing.
 def test_ui_no_intro_is_a_usage_error(terminal: dict[str, Any]) -> None:
-    from test_commands import _plain
-
     result = _invoke("ui", "--no-intro")
     assert result.exit_code == 2
     assert "No such option: --no-intro" in _plain(result.output)

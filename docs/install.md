@@ -292,21 +292,19 @@ After any install, run one of these in a terminal:
 
 - `promptmend setup` walks you through it one step at a time on a full screen
   ([Setup](interface.md#setup)): say whether you will use the cloud triggers (an OpenRouter
-  key), the local ones (Ollama or LM Studio; this saves `PROMPT_LOCAL_ONLY=true`, so the cloud
-  triggers refuse) or both, paste each API key those triggers need (hidden, saved in
-  `secrets.toml`), pick the default profile and paste or clipboard output (saved in
-  `config.toml`), deploy the match files after seeing what changes, and run a smoke test of
-  `improve` on your triggers' path against a stub on `127.0.0.1` (never a paid call, never
-  your real key). It ends with what is left to do and how to try a trigger your answer
-  leaves you (`-il-` after local, `-i-` otherwise). `promptmend setup --non-interactive`
-  prints the same steps and asks nothing.
+  key), the local ones (Ollama or LM Studio; this saves `PROMPT_LOCAL_ONLY=true`, so the
+  cloud triggers refuse) or both, paste each API key those triggers need (hidden, saved in
+  `secrets.toml`; the OpenRouter account needs credits), pick the default profile and paste
+  or clipboard output (saved in `config.toml`), deploy the match files after seeing what
+  changes (with a link to Espanso when it is not found), and run a smoke test of `improve`
+  on your triggers' path against a stub on `127.0.0.1` (never a paid call, never your real
+  key). It ends with what is left to do (Espanso missing or not running, say) and how to try
+  a trigger your answer leaves you (`-il-` after local, `-i-` otherwise). `promptmend setup
+  --non-interactive` prints the same steps and asks nothing.
 - `promptmend` opens the [full-screen interface](interface.md), which does the same through
   its tabs.
 
-`setup` also names a `.env` left in the config folder (or an editable install's checkout),
-which is no longer read (see
-[From 0.25 or earlier](#from-025-or-earlier-settings-in-a-env)). In a script, pass the key on
-stdin and nothing is asked:
+In a script, pass the key on stdin and nothing is asked:
 
 ```bash
 promptmend setup --non-interactive --api-key-stdin --deploy < key.txt
@@ -476,10 +474,9 @@ Before you upgrade, while 0.25.0 is still installed:
 2. From a checkout install (one made with the install scripts), `profiles migrate --checkout
    PATH` copies the profiles you added or edited there into your profile folder.
 
-Already upgraded? Your settings are not lost: the `.env` is still there. `doctor` and
-`config validate` report one in the config folder, or in the checkout while an editable
-install runs from it (not once a release replaced it). Set `PROMPTMEND_ENV` to it to keep using it, or save its settings
-again with `promptmend setup` (see [Settings in a .env](configuration.md#settings-in-a-env)).
+Already upgraded? Your settings are not lost: the `.env` is still there, in the config folder or
+the checkout, but it is ignored and nothing reports it. To take its settings over, see
+[Settings in a .env](configuration.md#settings-in-a-env).
 Copy a profile you edited in a checkout into the profile folder by hand
 ([Profiles](profiles.md)).
 

@@ -38,35 +38,36 @@ test on your triggers' path), and by a Try tab run you confirm.
 
 ## Setup
 
-`promptmend setup` in a terminal opens the interface on its setup, one step at a time, with
-the steps listed on the left: `▶` marks where you are, and each step you have passed is
-marked as Done lists it: `✓` done, `–` skipped or not run (a test you did not run, a step
-`--no-deploy` or `--no-smoke-test` leaves out), `✗` failed or still to do (a key the
-triggers need is not set, the match files are not deployed or Espanso's folder was not
-found, the test failed), `…` not known yet (the first read of the match folder has not landed; a later re-read
-keeps the last result on screen). A step
+`promptmend setup` in a terminal opens the interface on its setup, one step at a time,
+with the steps listed on the left: `▶` marks where you are, and each step you have passed
+is marked as Done lists it: `✓` done, `–` skipped or not run (a test you did not run, a
+step `--no-deploy` or `--no-smoke-test` leaves out), `✗` failed or still to do (a key the
+triggers need is not set, the match files are not deployed, Espanso's folder was not
+found, Espanso is missing or not running, the test failed), `…` not known yet (the first
+read of the match folder has not landed, or whether Espanso runs is still being checked or
+could not be told; a later re-read keeps the last match folder result on screen). A step
 not reached yet has no mark. A test with nothing to run (the answer local, with no trigger
 that stays on this computer) is not run too, as `setup --non-interactive` lists it as left
-to do. The first time you open `promptmend` with nothing set up yet (no
-`config.toml`, no key, no match file), it opens by itself, once; Home's "Setup…" opens it any
-time.
+to do. The first time you open `promptmend` with nothing set up yet (no `config.toml`, no
+key, no match file), it opens by itself, once; Home's "Setup…" opens it any time.
 
 | Step | What you do |
 |------|-------------|
-| Welcome | Read what setup does and what the usage history keeps, and which `.env` it no longer reads, if one is left |
+| Welcome | Read what setup does and what the usage history keeps |
 | Cloud or local | Say which triggers you will use: cloud (`-i-`, `-iok-`, `-ip-`, `-if-` on OpenRouter), local (`-il-` on Ollama, `-ilm-` on LM Studio) or both. Each choice names the providers its triggers run on with your settings (an Ollama on another computer counts as cloud). Local saves `PROMPT_LOCAL_ONLY=true`, so the cloud triggers paste a refusal instead of sending the draft; the step names them before you press Next. Cloud or both remove `PROMPT_LOCAL_ONLY` again |
-| API keys | Paste each key the triggers need (hidden); the step names the triggers each key is for, and after local says that none is needed |
+| API keys | Paste each key the triggers need (hidden); the step opens in the first such field that is not set, names the triggers each key is for and where to get an OpenRouter key, and after local says that none is needed |
 | Profile | Pick the profile; each line says how it rewrites. After cloud or both it sets `PROMPT_PROFILE`, for the cloud triggers; after local it sets `PROMPT_LOCAL_PROFILE` (preselected: its current value, `general` by default), which `-il-` and `-ilm-` follow. The step names the triggers it is for. An empty `PROMPT_LOCAL_PROFILE` (it follows `PROMPT_PROFILE`) stays empty when you keep the profile it gives |
 | Output | Paste (the rewrite replaces the trigger) or clipboard (`PROMPT_OUTPUT`: the rewrite waits on the clipboard; see [Output](usage.md#output-paste-or-clipboard)) |
-| Espanso | See the match folder and each file in words (not deployed yet, up to date, you edited it), then deploy them; a file you edited is kept |
+| Espanso | See the match folder and each file in words (not deployed yet, up to date, you edited it), then deploy them; a file you edited is kept. Opening the step reads the folder again, so an Espanso installed meanwhile is found; when Espanso is not found it says where to get it |
 | Test | Run `improve` against a stub on `127.0.0.1` on the path your triggers take: `-i-`'s for cloud, the first trigger that stays on this computer for local (`-il-`'s on Ollama), both for both; no provider is called, and with no local trigger nothing runs |
-| Done | A checklist of what is set and what is left (cloud or local, the profile, the output, the keys), with the command for each, and how to try a trigger your answer leaves you (`-il-` after local, `-i-` otherwise), worded by the output |
+| Done | A checklist of what is set and what is left (cloud or local, the profile, the output, the keys, the match files, whether Espanso was running when setup last checked), with the command for each, and how to try a trigger your answer leaves you (`-il-` after local, `-i-` otherwise), worded by the output |
 
 Setup never asks for `PROMPT_PROVIDER`: no trigger reads it. It only picks the provider of a
 bare `promptmend improve` and the Try tab (the Settings tab shows it under Advanced). On a re-run, local is marked current while `PROMPT_LOCAL_ONLY` is true;
 cloud and both are not stored, so neither is marked.
 
-Next and Back (or Escape) move between the steps; Enter on a list picks and moves on. `q`
+Next and Back (or Escape) move between the steps; Enter on a list picks and moves on, and
+Enter in a key field does what Next does (an empty field is left as it is). `q`
 (Quit setup, in the footer on every step) leaves setup, and so does Escape on Welcome:
 opened by `promptmend setup` it exits (code 0, as Done's Quit), opened from Home it goes back
 to Home, where a second `q` quits the interface. While a key field has the focus `q` types
@@ -238,7 +239,7 @@ The list has the focus when the tab opens. Its keys:
 | Up, Down, `j`, `k` | Move |
 | Space | Switch a true/false setting, saved at once. On the fold line, show or hide the advanced settings |
 | Enter | On the fold line, show or hide the advanced settings. Elsewhere: switch a true/false setting; pick from a list (the current value and the default marked `(current)` and `(default)`); type a value (prefilled, the persona too), checked as the CLI reads it: a rejected value or one that looks like a key stays in the dialog with the reason, and nothing is saved. Both dialogs have a **Use default** button, the same as `u`. On a key's row, the Set key dialog |
-| `u` | Back to the default (`config unset`). On a key's row, the Remove key dialog; on the fold line, nothing. Only while the list has the focus |
+| `u` | Back to the default (`config unset`). On a key's row, delete that key from the secrets file, once you confirm; for a key not saved there, a message says so, and names the environment when the key comes from it. On the fold line, nothing. Only while the list has the focus |
 | `/` | Filter by name or group (a [renamed setting](configuration.md#renamed-settings) by its old name too, so `ALLOW_CLOUD_OVERRIDE` finds `PROMPT_GATE_OVERRIDE`). The filter searches all 49 settings, the advanced ones too, whether the fold is open or not, and shows the count as `N of 49`; the fold line and the two Triggers lines are hidden while it holds text. Escape clears it and goes back to the list, the fold as it was |
 
 Every change is saved in `config.toml` as `promptmend config set` saves it (keys in the secrets
