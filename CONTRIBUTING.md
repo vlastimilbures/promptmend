@@ -57,7 +57,7 @@ also test Python 3.15 on Linux. Gitleaks scans every push for secrets.
 ```bash
 uv run pytest                                   # unit tests, no network
 uv run ruff check . && uv run ruff format --check .
-uv run mypy                                     # strict: src, scripts and tests
+uv run mypy                                     # strict: src, scripts, tests, packaging
 uv run pre-commit run --all-files               # also YAML checks, gitleaks and zizmor
 ```
 
@@ -111,10 +111,11 @@ uv run pytest -m live
 
 ## Ground rules
 
-- **The Espanso contract.** The CLI prints the result with no trailing newline, and every failure
-  as `[promptmend: …]` with exit code 0. Espanso cannot show stderr or exit codes, so a
-  traceback or a blank line reaches the user as a silent failure. Print only through
-  `trigger.emit()`, which strips control and invisible characters from whatever gets pasted.
+- **The Espanso contract.** `improve` prints the result with no trailing newline, and every
+  failure as `[promptmend: …]` with exit code 0. Espanso cannot show stderr or exit codes, so a
+  traceback or a blank line reaches the user as a silent failure. On the trigger path print
+  through `trigger.emit()`, which strips control and invisible characters from whatever gets
+  pasted; only the watchdog writes its marker itself.
   `tests/test_trigger_contract.py` compares the whole stdout of `improve` and `persona` byte
   for byte; a change there is a change to what every trigger pastes. On Windows each newline
   in the output is printed as CRLF (Python's standard streams translate it there); the test
@@ -139,7 +140,8 @@ uv run pytest -m live
   fact has one home (the settings tables in `docs/configuration.md`, the exit codes in
   `docs/commands.md`, the benchmark numbers in `docs/benchmark.md`); link to it rather than
   repeat it. README.md is also the PyPI page, so its links and images are absolute and it uses
-  no mermaid or alert blocks, and no HTML but `<details>`/`<summary>` and `<picture>`.
+  no mermaid or alert (`> [!`) blocks, and no HTML but `<details>`/`<summary>` and
+  `<picture>`/`<source>`/`<img>`.
   `tests/test_docs.py` checks the commands, options, settings and links.
 - **Flow diagram.** README's diagram is drawn from `docs/flow.mmd`. After editing it, run
   `python3 scripts/render_diagram.py` (needs Node.js; `--browser <path to Chrome>` reuses an
@@ -495,7 +497,7 @@ promptmend/
 ├── src/promptmend/               the promptmend CLI
 │   ├── cli.py                    the Typer app: improve and persona commands; mounts the
 │   │                             management commands lazily
-│   ├── trigger.py                improve's run: emit() (the single output sink), the watchdog
+│   ├── trigger.py                improve's run: emit() (prints the output), the watchdog
 │   ├── pipeline.py               the rewrite's steps (input, rewrite(), markers, delivery),
 │   │                             Typer-free, shared with the interface's Try tab
 │   ├── try_run.py                the Try tab's run (stub or real), no Textual
@@ -503,8 +505,8 @@ promptmend/
 │   ├── commands/                 espanso, setup, config, secrets, profiles, stats, history,
 │   │                             doctor, ui: thin Typer wrappers over the services
 │   │                             (common.py: exit codes)
-│   ├── tui/                      the full-screen Textual interface; only `ui` (commands/ui.py,
-│   │                             also a bare promptmend and `setup` on a terminal) loads it
+│   ├── tui/                      the full-screen Textual interface; only `ui`, a bare
+│   │                             promptmend and `setup` on a terminal load it
 │   ├── doctor.py                 the doctor report (stable JSON, never a key or persona)
 │   ├── update_check.py           asks PyPI, at most once a day, for a newer release
 │   ├── local_probe.py            asks a loopback Ollama or LM Studio whether it answers
@@ -648,11 +650,13 @@ overrides all three.
 
 ### Add a setting
 
-Add a field to `Settings` in `src/promptmend/config.py` with `_env("NAME", "default")`, then
-document it in the settings reference in `docs/configuration.md` and in `.env.example` (commented out with its
-default: `# NAME=default`). `tests/test_docs.py` fails until both are done. A setting that holds
-a secret takes `secret=True`: it then stays out of `repr()`, is saved only in the secrets file,
-and is never written to `config.toml`.
+Add a field to `Settings` in `src/promptmend/config.py` with `_env("NAME", "default")` (a new
+value parser goes in `parsers.py`), then document it in the settings reference in
+`docs/configuration.md` and in `.env.example` (commented out with its default:
+`# NAME=default`), and list it in `SETTINGS` in `src/promptmend/tui/settings_model.py`.
+`tests/test_docs.py` and `tests/test_tui_settings_model.py` fail until all three are done. A
+setting that holds a secret takes `secret=True`: it then stays out of `repr()`, is saved only
+in the secrets file, and is never written to `config.toml`.
 
 ### Add a static snippet or form
 
