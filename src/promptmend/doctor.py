@@ -720,17 +720,24 @@ def _gate_packs_check(settings: config.Settings) -> Check:
     return Check("gate_packs", OK, "every gate pack is on", data)
 
 
-def _espanso_check(runner: deploy.Runner, espanso_dir: Path | None) -> tuple[Check, Path]:
+def espanso_check(runner: deploy.Runner, espanso_dir: Path | None) -> tuple[Check, Path]:
+    """The `espanso` check (found and running) and the config folder it goes by."""
     answer = runner(deploy.PATH_CONFIG)
     out, why = deploy.output(answer), deploy.failure(answer)
     located = Path(out.strip()) if out and out.strip() else None
     # Found means on PATH: an installed Espanso that cannot answer is not a PATH problem.
     found = why is None or why.found
-    running = None
+    running = unknown = None
     if found:
-        # `espanso status` exits non-zero when Espanso is not running (no output then).
-        status = deploy.output(runner(["espanso", "status"]))
-        running = status is not None and "not running" not in status.lower()
+        # `espanso status` exits non-zero when Espanso is not running (no output then); with
+        # no exit code (a timeout, say) nobody knows, and running stays None.
+        argv = ["espanso", "status"]
+        answered = runner(argv)
+        status, failed = deploy.output(answered), deploy.failure(answered)
+        if failed is not None and failed.returncode is None:
+            unknown = failed.describe(argv)
+        else:
+            running = status is not None and "not running" not in status.lower()
     target = espanso_dir or located or deploy.default_espanso_dir()
     data = {
         "found": found,
@@ -749,6 +756,9 @@ def _espanso_check(runner: deploy.Runner, espanso_dir: Path | None) -> tuple[Che
         message = f"espanso found{where}, but {why.describe(deploy.PATH_CONFIG)}{hint}"
         if espanso_dir is None:
             message += f" (using the default folder {target})"
+        return Check("espanso", WARN, message, data), target
+    if unknown:
+        message = f"cannot tell whether Espanso runs: {unknown} (config: {target})"
         return Check("espanso", WARN, message, data), target
     if not running:
         return Check("espanso", WARN, f"Espanso is not running (config: {target})", data), target
@@ -1153,7 +1163,7 @@ def _run(
     ]
     started = time.perf_counter()
     try:
-        espanso, target = _espanso_check(run_command, espanso_dir)
+        espanso, target = espanso_check(run_command, espanso_dir)
     except Exception as exc:
         target = espanso_dir or deploy.default_espanso_dir()
         # The folder the deployed triggers are read from, which the interface reads too.

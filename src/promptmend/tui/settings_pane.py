@@ -25,7 +25,6 @@ from textual.widgets.option_list import Option
 from .. import config_store, settings_service
 from ..commands import common
 from ..commands import doctor as doctor_cmd
-from ..config import secret_names
 from . import home, settings_model, teach
 from .base import EXPECTED, Pane, error_message
 from .modals import USE_DEFAULT, ConfirmModal, EditModal, Field, FormModal, PickModal, UseDefault
@@ -164,6 +163,18 @@ class SettingsList(OptionList):
             immediate=True,
         )
 
+    def watch_highlighted(self, highlighted: int | None) -> None:
+        """Move the pane's cursor with the highlight, at once: OptionHighlighted arrives after
+        a key pressed right behind the arrow, which would act on the row just left."""
+        super().watch_highlighted(highlighted)
+        if highlighted is not None:
+            self.pane.moved(self.options[highlighted].id)
+
+    def action_select(self) -> None:
+        """Enter or a click: edit at once. OptionSelected would arrive after an arrow pressed
+        right behind, and edit the row it moved to."""
+        self.pane.edit()
+
     def action_switch(self) -> None:
         self.pane.toggle()
 
@@ -171,7 +182,8 @@ class SettingsList(OptionList):
         self.pane.reset()
 
     def action_filter(self) -> None:
-        self.pane.query_one(FilterInput).focus()
+        # Not focus(), which only queues the change: the list would take the next key.
+        self.screen.set_focus(self.pane.query_one(FilterInput))
 
 
 class FilterInput(Input):
@@ -195,12 +207,13 @@ class SettingsPane(Pane):
     """Every setting and key in one keyboard list, grouped, each with a dot saying at
     a glance whether you set it; the rarely changed ones behind the Advanced fold. Saves go
     through `config set`'s service (save_setting()), a reset through `config unset`'s, keys
-    through the Set key and Remove key dialogs; each change shows and logs its command."""
+    through the Set key dialog and a confirmation to remove one; each change shows and logs
+    its command."""
 
     # The filter's text, and the setting rows shown, by name.
     filter_text = ""
     rows: dict[str, settings_model.Row]
-    # The setting the ▶ is on, or FOLD.
+    # The setting the ▶ is on, or FOLD: the list's highlight by name, kept across a refill.
     cursor: str | None = None
     # Whether the Advanced fold is open: kept while the app runs (a save, a reload, another
     # tab), never saved; it starts closed.
@@ -345,22 +358,17 @@ class SettingsPane(Pane):
             text.append(f"{where} · {command}", style="dim")
         self.query_one("#settings-help", Static).update(text)
 
-    @on(OptionList.OptionHighlighted, "#settings-list")
-    def _moved(self, event: OptionList.OptionHighlighted) -> None:
-        name = event.option.id
-        if name is None or not self._selectable(name) or name == self.cursor:
+    def moved(self, name: str | None) -> None:
+        """The highlight is on ``name`` now: move the ▶ and the help there."""
+        if name is None or name == self.cursor:
             return
         listing = self.query_one(SettingsList)
         old = self.cursor
-        if old is not None and self._selectable(old):
+        if old is not None:
             listing.replace_option_prompt(old, self.line(old, cursor=False))
         listing.replace_option_prompt(name, self.line(name, cursor=True))
         self.cursor = name
         self.show_help()
-
-    def _selectable(self, option_id: str) -> bool:
-        """Whether the cursor can be on ``option_id`` now: a shown setting or the fold."""
-        return option_id in self.rows or (option_id == FOLD and not self.filtering())
 
     @on(Input.Changed, "#settings-filter")
     def _filtered(self, event: Input.Changed) -> None:
@@ -392,10 +400,6 @@ class SettingsPane(Pane):
             return
         if row is not None and row.meta.kind == settings_model.BOOL:
             self.save(row.name, "false" if row.switched_on else "true")
-
-    @on(OptionList.OptionSelected, "#settings-list")
-    def _selected(self) -> None:
-        self.edit()
 
     def edit(self) -> None:
         """Enter: a key's Set key dialog, a switch toggled, a choice picked from its list, or
@@ -477,14 +481,14 @@ class SettingsPane(Pane):
         self.save_setting(name, value, saved)
 
     def reset(self) -> None:
-        """u (or Use default in a setting's dialog): a key's Remove key dialog, or a setting
+        """u (or Use default in a setting's dialog): a key removed once confirmed, or a setting
         back to its default (`config unset`)."""
         row = self.current()
         if row is None or self.waiting():
             return
         name = row.name
         if row.meta.kind == settings_model.KEY:
-            self.remove_key(name)
+            self.remove_key(row)
             return
 
         def unset() -> str:
@@ -498,65 +502,52 @@ class SettingsPane(Pane):
 
         self.attempt(unset, command=teach.for_setting("reset", name))
 
-    def set_key(self, name: str | None = None) -> None:
-        """The hidden Set key dialog, with ``name`` (a key's name) picked (`secrets set`)."""
-        fields = [
-            Field("key-name", "Key", secret_names(), value=name or ""),
-            Field("key-value", "Value (hidden as you type; never shown again)", secret=True),
-        ]
-        # The cursor starts in the value: Enter on the empty field changes nothing, and a
-        # saved key is replaced only by a value typed there (as `secrets set` does). The key
-        # picker has the focus only for a call without a name (the interface always gives one).
-        focus = "key-value" if name else "key-name"
+    def set_key(self, name: str) -> None:
+        """The hidden Set key dialog for the key ``name`` (`secrets set`). It opens in the
+        value: Enter on the empty field changes nothing, and a saved key is replaced only by a
+        value typed there."""
+
+        def typed(values: dict[str, str] | None) -> None:
+            if values is None:
+                return
+            value = values["key-value"].strip()
+            if not value:
+                self.report(f"no value entered; {name} was not changed", error=True)
+                return
+
+            def save() -> str:
+                saved = settings_service.store_key(name, value)
+                return "; ".join([saved, *settings_service.after_save(name)])
+
+            self.attempt(save, command=teach.for_setting("set-key", name))
+
+        value = Field("key-value", "Value (hidden as you type; never shown again)", secret=True)
         self.app.push_screen(
-            FormModal("Save an API key in the secrets file", fields, focus=focus), self._save_key
+            FormModal(f"Save {name} in the secrets file", [value], focus="key-value"), typed
         )
 
-    def _save_key(self, values: dict[str, str] | None) -> None:
-        if values is None:
-            return
-        name, value = values["key-name"], values["key-value"].strip()
-        if not value:
-            self.report(f"no value entered; {name} was not changed", error=True)
-            return
-
-        def save() -> str:
-            saved = settings_service.store_key(name, value)
-            return "; ".join([saved, *settings_service.after_save(name)])
-
-        self.attempt(save, command=teach.for_setting("set-key", name))
-
-    def remove_key(self, name: str | None = None) -> None:
-        """Pick a saved key (``name`` first, when saved), then confirm (`secrets remove`)."""
+    def remove_key(self, row: settings_model.Row) -> None:
+        """Confirm, then delete the row's key from the secrets file (`secrets remove`)."""
+        name = row.name
+        command = teach.for_setting("remove-key", name)
         try:
             settings_service.refuse_in_legacy_mode("the secrets file")
             saved = config_store.saved_secret_names()
         except EXPECTED as exc:
             self.report(error_message(exc), error=True)
             return
-        if not saved:
-            self.report("The secrets file holds no key; nothing to do.")
+        if name not in saved:
+            # Not row.custom: until a reload the row can still show a key just removed.
+            elsewhere = f" It comes from {row.where}." if row.source == "environment" else ""
+            self.report(
+                f"{name} is not saved in the secrets file; nothing to do.{elsewhere}",
+                command=command,
+            )
             return
-        self.app.push_screen(
-            FormModal(
-                "Remove a key",
-                [Field("key-name", "Key", saved, value=name or "")],
-                submit="Remove…",
-            ),
-            self._confirm_remove,
-        )
-
-    def _confirm_remove(self, values: dict[str, str] | None) -> None:
-        if values is None:
-            return
-        name = values["key-name"]
 
         def done(yes: bool | None) -> None:
             if yes:
-                self.attempt(
-                    lambda: self._delete(name),
-                    command=teach.for_setting("remove-key", name),
-                )
+                self.attempt(lambda: self._delete(name), command=command)
 
         self.app.push_screen(
             ConfirmModal(f"Delete {name} from the secrets file?", confirm="Delete"), done

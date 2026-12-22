@@ -191,6 +191,9 @@ def _running_daemons(system: System) -> list[Path]:
 
 
 def _candidates(system: System) -> Iterator[Path]:
+    """Where espansod.exe may be, best first: the running one (the right install when a
+    portable and an installed Espanso coexist), then PATH (`espanso.cmd` sits next to
+    `espansod.exe`), the per-user install folder, the uninstall registry entry."""
     yield from _running_daemons(system)
     for name in ("espansod", "espanso"):
         hit = system.which(name)
@@ -205,13 +208,6 @@ def _candidates(system: System) -> Iterator[Path]:
     except Exception:
         return
     yield from (location / DAEMON for location in locations)
-
-
-def daemon_candidates(system: System) -> list[Path]:
-    """Where espansod.exe may be, best first: the running one (the right install when a
-    portable and an installed Espanso coexist), then PATH (`espanso.cmd` sits next to
-    `espansod.exe`), the per-user install folder, the uninstall registry entry."""
-    return list(_candidates(system))
 
 
 def find_daemon(system: System) -> Path | None:
@@ -290,8 +286,10 @@ def run(argv: Sequence[str], system: System | None = None) -> Any:
         running = is_running(system)
         if running:
             return "espanso is running\n"
-        error = "espanso is not running" if running is False else "cannot tell if it runs"
-        return CommandFailure(found=True, path=path, returncode=1, error=error)
+        if running is None:  # no exit code: nobody knows
+            error = "neither its pipe nor the process list can be read"
+            return CommandFailure(found=True, path=path, error=error)
+        return CommandFailure(found=True, path=path, returncode=1, error="espanso is not running")
     if args in (("start",), ("restart",)):
         # `restart` fails when Espanso is not running: start it then.
         verb = "restart" if is_running(system) else "start"

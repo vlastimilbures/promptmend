@@ -150,13 +150,11 @@ the whole file with an access list for your account alone.
 
 A `.env` is read only when `PROMPTMEND_ENV` names it (for GUI apps, set it in Espanso's
 environment, since Espanso does not inherit your shell). Earlier releases also read a `.env`
-in the config folder, and an editable install the checkout's; those are no longer read
-(#275). If you still have one:
+in the config folder, and an editable install the checkout's; those are ignored without a
+message (#275). If you still have one:
 
-- Save its settings again with `promptmend setup`, or `promptmend config set` and
-  `promptmend secrets set` for each one, then remove the file. Until you do, `config validate`
-  and `doctor` report a `.env` left in the config folder, or in the checkout while an
-  editable install runs from it.
+- Save its settings again with `promptmend config set NAME VALUE` for each one and
+  `promptmend secrets set NAME` for each API key, then remove the file.
 - Or keep using it as it is: set `PROMPTMEND_ENV` to its path.
 
 The repository's `.env.example` sets only the key and the persona and shows every other

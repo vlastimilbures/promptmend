@@ -246,8 +246,6 @@ class SetupScreen(Screen[None]):
         where = setup_flow.storage()
         if where.legacy:
             notes.append(setup_guide.LEGACY_NOTE)
-        elif where.unread:
-            notes.append(where.unread)
         if self.options.provider:
             notes.append(setup_guide.provider_not_saved(self.options.provider))
         notes.append(setup_guide.history_line(state.settings.history, legacy=bool(where.legacy)))
@@ -393,6 +391,10 @@ class SetupScreen(Screen[None]):
             "profile": "#setup-profiles",
             "output": "#setup-outputs",
         }.get(step)
+        if step == "keys" and not setup_flow.storage().legacy:  # legacy mode shows no field
+            focus = next(
+                (f"#setup-key-{row.name}" for row in self.keys if row.needed and not row.set), None
+            )
         if (
             step == "espanso"
             and self.options.deploy
@@ -413,7 +415,18 @@ class SetupScreen(Screen[None]):
             # wrap a choice onto another line.
             self.call_after_refresh(self.call_after_refresh, self._reveal_highlight, step, target)
         elif focus:
-            self.call_after_refresh(self.query_one(focus).focus)
+            widget = self.query_one(focus)
+            step_view = self.query_one(f"#setup-{step}", VerticalScroll)
+
+            def reveal() -> None:
+                # From the top, no further than the widget, wherever the step was left: a key
+                # field shows with its line above it (where to get the key), which a focus's
+                # own scroll, centring the field, can hide.
+                step_view.scroll_home(animate=False, immediate=True)
+                step_view.scroll_to_widget(widget, animate=False, immediate=True)
+
+            self.call_after_refresh(lambda: widget.focus(scroll_visible=False))
+            self.call_after_refresh(self.call_after_refresh, reveal)  # once it is laid out
         else:
             self.call_after_refresh(self.query_one("#setup-next-step").focus)
 
@@ -436,6 +449,7 @@ class SetupScreen(Screen[None]):
             saved=saved,
             overrides=setup_flow.env_overrides(state.layers, saved),
             reading=self.plan is None and self.plan_error is None,
+            espanso=next((c for c in state.report.checks if c.id == "espanso"), None),
         )
 
     def _repaint(self) -> None:
@@ -520,7 +534,7 @@ class SetupScreen(Screen[None]):
         if self.at == "output" and not self._save_picked("PROMPT_OUTPUT", "#setup-outputs"):
             return
         i = self.order.index(self.at) if self.at in self.order else 0
-        self.go(self.order[min(i + 1, len(self.order) - 1)])
+        self._move(self.order[min(i + 1, len(self.order) - 1)])
 
     @on(Button.Pressed, "#setup-back")
     def action_back(self) -> None:
@@ -531,8 +545,21 @@ class SetupScreen(Screen[None]):
             self._leave()
             return
         self.report("")
-        self.go(self.order[i - 1])
+        self._move(self.order[i - 1])
 
+    def _move(self, step: str) -> None:
+        """Go to ``step``; the Espanso step reads everything again (its folder, and whether
+        Espanso runs, for Done), since Espanso may have been installed or started since. Not
+        while a read still runs: that one fills the step."""
+        self.go(step)
+        reading = any(
+            worker.group in ("load", "setup-plan") and not worker.is_finished
+            for worker in self.app.workers
+        )
+        if step == "espanso" and not reading:
+            self.manage.reload()
+
+    @on(Input.Submitted)
     @on(OptionList.OptionSelected)
     def _picked(self) -> None:
         self.action_next()
@@ -641,15 +668,18 @@ class SetupScreen(Screen[None]):
         button = self.query_one("#setup-deploy", Button)
         if plan is None:
             self.query_one("#setup-files", Static).update(
-                f"Cannot read the match folder: {error}\nIs Espanso installed? See "
-                "docs/install.md; then `promptmend espanso deploy`."
+                f"Cannot read the match folder: {error}\nBack, then Next reads it again."
             )
             button.disabled = True
             self._repaint()
             return
         lines = [f"Match folder: {plan.espanso_dir / 'match'}"]
         if fallback:
-            lines.append(f"({fallback}; Espanso may read another folder)")
+            lines += [
+                f"({fallback}; Espanso may read another folder)",
+                f"Not installed yet? Get Espanso from {setup_guide.ESPANSO_URL} and start it; "
+                "Back, then Next reads the folder again.",
+            ]
         lines.append("")
         width = max((len(name) for name, _ in setup_guide.file_rows(plan)), default=0)
         lines += [f"  {name:<{width}}  {words}" for name, words in setup_guide.file_rows(plan)]
@@ -744,9 +774,10 @@ class SetupScreen(Screen[None]):
             summary.append(f"{row.label}: ", style="bold")
             summary.append(f"{row.text}\n")
         self.query_one("#setup-summary", Static).update(summary)
-        self.query_one("#setup-next", Static).update(
-            setup_guide.next_step(use, state.triggers, saved)
-        )
+        text = setup_guide.next_step(use, state.triggers, saved)
+        if any(row.label == "Espanso" and row.status == setup_guide.FAILED for row in rows):
+            text = f"{setup_guide.ESPANSO_FIRST}\n{text}"
+        self.query_one("#setup-next", Static).update(text)
         if focus:
             # Opened at the top: its first row (Triggers) carries a mismatch, and focusing Quit
             # at the bottom would scroll it away.

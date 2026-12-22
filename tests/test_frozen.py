@@ -435,45 +435,6 @@ def test_trigger_args_are_the_i_trigger_with_the_draft_as_argument() -> None:
         smoke.trigger_args("-nope-")
 
 
-def test_time_and_summary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    summary = tmp_path / "summary.md"
-    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
-    monkeypatch.setenv("PROMPT_HISTORY", "false")
-    bw.main(["time", "--runs", "1", "--", sys.executable, "-m", "promptmend.entry"])
-    text = summary.read_text("utf-8")
-    assert "first (cold)" in text
-    assert "warm, median of 1" in text
-
-
-# Without --runs, `time` runs doctor --timing's default number of warm runs (5): there is one
-# definition, timing.WARM_RUNS, and smoke.time_trigger() has no default of its own.
-def test_time_defaults_to_doctors_warm_runs(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    asked: list[int] = []
-
-    def timed(launcher: list[str], runs: int) -> list[float]:
-        asked.append(runs)
-        return [0.5] * (1 + runs)
-
-    monkeypatch.setattr(bw, "time_trigger", timed)
-    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
-    bw.main(["time", "promptmend"])
-    assert asked == [5]
-    assert "warm, median of 5" in capsys.readouterr().out
-    with pytest.raises(TypeError):
-        smoke.time_trigger(["promptmend"])  # type: ignore[call-arg]
-
-
-def test_a_failed_trigger_run_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    code = "import sys; print('partial'); print('boom', file=sys.stderr); sys.exit(3)"
-    with pytest.raises(RuntimeError, match="the trigger failed: exit code 3") as caught:
-        smoke.time_trigger([sys.executable, "-c", code], runs=1)
-    # The tails, for CI's log.
-    assert "stdout ends b'partial" in str(caught.value)
-    assert "stderr ends b'boom" in str(caught.value)
-
-
 def test_main_build(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr(bw, "build", lambda: Path("dist/x.zip"))
     bw.main(["build"])
@@ -515,8 +476,8 @@ def test_time_runs_stops_at_a_timeout_or_a_missing_program(
         raise subprocess.TimeoutExpired(list(argv), 1)
 
     monkeypatch.setattr(subprocess, "run", timeout)
-    seconds, problem = smoke.time_runs(["x"], {}, 3, smoke.expect_output(""), timeout=1)
-    assert (len(seconds), problem) == (1, "timed out after 1 s")
+    seconds, problem = smoke.time_runs(["x"], {}, 3, smoke.expect_output(""))
+    assert (len(seconds), problem) == (1, "timed out after 60 s")
 
     def missing(argv: Sequence[str], **kwargs: object) -> None:
         raise FileNotFoundError(2, "No such file")

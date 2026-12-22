@@ -12,7 +12,7 @@ from dataclasses import replace
 
 import typer
 
-from .. import assets, deploy, paths, settings_service, setup_flow, setup_guide, smoke
+from .. import assets, deploy, doctor, paths, settings_service, setup_flow, setup_guide, smoke
 from ..factory import PROVIDER_NAMES
 from ..parsers import OUTPUTS
 from ..redaction import safe_repr
@@ -47,15 +47,12 @@ class _Steps:
 def _settings_writable(steps: _Steps) -> bool:
     """Whether setup may write config.toml and the secrets file: not in legacy mode, where
     neither is read."""
-    where = setup_flow.storage()
-    if not where.writable:
+    if not setup_flow.storage().writable:
         steps.later(
             f"{paths.ENV_FILE_VAR} is set, so settings and keys stay in that file; setup "
             "does not write config.toml or the secrets file"
         )
         return False
-    if where.unread:
-        typer.echo(f"  {where.unread}")
     return True
 
 
@@ -392,6 +389,12 @@ def setup(
             launcher=launcher,
             no_restart=no_restart,
         )
+        espanso = setup_guide.espanso_row(doctor.espanso_check(deploy.run_command, None)[0])
+        line = f"{espanso.label}: {espanso.text}"
+        if espanso.status == setup_guide.FAILED:
+            steps.later(line)
+        else:
+            typer.echo(f"  {line}")
 
     steps.heading("Smoke test (a stub on 127.0.0.1; no provider is called)")
     if smoke_test:

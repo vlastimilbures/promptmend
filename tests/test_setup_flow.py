@@ -23,13 +23,6 @@ from promptmend import (
 KEY = "sk-or-v1-" + "ab12" * 16
 
 
-@pytest.fixture
-def saved(monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Saved mode: config.toml and the secrets file are read (conftest's per-test dir)."""
-    monkeypatch.delenv("PROMPTMEND_ENV")
-    return paths.user_config_dir()
-
-
 def _settings_file() -> Path:
     return config_store.read_settings().path
 
@@ -65,19 +58,7 @@ def test_history_off_advice_follows_the_mode(monkeypatch: pytest.MonkeyPatch) ->
 def test_storage_in_legacy_mode() -> None:
     where = setup_flow.storage()
     assert where.legacy is not None
-    assert where.unread is None
     assert not where.writable
-
-
-def test_storage_names_an_unread_dotenv(
-    saved: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    old = tmp_path / "old" / ".env"
-    monkeypatch.setattr(paths, "unread_env_files", lambda: [old])
-    where = setup_flow.storage()
-    assert where.writable
-    assert where.unread is not None
-    assert where.unread.startswith(f"{old} is no longer read")
 
 
 def test_save_choice_saves_and_unsets_a_default(saved: Path) -> None:

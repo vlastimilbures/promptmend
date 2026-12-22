@@ -9,16 +9,17 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 import httpx
-import pyperclip
 import pytest
 
-from promptmend import clipboard_guard, pipeline, smoke, try_run
+from promptmend import pipeline, smoke, try_run
 from promptmend.config import ConfigLayers, Settings
 from promptmend.providers.usage import AttemptUsage
 from promptmend.try_run import Outcome, usage_line
 
 if TYPE_CHECKING:
     from conftest import FakeHttp, HistoryRows
+
+pytestmark = pytest.mark.usefixtures("clipboard_untouched")
 
 # Built at runtime, so no key-shaped literal lands in the repo (gitleaks).
 KEY = "sk-or-v1-" + "cd34" * 16
@@ -30,17 +31,6 @@ REPLY = {
     "choices": [{"message": {"content": "A better prompt."}, "finish_reason": "stop"}],
     "usage": {"prompt_tokens": 120, "completion_tokens": 30, "cost": 0.0012},
 }
-
-
-@pytest.fixture(autouse=True)
-def no_clipboard(monkeypatch: pytest.MonkeyPatch) -> None:
-    def touched(*_: Any) -> Any:
-        raise AssertionError("a Try run touched the clipboard")
-
-    monkeypatch.setattr(pyperclip, "paste", touched)
-    monkeypatch.setattr(pyperclip, "copy", touched)
-    monkeypatch.setattr(clipboard_guard, "is_concealed", touched)
-    monkeypatch.setattr(pipeline, "is_concealed", touched)
 
 
 @pytest.fixture

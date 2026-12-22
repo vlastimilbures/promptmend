@@ -141,7 +141,7 @@ tree, every link and anchor, README's PyPI safety and each page's skeleton (`DOC
   `os.environ`, and takes only `env_names()` keys (a `.env` cannot set `HTTPS_PROXY` or
   anything else). Strict mode (the triggers, the Try tab) raises the first problem, so no
   draft is sent; repair mode (`strict=False`, the management commands) reports findings and
-  falls back a layer, and reports a `.env` earlier releases read (`paths.unread_env_files()`).
+  falls back a layer.
 - Renamed settings live in `config.ALIASES` (old → new): the old names are read per layer
   (the new name wins inside a layer; between layers the usual order holds), listed nowhere in
   `env_names()`, taken silently by a trigger, reported as a warning `Finding` in repair mode

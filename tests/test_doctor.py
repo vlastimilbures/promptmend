@@ -6,22 +6,22 @@ from __future__ import annotations
 import dataclasses
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import resolved_settings
+from conftest import LAUNCHER, V0_20_0_BLOCKS, resolved_settings
 
 import promptmend
 from promptmend import assets, deploy, doctor, paths, timing, update_check
 from promptmend.config import ConfigLayers, Settings
 from promptmend.history import Health
 
-LAUNCHER = "/Users/me/.local/bin/promptmend"
 
-
-def _runner(answers: dict[str, str] | None = None) -> deploy.Runner:
+def _runner(
+    answers: Mapping[str, str | deploy.CommandFailure] | None = None,
+) -> deploy.Runner:
     found = answers or {}
     return lambda argv: found.get(" ".join(argv))
 
@@ -269,18 +269,14 @@ def test_config_modes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     env = paths.user_config_dir() / ".env"
     env.parent.mkdir(parents=True)
     env.write_text("PROMPT_PROFILE=general\n", "utf-8")
-    # A .env no release reads any more (#275) is a finding, with config.toml or without.
-    check = _config()
-    assert (check.data["mode"], check.status) == ("defaults", "warn")
-    assert check.data["findings"][0]["source"] == f"file:{env}"
-    assert "no longer read" in check.data["findings"][0]["message"]
-    # Each finding says whether it is only a warning (an old setting name, #403): this one is not.
-    assert check.data["findings"][0]["warning"] is False
-    paths.settings_file().write_text("config_version = 1\n", "utf-8")
+    # A .env that PROMPTMEND_ENV does not name is ignored without a finding.
+    assert (_config().data["mode"], _config().status) == ("defaults", "ok")
+    paths.settings_file().write_text('config_version = 1\nNO_SETTING = "x"\n', "utf-8")
     check = _config()
     assert (check.data["mode"], check.status) == ("saved", "warn")
-    env.unlink()
-    assert _config().status == "ok"
+    assert check.data["findings"][0]["source"] == f"file:{paths.settings_file()}"
+    # Each finding says whether it is only a warning (an old setting name, #403): this one is not.
+    assert check.data["findings"][0]["warning"] is False
 
 
 def test_config_strict_error_fails() -> None:
@@ -510,33 +506,6 @@ def test_pro_provider_warns_about_an_older_deployed_ip(
     assert doctor.stale_pro_pins(inactive, resolved_settings()) == {}
 
 
-# The -i- and -ip- blocks of prompts-llm.yml as v0.20.0 shipped them: a `type: shell` var whose
-# one `cmd:` string holds the launcher and the options (v0.7.0 to v0.20.0), here deployed.
-V0_20_0_BLOCKS = r"""matches:
-  - trigger: "-i-"
-    label: "PromptMend: rewrite the clipboard (OpenRouter)"
-    left_word: true
-    replace: "{{output}}"
-    force_mode: clipboard
-    vars:
-      - name: output
-        type: shell
-        params:
-          cmd: "\"/home/me/.local/bin/promptmend\" improve --trigger-id i --provider openrouter --source clipboard"
-
-  - trigger: "-ip-"
-    label: "PromptMend: rewrite on the pro tier (OpenRouter)"
-    left_word: true
-    replace: "{{output}}"
-    force_mode: clipboard
-    vars:
-      - name: output
-        type: shell
-        params:
-          cmd: "\"/home/me/.local/bin/promptmend\" improve --trigger-id ip --provider openrouter --tier pro --source clipboard"
-"""  # noqa: E501 - the shipped lines, verbatim
-
-
 # A file deployed by v0.7.0 to v0.20.0 is no longer read for its triggers (#414): each reads
 # as one with no command line, so the keys check names none of them and no old -ip- pin is
 # reported. match_files still fails it as stale and names the deploy, which replaces it
@@ -582,7 +551,7 @@ def test_espanso_check_failure_keeps_the_folder(
     def broken(*_: object) -> None:
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(doctor, "_espanso_check", broken)
+    monkeypatch.setattr(doctor, "espanso_check", broken)
     report = doctor.run(clipboard=False, espanso_dir=tmp_path, runner=lambda argv: None)
     check = next(c for c in report.checks if c.id == "espanso")
     assert (check.status, check.data["config_dir"]) == ("fail", str(tmp_path))
@@ -862,20 +831,24 @@ def test_cli_path_names_the_windows_exe(tmp_path: Path, monkeypatch: pytest.Monk
 
 
 def test_espanso_not_found_and_not_running(tmp_path: Path) -> None:
-    check, target = doctor._espanso_check(_runner(), None)
+    check, target = doctor.espanso_check(_runner(), None)
     assert (check.status, check.data["found"], check.data["running"]) == ("warn", False, None)
     assert target == deploy.default_espanso_dir()
-    check, _ = doctor._espanso_check(_runner({"espanso path config": str(tmp_path)}), None)
+    path, status = {"espanso path config": str(tmp_path)}, "espanso status"
+    stopped = deploy.CommandFailure(found=True, returncode=1)
+    check, _ = doctor.espanso_check(_runner({**path, status: stopped}), None)
     assert (check.status, check.data["running"]) == ("warn", False)
+    # `espanso status` gave no answer: not known, never "not running".
+    for failure, why in (
+        (deploy.CommandFailure(found=True, timed_out=True), "timed out"),
+        (deploy.CommandFailure(found=True, error="no permission"), "no permission"),
+    ):
+        check, _ = doctor.espanso_check(_runner({**path, status: failure}), None)
+        assert (check.status, check.data["running"]) == ("warn", None)
+        assert check.message.startswith("cannot tell whether Espanso runs: ")
+        assert why in check.message
     answers = {"espanso path config": str(tmp_path), "espanso status": "espanso is not running"}
-    assert doctor._espanso_check(_runner(answers), None)[0].data["running"] is False
-
-
-@pytest.fixture
-def espanso(tmp_path: Path) -> Path:
-    root = tmp_path / "espanso"
-    (root / "match").mkdir(parents=True)
-    return root
+    assert doctor.espanso_check(_runner(answers), None)[0].data["running"] is False
 
 
 def test_match_files_in_sync_edited_and_unknown(espanso: Path) -> None:
@@ -1759,8 +1732,7 @@ def test_timing_against_the_real_cli() -> None:
 
 # One default for the warm runs, timing.WARM_RUNS: the 5 docs/commands.md and CONTRIBUTING.md
 # name. The command's own default is pinned by
-# tests/test_commands.py::test_doctor_timing_json_is_additive, and `scripts/build_windows.py
-# time`'s by tests/test_frozen.py::test_time_defaults_to_doctors_warm_runs.
+# tests/test_commands.py::test_doctor_timing_json_is_additive.
 def test_timing_defaults_to_five_warm_runs() -> None:
     assert timing.timing(_report(None), {}, timer=FakeTimer()).warm_runs == 5
 

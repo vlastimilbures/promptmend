@@ -53,6 +53,14 @@ All notable changes to this project are documented here. The format follows
   removed, the deploy record is not changed and Espanso is not restarted.
 
 ### Changed
+- Setup on a first run (#482): the API keys step opens in the field of the key you need, where
+  a paste lands and Enter goes on, and says where to get an OpenRouter key. The Espanso step
+  links Espanso's install page when Espanso is not found, and reads the folder again each time
+  you open it. Done has an Espanso row and says when no trigger can run yet because Espanso is
+  missing or not running; `setup --non-interactive` lists that as left to do (exit codes
+  unchanged).
+- `doctor` says it cannot tell whether Espanso runs when `espanso status` gives no answer (a
+  timeout, say), no longer "not running" (#482); `running` is then `null` in `--json`.
 - Four settings have consistent names (#403): `OPENROUTER_PROVIDER` is now `OPENROUTER_ENDPOINT`,
   `OPENROUTER_PRO_PROVIDER` is `OPENROUTER_PRO_ENDPOINT`, `ANTHROPIC_EFFORT` is
   `ANTHROPIC_REASONING_EFFORT` and `ALLOW_CLOUD_OVERRIDE` is `PROMPT_GATE_OVERRIDE`; values,
@@ -327,8 +335,7 @@ All notable changes to this project are documented here. The format follows
   after the one that made it unnecessary, and no sooner than 30 days after that release.
   CONTRIBUTING.md, "Compatibility paths", lists each one that is left with its release. For
   users: a `config.toml` list setting saved as an array (before 0.27.0) stops loading in
-  0.29.0 at the earliest and not before 2026-12-17, and the note about a `.env` that is no
-  longer read goes with the first release on or after 2026-12-16.
+  0.29.0 at the earliest and not before 2026-12-17.
 
 ### Removed
 - The `default-pro` profile name (#414), an alias of `default` since 0.14.0. A
@@ -359,6 +366,11 @@ All notable changes to this project are documented here. The format follows
   (Anthropic, OpenAI) now always has an unknown cost; costs OpenRouter reports are recorded as
   before, and estimates already in the history are still shown and exported. A leftover
   `prices.toml` is ignored: you can delete it.
+- The note about a leftover `.env` from 0.25.0 or earlier (#484), in the config folder or an
+  editable install's checkout, that the management commands and the interface showed. The file
+  is still not read, and now nothing says so. To take its settings over, save each one with
+  `promptmend config set NAME VALUE`, and each API key with `promptmend secrets set NAME`; or
+  set `PROMPTMEND_ENV` to its path to keep using it.
 
 ### Fixed
 - Ollama no longer drops the start of a long prompt (the instructions) without a word (#476).
@@ -508,6 +520,15 @@ All notable changes to this project are documented here. The format follows
 - `promptmend espanso deploy` no longer overwrites an edit you save to a match file while it
   asks (#479): it writes nothing, says the files changed and exits 1. Run it again to see the
   new plan. `setup --non-interactive --deploy` checks the same way, as the interface already did.
+- Interface: three dialog fixes (#483). In Settings, `u` on a key asks to delete that key; when
+  it was not saved, a dialog offered another saved key instead of saying so. The Set key
+  dialog names its key and no longer has a key picker. An editor that cannot start (not
+  found, or an open quote in `$VISUAL` or `$EDITOR`) is reported; the interface froze. A blank
+  variable counts as unset. A dialog's title shows a long path, or one with `[brackets]`,
+  whole.
+- Interface: in Settings, a key pressed right after an arrow (typed fast, or over a slow link)
+  acts on the highlighted row (#501). `u` and Space could act on the row just left, and `u`
+  resets a setting without asking. A `u` typed right after `/` no longer resets one either.
 
 ## 0.27.0 - 2026-11-17
 
