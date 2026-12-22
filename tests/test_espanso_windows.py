@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from promptmend import deploy, espanso_windows
+from promptmend import deploy, doctor, espanso_windows, setup_guide
 from promptmend.deploy import CommandFailure
 from promptmend.espanso_windows import System
 
@@ -151,7 +151,12 @@ def test_status_from_the_pipe_then_the_process_list(box: Fakes) -> None:
     box.images = [str(exe).upper()]
     assert box.run("status") == "espanso is running\n"
     box.images = None
-    assert box.run("status").error == "cannot tell if it runs"
+    assert box.run("status") == CommandFailure(
+        found=True, path=str(exe), error="neither its pipe nor the process list can be read"
+    )
+    check, _ = doctor.espanso_check(lambda argv: box.run(*argv[1:]), None)
+    assert (check.status, check.data["running"]) == (doctor.WARN, None)
+    assert setup_guide.espanso_row(check).status == setup_guide.UNKNOWN
 
 
 # #209: started behind a hidden cmd.exe console, every stdio handle the null device.

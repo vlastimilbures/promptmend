@@ -771,7 +771,7 @@ def _match_row(plan: deploy.Plan | None, skipped: Sequence[str], reading: bool) 
 
 def espanso_row(check: Check | None) -> DoneRow:
     """Whether Espanso runs, from doctor's `espanso` check (``setup --non-interactive`` prints
-    it too): UNKNOWN before that check is made, or when Espanso could not be asked."""
+    it too): UNKNOWN before that check is made, or when it could not tell."""
 
     def row(status: str, text: str) -> DoneRow:
         return DoneRow(status, "Espanso", text, "espanso")
@@ -780,11 +780,10 @@ def espanso_row(check: Check | None) -> DoneRow:
         return row(UNKNOWN, "not checked yet")
     if check.data.get("found") is False:
         return row(FAILED, f"not found: install it from {ESPANSO_URL} and start it")
-    if check.data.get("query_failed", True):  # no such key when the check itself failed
+    running = check.data.get("running")  # no such key when the check itself failed
+    if running is None:
         return row(UNKNOWN, check.message)
-    if check.data["running"]:
-        return row(OK, "running")
-    return row(FAILED, "not running: `espanso start`")
+    return row(OK, "running") if running else row(FAILED, "not running: `espanso start`")
 
 
 def step_status(step: str, rows: Sequence[DoneRow]) -> str:

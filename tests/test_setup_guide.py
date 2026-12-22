@@ -428,15 +428,22 @@ def test_espanso_row_says_whether_the_triggers_can_run() -> None:
 
     path, status = "espanso path config", "espanso status"
     assert row({path: "/e", status: "espanso is running"}) == (setup_guide.OK, "running")
-    assert row({path: "/e"}) == (setup_guide.FAILED, "not running: `espanso start`")
+    stopped = deploy.CommandFailure(found=True, returncode=1)
+    assert row({path: "/e", status: stopped}) == (
+        setup_guide.FAILED,
+        "not running: `espanso start`",
+    )
     assert row({}) == (
         setup_guide.FAILED,
         "not found: install it from https://espanso.org/install/ and start it",
     )
     # Not asked, or asked with no answer: never called stopped.
-    found, text = row({path: deploy.CommandFailure(found=True, timed_out=True)})
-    assert found == setup_guide.UNKNOWN
-    assert "timed out" in text
+    for failure in (
+        deploy.CommandFailure(found=True, timed_out=True),
+        deploy.CommandFailure(found=True, error="no permission"),
+    ):
+        assert row({path: "/e", status: failure})[0] == setup_guide.UNKNOWN
+        assert row({path: failure, status: failure})[0] == setup_guide.UNKNOWN
     broken = doctor.Check("espanso", doctor.FAIL, "check failed: OSError", {"config_dir": "/e"})
     assert setup_guide.espanso_row(broken).status == setup_guide.UNKNOWN
     assert setup_guide.espanso_row(None).status == setup_guide.UNKNOWN

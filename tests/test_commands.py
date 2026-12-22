@@ -1831,10 +1831,29 @@ def test_setup_deploy_applies(
     assert "--use cloud|local|both" in note
 
 
+def test_setup_does_not_list_an_espanso_it_cannot_judge(
+    saved: Path, espanso: Path, fake_run: FakeRunner
+) -> None:
+    silent = deploy.CommandFailure(found=True, timed_out=True)
+    fake_run.answers |= {"espanso path config": "/e", "espanso status": silent}
+    result = _setup(espanso, "--non-interactive", "--deploy", "--no-smoke-test")
+    assert result.exit_code == 0, result.output
+    assert "  Espanso: cannot tell whether Espanso runs: `espanso status` timed out" in (
+        result.stdout
+    )
+    assert "to do: Espanso" not in result.stdout
+
+
 @pytest.mark.parametrize(
     ("answers", "line"),
     [
-        ({"espanso path config": "/e"}, "to do: Espanso: not running: `espanso start`"),
+        (
+            {
+                "espanso path config": "/e",
+                "espanso status": deploy.CommandFailure(found=True, returncode=1),
+            },
+            "to do: Espanso: not running: `espanso start`",
+        ),
         ({}, "to do: Espanso: not found: install it from https://espanso.org/install/"),
         ({"espanso path config": "/e", "espanso status": "espanso is running"}, None),
     ],
@@ -1843,7 +1862,7 @@ def test_setup_names_an_espanso_that_does_not_run(
     saved: Path,
     espanso: Path,
     fake_run: FakeRunner,
-    answers: dict[str, str],
+    answers: dict[str, str | deploy.CommandFailure],
     line: str | None,
 ) -> None:
     """With the match files deployed, setup is not finished while no trigger can run (#482)."""

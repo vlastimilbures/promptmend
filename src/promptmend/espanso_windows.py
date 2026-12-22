@@ -290,8 +290,10 @@ def run(argv: Sequence[str], system: System | None = None) -> Any:
         running = is_running(system)
         if running:
             return "espanso is running\n"
-        error = "espanso is not running" if running is False else "cannot tell if it runs"
-        return CommandFailure(found=True, path=path, returncode=1, error=error)
+        if running is None:  # no exit code: nobody knows
+            error = "neither its pipe nor the process list can be read"
+            return CommandFailure(found=True, path=path, error=error)
+        return CommandFailure(found=True, path=path, returncode=1, error="espanso is not running")
     if args in (("start",), ("restart",)):
         # `restart` fails when Espanso is not running: start it then.
         verb = "restart" if is_running(system) else "start"

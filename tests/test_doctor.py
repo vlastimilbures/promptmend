@@ -6,7 +6,7 @@ from __future__ import annotations
 import dataclasses
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +21,9 @@ from promptmend.history import Health
 LAUNCHER = "/Users/me/.local/bin/promptmend"
 
 
-def _runner(answers: dict[str, str] | None = None) -> deploy.Runner:
+def _runner(
+    answers: Mapping[str, str | deploy.CommandFailure] | None = None,
+) -> deploy.Runner:
     found = answers or {}
     return lambda argv: found.get(" ".join(argv))
 
@@ -865,8 +867,19 @@ def test_espanso_not_found_and_not_running(tmp_path: Path) -> None:
     check, target = doctor.espanso_check(_runner(), None)
     assert (check.status, check.data["found"], check.data["running"]) == ("warn", False, None)
     assert target == deploy.default_espanso_dir()
-    check, _ = doctor.espanso_check(_runner({"espanso path config": str(tmp_path)}), None)
+    path, status = {"espanso path config": str(tmp_path)}, "espanso status"
+    stopped = deploy.CommandFailure(found=True, returncode=1)
+    check, _ = doctor.espanso_check(_runner({**path, status: stopped}), None)
     assert (check.status, check.data["running"]) == ("warn", False)
+    # `espanso status` gave no answer: not known, never "not running".
+    for failure, why in (
+        (deploy.CommandFailure(found=True, timed_out=True), "timed out"),
+        (deploy.CommandFailure(found=True, error="no permission"), "no permission"),
+    ):
+        check, _ = doctor.espanso_check(_runner({**path, status: failure}), None)
+        assert (check.status, check.data["running"]) == ("warn", None)
+        assert check.message.startswith("cannot tell whether Espanso runs: ")
+        assert why in check.message
     answers = {"espanso path config": str(tmp_path), "espanso status": "espanso is not running"}
     assert doctor.espanso_check(_runner(answers), None)[0].data["running"] is False
 

@@ -1346,19 +1346,31 @@ def test_wizard_keys_step_never_needs_a_key_to_go_on(
     drive(scenario, setup=_options(espanso, use=answer))
 
 
-def test_wizard_keys_step_shows_where_to_get_a_key_above_the_field(
-    saved: Path, espanso: FakeRunner
+@pytest.mark.parametrize("name", ["OPENROUTER_API_KEY", "OPENAI_API_KEY"])
+def test_wizard_keys_step_shows_the_focused_field_and_its_line(
+    saved: Path, espanso: FakeRunner, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
-    """On the smallest common terminal: focusing the field never scrolls its line away."""
+    """On the smallest common terminal, as the step opens and when it is opened again after
+    it was scrolled: a paste never lands in a field nobody sees."""
+    if name == "OPENAI_API_KEY":
+        monkeypatch.setenv("PROMPT_PROVIDER", "openai")
+        config_store.save_secret("OPENROUTER_API_KEY", KEY)
 
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
         wizard = _wizard(app)
-        wizard.go("keys")
-        await settle(pilot)
-        await pilot.wait_for_animation()
-        step = wizard.query_one("#setup-keys").region
-        for selector in ("#setup-line-OPENROUTER_API_KEY", "#setup-key-OPENROUTER_API_KEY"):
-            assert step.contains_region(wizard.query_one(selector).region), selector
+        step = wizard.query_one("#setup-keys", VerticalScroll)
+        for left_at in ("top", "bottom", "top"):
+            wizard.go("keys")
+            await settle(pilot)
+            await pilot.wait_for_animation()
+            field = wizard.query_one(f"#setup-key-{name}")
+            assert app.focused is field
+            for widget in (field, wizard.query_one(f"#setup-line-{name}")):
+                assert step.region.contains_region(widget.region), (left_at, widget)
+            step.scroll_to(y=0 if left_at == "bottom" else step.max_scroll_y, animate=False)
+            await settle(pilot)
+            wizard.go("profile")
+            await settle(pilot)
 
     drive(scenario, setup=_options(espanso), size=(80, 24))
 
@@ -1377,7 +1389,7 @@ def test_wizard_keys_step_opens_on_next_in_legacy_mode(espanso: FakeRunner) -> N
 def test_wizard_done_names_a_stopped_espanso(saved: Path, espanso: FakeRunner) -> None:
     """Deployed files are not enough: Done says no trigger runs yet (#482), and entering the
     Espanso step again notices that it was started."""
-    del espanso.answers["espanso status"]
+    espanso.answers["espanso status"] = deploy.CommandFailure(found=True, returncode=1)
 
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
         wizard = _wizard(app)
@@ -1407,27 +1419,18 @@ def test_wizard_done_names_a_stopped_espanso(saved: Path, espanso: FakeRunner) -
     drive(scenario, setup=_options(espanso))
 
 
-def test_wizard_espanso_step_reads_again_once(
-    saved: Path, espanso: FakeRunner, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_wizard_espanso_step_reads_again_once(saved: Path, espanso: FakeRunner) -> None:
     """Entering the step finds an Espanso installed since; while that read runs, entering it
     again starts no other."""
-    from promptmend import setup_flow
-
-    read_plan, blocked, installed = setup_flow.read_plan, BlockedLoad(), False
-
-    def read(espanso_dir: str | None, launcher: str | None) -> tuple[deploy.Plan, str | None]:
-        if not installed:
-            raise deploy.DeployError("no folder")
-        return read_plan(espanso_dir, launcher)
-
-    monkeypatch.setattr(setup_flow, "read_plan", read)
+    blocked, answers = BlockedLoad(), espanso.answers
+    espanso.answers = {}  # as on a machine without Espanso
 
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
-        nonlocal installed
         wizard = _wizard(app)
-        assert "https://espanso.org/install/" in _text(app, "#setup-files")
-        installed = True
+        files = _text(app, "#setup-files")
+        assert "espanso was not found" in files
+        assert "https://espanso.org/install/" in files
+        espanso.answers = answers
         app.loader = blocked
         wizard.go("output")
         await pilot.pause()
@@ -1443,7 +1446,9 @@ def test_wizard_espanso_step_reads_again_once(
         blocked.release.set()
         await settle(pilot)
         assert blocked.calls == 1
-        assert "not deployed yet" in _text(app, "#setup-files")
+        files = _text(app, "#setup-files")
+        assert f"Match folder: {espanso.root / 'match'}" in files
+        assert "espanso.org" not in files
         assert not wizard.query_one("#setup-deploy").disabled
 
-    drive(scenario, setup=_options(espanso))
+    drive(scenario, setup=SetupOptions(standalone=True))

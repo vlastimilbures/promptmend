@@ -417,11 +417,18 @@ class SetupScreen(Screen[None]):
             # wrap a choice onto another line.
             self.call_after_refresh(self.call_after_refresh, self._reveal_highlight, step, target)
         elif focus:
-            # Scrolled no further than needed: a focus centres its widget by default, which on a
-            # small terminal hides the line above a key field (where to get the key).
             widget = self.query_one(focus)
+            step_view = self.query_one(f"#setup-{step}", VerticalScroll)
+
+            def reveal() -> None:
+                # From the top, no further than the widget, wherever the step was left: a key
+                # field shows with its line above it (where to get the key), which a focus's
+                # own scroll, centring the field, can hide.
+                step_view.scroll_home(animate=False, immediate=True)
+                step_view.scroll_to_widget(widget, animate=False, immediate=True)
+
             self.call_after_refresh(lambda: widget.focus(scroll_visible=False))
-            self.call_after_refresh(widget.scroll_visible, animate=False)
+            self.call_after_refresh(self.call_after_refresh, reveal)  # once it is laid out
         else:
             self.call_after_refresh(self.query_one("#setup-next-step").focus)
 
@@ -663,15 +670,18 @@ class SetupScreen(Screen[None]):
         button = self.query_one("#setup-deploy", Button)
         if plan is None:
             self.query_one("#setup-files", Static).update(
-                f"Cannot read the match folder: {error}\nIs Espanso installed? Get it from "
-                f"{setup_guide.ESPANSO_URL} and start it; Back, then Next reads the folder again."
+                f"Cannot read the match folder: {error}\nBack, then Next reads it again."
             )
             button.disabled = True
             self._repaint()
             return
         lines = [f"Match folder: {plan.espanso_dir / 'match'}"]
         if fallback:
-            lines.append(f"({fallback}; Espanso may read another folder)")
+            lines += [
+                f"({fallback}; Espanso may read another folder)",
+                f"Not installed yet? Get Espanso from {setup_guide.ESPANSO_URL} and start it; "
+                "Back, then Next reads the folder again.",
+            ]
         lines.append("")
         width = max((len(name) for name, _ in setup_guide.file_rows(plan)), default=0)
         lines += [f"  {name:<{width}}  {words}" for name, words in setup_guide.file_rows(plan)]
