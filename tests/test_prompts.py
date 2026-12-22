@@ -202,11 +202,15 @@ def test_follows_template() -> None:
             assert not follows_template(example.replace(tag, ""), system), tag
 
 
-# A user's own profile is held to the sections it lists itself, not to the built-in's.
+# A user's own profile is held to the sections it lists itself, not to the built-in's; a
+# placeholder in its template is no section.
 def test_follows_template_reads_the_profiles_own_sections() -> None:
-    system = "<output_template>\n<TASK>\n...\n</TASK>\n</output_template>\nNever write <GOAL>."
-    assert follows_template("<TASK>\nA memo.\n</TASK>", system)
-    assert not follows_template("A memo.", system)
+    system = (
+        "<output_template>\n<KEY_POINTS>\nDear <NAME>, ...\n</KEY_POINTS>\n</output_template>\n"
+        "Never write <GOAL>...</GOAL>."
+    )
+    assert follows_template("<KEY_POINTS>\nDear Ms Lopez, ...\n</KEY_POINTS>", system)
+    assert not follows_template("Dear Ms Lopez, ...", system)
     assert follows_template("A memo.", "Rewrite the draft.")
 
 

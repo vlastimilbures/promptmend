@@ -231,11 +231,13 @@ STUB_REPLY = "promptmend setup check: ok"
 
 
 def follows_template(text: str, system: str) -> bool:
-    """Whether ``text`` holds every section tag (in capitals) that ``system``, a rendered
-    profile, lists in its <output_template> block. The tags are read from the profile, since
-    a user's own may name other sections; one without the block accepts any text."""
+    """Whether ``text`` holds both tags of every section (a name in capitals) that ``system``,
+    a rendered profile, closes in its <output_template> block: a <NAME> never closed there is
+    a placeholder to fill in. The names are read from the profile, since a user's own may have
+    other sections; one without the block accepts any text."""
     block = system.partition(TEMPLATE_MARKER)[2].partition("</output_template>")[0]
-    return text == STUB_REPLY or all(tag in text for tag in re.findall(r"</?[A-Z]+>", block))
+    names = re.findall(r"</([A-Z][A-Z0-9_]*)>", block)
+    return text == STUB_REPLY or all(f"<{n}>" in text and f"</{n}>" in text for n in names)
 
 
 # A fence line: three or more backticks or tildes, optionally followed by an info string
