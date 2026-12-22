@@ -109,6 +109,21 @@ def test_a_missing_key_is_the_headline_and_points_to_providers() -> None:
     )
 
 
+# Only spaces is no key (#505); over a saved key, saving it again would not help, so Home says
+# what does and offers no Set key.
+def test_a_blank_key_is_a_missing_key() -> None:
+    state = _with_env(ready(), OPENROUTER_API_KEY="  ")
+    row = _rows(state)["Rewrites"]
+    assert (row.status, row.detail, row.key) == (doctor.FAIL, "key not set", "OPENROUTER_API_KEY")
+    hidden = dataclasses.replace(state.settings, hidden_keys=("OPENROUTER_API_KEY",))
+    row = _rows(dataclasses.replace(state, settings=hidden))["Rewrites"]
+    assert (row.status, row.detail, row.key) == (doctor.FAIL, "key not set", "")
+    assert row.problem == (
+        "-i- cannot rewrite: OPENROUTER_API_KEY is set and empty in the environment and "
+        "overrides the saved key: unset OPENROUTER_API_KEY there"
+    )
+
+
 # -ip- names no provider: its row follows PROMPT_PRO_PROVIDER, with that provider's own model
 # and key (#278).
 def test_pro_row_follows_the_pro_provider() -> None:

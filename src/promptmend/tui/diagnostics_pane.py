@@ -19,7 +19,7 @@ from .. import doctor, smoke
 from ..commands import common
 from ..commands import doctor as doctor_cmd
 from ..commands import settings as settings_cmd
-from ..factory import PROVIDER_NAMES, routes
+from ..factory import PROVIDER_NAMES, key_state, routes
 from .base import Pane, add_row, button_row
 from .modals import Field, FormModal
 from .state import State
@@ -60,7 +60,8 @@ def show_routes(pane: Pane, state: State) -> None:
             where = "refused (local only)"
         key = "not needed"
         if route.key:
-            key = "set" if entries[route.key].value else "not set"
+            is_set = bool(entries[route.key].value)
+            key = key_state(is_set, hidden=route.key in cfg.hidden_keys)
         model, url = entries[route.model_setting], entries[route.url_setting]
         add_row(
             table,

@@ -33,7 +33,6 @@ from promptmend import (
     history,
     paths,
     settings_service,
-    setup_flow,
     setup_guide,
     smoke,
 )
@@ -577,6 +576,81 @@ def test_secrets_set_from_stdin_status_and_remove(saved: Path) -> None:
     assert KEY not in status.output
     assert _run("secrets", "remove", "OPENROUTER_API_KEY", "--yes").exit_code == 0
     assert "not set" in _run("secrets", "status").stdout.splitlines()[-1]
+
+
+# A key of only spaces is no key, as doctor and the call say (#505).
+@pytest.mark.parametrize("args", [("secrets", "status"), ("config", "show")])
+def test_a_blank_key_is_shown_as_not_set(
+    saved: Path, monkeypatch: pytest.MonkeyPatch, args: tuple[str, str]
+) -> None:
+    monkeypatch.setenv("OPENROUTER_API_KEY", "  ")
+    line = next(x for x in _run(*args).stdout.splitlines() if "OPENROUTER_API_KEY" in x)
+    assert "not set" in line
+
+
+def test_config_show_raw_lists_a_blank_key_as_not_set(saved: Path) -> None:
+    config_store.save_secret("OPENROUTER_API_KEY", KEY)
+    secrets = saved / "secrets.toml"
+    secrets.write_text(secrets.read_text("utf-8").replace(KEY, "  "), "utf-8")
+    assert "      OPENROUTER_API_KEY = <not set>" in _run("config", "show", "--raw").stdout
+
+
+def test_secrets_status_names_a_blank_variable_over_a_saved_key(
+    saved: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_store.save_secret("OPENROUTER_API_KEY", KEY)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "  ")
+    lines = _run("secrets", "status").stdout.splitlines()
+    assert "OPENROUTER_API_KEY  empty in the environment, over the saved key" in lines
+
+
+def test_a_blank_secrets_file_key_is_not_hidden_by_a_blank_variable(
+    saved: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unsetting the variable would leave the blank key of secrets.toml, over config.toml's."""
+    config_store.save_secret("OPENROUTER_API_KEY", KEY)
+    secrets = saved / "secrets.toml"
+    secrets.write_text(secrets.read_text("utf-8").replace(KEY, "  "), "utf-8")
+    (saved / "config.toml").write_text(f'OPENROUTER_API_KEY = "{KEY}"\n', "utf-8")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "  ")
+    layers, settings = settings_service.load_layers()
+    assert layers.keys_below("OPENROUTER_API_KEY")  # config.toml's
+    assert settings.hidden_keys == ()
+    assert "OPENROUTER_API_KEY  not set" in _run("secrets", "status").stdout
+
+
+def test_secrets_status_does_not_count_a_blank_saved_key(
+    saved: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_store.save_secret("OPENROUTER_API_KEY", KEY)
+    monkeypatch.setenv("OPENROUTER_API_KEY", KEY)
+    assert "(also set in " in _run("secrets", "status").stdout
+    secrets = saved / "secrets.toml"
+    secrets.write_text(secrets.read_text("utf-8").replace(KEY, "  "), "utf-8")
+    assert "OPENROUTER_API_KEY  set  from environment\n" in _run("secrets", "status").stdout
+
+
+@pytest.mark.parametrize("over_saved", [False, True])
+def test_setup_calls_a_blank_key_not_set(
+    saved: Path,
+    espanso: Path,
+    fake_run: FakeRunner,
+    smoke_ok: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    over_saved: bool,
+) -> None:
+    if over_saved:
+        config_store.save_secret("OPENROUTER_API_KEY", KEY)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "  ")
+    result = _setup(espanso, "--non-interactive")
+    fix = (
+        "OPENROUTER_API_KEY is set and empty in the environment and overrides the saved key: "
+        "unset OPENROUTER_API_KEY there"
+        if over_saved
+        else "OPENROUTER_API_KEY is not set; `promptmend secrets set OPENROUTER_API_KEY --stdin`"
+    )
+    assert f"  to do: {fix}" in result.stdout
+    assert "OPENROUTER_API_KEY is set (from" not in result.stdout
 
 
 def test_secrets_set_hidden_prompt(saved: Path, tty: None, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1683,6 +1757,7 @@ def test_setup_non_interactive_end_to_end(saved: Path, espanso: Path, fake_run: 
     result = _setup(espanso, "--non-interactive", "--api-key-stdin", input=f"{KEY}\n")
     assert result.exit_code == 0, result.output
     assert (saved / "config.toml").is_file()
+    assert f"  Saved in {saved / 'config.toml'}" in result.stdout
     assert KEY in (saved / "secrets.toml").read_text("utf-8")
     assert KEY not in result.output
     assert "Dry run: nothing was written." in result.stdout
@@ -1693,6 +1768,25 @@ def test_setup_non_interactive_end_to_end(saved: Path, espanso: Path, fake_run: 
     assert _changes(fake_run.calls) == []  # no restart, nothing deployed
     # The stub improve is a health check, not usage: nothing is recorded (#116).
     assert json.loads(_run("history", "export").stdout)["operations"] == []
+
+
+@pytest.mark.parametrize("variable", ["  ", "another-key"])
+def test_setup_names_a_variable_over_the_key_it_saved(
+    saved: Path,
+    espanso: Path,
+    fake_run: FakeRunner,
+    smoke_ok: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    variable: str,
+) -> None:
+    monkeypatch.setenv("OPENROUTER_API_KEY", variable)
+    result = _setup(espanso, "--non-interactive", "--api-key-stdin", input=f"{KEY}\n")
+    assert result.exit_code == 0, result.output
+    assert "OPENROUTER_API_KEY saved in the secrets file." in result.stdout
+    assert (
+        "  to do: the environment variable OPENROUTER_API_KEY is set and overrides the saved value"
+    ) in result.stdout
+    assert "another-key" not in result.output
 
 
 def test_setup_needs_a_terminal_or_non_interactive(espanso: Path) -> None:
@@ -2417,6 +2511,7 @@ def test_setup_output_clipboard_and_back(
     result = _setup(espanso, "--non-interactive", "--output", "clipboard", "--no-smoke-test")
     assert result.exit_code == 0, result.output
     assert "PROMPT_OUTPUT=clipboard saved in " in result.stdout
+    assert "Unchanged." not in result.stdout
     assert settings_service.load_layers()[1].output == "clipboard"
     result = _setup(espanso, "--non-interactive", "--output", "paste", "--no-smoke-test")
     assert "PROMPT_OUTPUT removed from " in result.stdout
@@ -2527,13 +2622,13 @@ def test_setup_deploy_keeps_an_edit_saved_since_its_plan(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     target = espanso / "match" / "prompts-llm.yml"
-    install = setup_flow.install
+    apply = deploy.apply
 
     def late(plan: deploy.Plan) -> deploy.Outcome:
         target.write_text("# mine\n", "utf-8")
-        return install(plan)
+        return apply(plan)
 
-    monkeypatch.setattr(setup_flow, "install", late)
+    monkeypatch.setattr(deploy, "apply", late)
     result = _setup(espanso, "--non-interactive", "--deploy")
     assert result.exit_code == 1
     assert "failed: the match files or the deploy record changed" in result.stderr

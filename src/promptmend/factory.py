@@ -88,6 +88,13 @@ def missing_key(env_name: str, *, hidden: bool = False) -> str:
     return f"{env_name} is not set: {key_hint(env_name)}"
 
 
+def key_state(is_set: bool, *, hidden: bool) -> str:
+    """A key's state in words, wherever one is listed; ``hidden`` as in missing_key()."""
+    if is_set:
+        return "set"
+    return "empty in the environment, over the saved key" if hidden else "not set"
+
+
 def timeout_hint(cfg: Settings) -> str:
     """The next step of a call that ran out of time on ``cfg`` (the call's settings), the
     same for the provider's own marker and improve's watchdog: try again, or raise the limit
