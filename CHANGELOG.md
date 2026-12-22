@@ -347,6 +347,12 @@ All notable changes to this project are documented here. The format follows
   pin, and Home and the Triggers tab show the triggers as the current release ships them.
 
 ### Fixed
+- The usage history keeps a run whose model name looks like a secret (`WizardLM2:8x22b`,
+  `MiniCPM4.1-8B`): it was dropped and counted as a lost write. The name itself is still never
+  stored; the model shows as `not-recorded` (#480).
+- `doctor` warns about lost history writes only until 30 days after the last one, then shows
+  them as information; `tracking_incomplete` in `doctor --json` follows the same rule. The
+  message says that `promptmend history reset` deletes every recorded run (#480).
 - Installing or upgrading no longer pulls in Typer 0.29 and Pydantic. Typer 0.29 loads
   Pydantic on every trigger, which makes each one start slower, and it changes the help
   text. Typer is held below 0.29 (#453).
