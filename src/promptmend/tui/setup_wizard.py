@@ -43,7 +43,7 @@ from textual.widgets.option_list import Option, OptionDoesNotExist
 from .. import config, deploy, paths, setup_flow, setup_guide, smoke
 from ..config import secret_names
 from . import teach
-from .base import error_message, plan_digest, result_text
+from .base import error_message, result_text
 from .state import State
 
 if TYPE_CHECKING:
@@ -664,21 +664,15 @@ class SetupScreen(Screen[None]):
             return
         self.working = True
         self.report("Deploying the match files…")
-        self._apply(self.plan, self.options)
+        self._apply(self.plan)
 
     @work(thread=True, group="setup-action", exit_on_error=False)
-    def _apply(self, shown: deploy.Plan, options: SetupOptions) -> None:
+    def _apply(self, plan: deploy.Plan) -> None:
         try:
-            plan, _ = make_plan(options)
-            if plan_digest(plan) != plan_digest(shown):
-                raise deploy.DeployError(
-                    "the match files changed since they were read; nothing was written. "
-                    "Look at the new list and deploy again"
-                )
             outcome = setup_flow.install(plan)  # an edited file is kept, never overwritten
             lines = list(outcome.lines)
             if outcome.changed:
-                if options.no_restart:
+                if self.options.no_restart:
                     lines.append("Espanso was not restarted (--no-restart).")
                 elif not deploy.restart_espanso():
                     lines.append("Could not restart Espanso; run `espanso restart` yourself.")

@@ -355,6 +355,18 @@ All notable changes to this project are documented here. The format follows
   marker. See "Ollama context window" in docs/configuration.md.
 - Half an emoji at the edge of a copied text is dropped instead of failing the call with
   `'utf-8' codec can't encode character` (#476).
+- The usage history keeps a run whose model name looks like a secret (`WizardLM2:8x22b`,
+  `MiniCPM4.1-8B`): it was dropped and counted as a lost write. The name itself is still never
+  stored; the model shows as `not-recorded` (#480).
+- `doctor` warns about lost history writes only until 30 days after the last one, then shows
+  them as information; `tracking_incomplete` in `doctor --json` follows the same rule. The
+  message says that `promptmend history reset` deletes every recorded run (#480).
+- The data-protection gate finds more secrets (#474): GitHub's new installation tokens
+  (`ghs_…_eyJ…`), Google `AQ.…` keys, the other GitLab and Slack token types, tokens of 15 more
+  services (such as Atlassian, Google OAuth, HashiCorp Vault, Shopify and Stripe webhooks) and
+  Slack and Discord webhook URLs, reported as the new finding `service_token`. It also reads a
+  password written as `**Password:** …`, `<password>…</password>`, `DB_PASS=…` or in JSON
+  escaped inside a string.
 - Installing or upgrading no longer pulls in Typer 0.29 and Pydantic. Typer 0.29 loads
   Pydantic on every trigger, which makes each one start slower, and it changes the help
   text. Typer is held below 0.29 (#453).
@@ -472,6 +484,9 @@ All notable changes to this project are documented here. The format follows
   exited 1). In a management command's error text, and in the interface's, a key, token,
   password or card number (and what your `PROMPT_EXTRA_PATTERNS` match) is shown as
   `<redacted, N chars>`; an email address or a label in a path is kept.
+- `promptmend espanso deploy` no longer overwrites an edit you save to a match file while it
+  asks (#479): it writes nothing, says the files changed and exits 1. Run it again to see the
+  new plan. `setup --non-interactive --deploy` checks the same way, as the interface already did.
 
 ## 0.27.0 - 2026-11-17
 

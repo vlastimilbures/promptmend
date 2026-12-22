@@ -138,10 +138,14 @@ No code path builds a provider that can reach another machine without the gate.
   Express, Discover, JCB, Diners Club, UnionPay), so a millisecond timestamp or a long ID in a
   log is not taken for a card. Maestro is not in that list.
 - API keys (OpenRouter, Anthropic, OpenAI, Stripe, GitHub, GitLab, Hugging Face, Slack, Google,
-  xAI, npm, AWS including temporary `ASIA…` keys), Azure storage keys and SAS signatures, JWTs,
+  xAI, npm, AWS including temporary `ASIA…` keys), tokens of other services with a distinctive
+  prefix (Atlassian, Databricks, DigitalOcean, Doppler, Google OAuth, HashiCorp Vault, Linear,
+  Notion, Perplexity, PyPI, Replicate, SendGrid, Sentry, Shopify, Stripe webhooks), Slack and
+  Discord webhook URLs, Azure storage keys and SAS signatures, JWTs,
   bearer and `Basic` credentials, `curl -u user:password`, PEM/OpenSSH/PGP private keys and
   `user:password@` URLs.
-- Secrets assigned to a name: `DB_PASSWORD=…`, JSON `"client_secret": "…"`, camelCase
+- Secrets assigned to a name: `DB_PASSWORD=…`, `DB_PASS=…`, JSON `"client_secret": "…"` (also
+  escaped inside a string), Markdown `**Password:** …`, XML `<password>…</password>`, camelCase
   `clientSecret`/`dbPassword`, `PGPASSWORD`, `SECRET_KEY`, `PRIVATE_KEY`, `_authToken`, PHP
   `=>` and Go `:=` (the value must contain a digit), and passwords in prose (`the password is
   …`, `mật khẩu là …`).
@@ -334,7 +338,7 @@ Metadata only, from a fixed list of columns:
 | `unexpected_error` | Anything else |
 
 Each managed match passes its own fixed `--trigger-id` (`i`, `iok`, `ip`, `if`, `il`, `ilm`,
-`ic`, `p`), stored as the trigger (`-i-`). A run from the terminal, or from a match of your own
+`ic`, `io`, `p`), stored as the trigger (`-i-`). A run from the terminal, or from a match of your own
 without `--trigger-id`, is recorded as `direct`; a match passing an id that is not on that list
 is recorded as a managed run with no trigger (unattributed). The trigger is never guessed from the other
 options. `-p-` counts once, through its `persona` call.
@@ -353,6 +357,9 @@ No column takes a space, `@` or `\`, and a value the gate or your `PROMPT_EXTRA_
 word, is not stored. So a sentence, a path, an email, a `user:password@host` or a key cannot
 get in. A single harmless-looking word in a name column (say, a model called `hunter2`) can,
 which is why only your settings and the provider's reply fill those columns, never the draft.
+
+A model name can look like a secret too (`WizardLM2:8x22b`). The run is then kept with
+`not-recorded` as its model.
 
 ### Where and how long
 
@@ -390,7 +397,7 @@ recorded run, `promptmend stats`, `promptmend history last`, `promptmend history
 spool that cannot be written, or one still busy with another write when the time is up) is
 dropped, and a small `history.lost` file counts the dropped writes. A write dropped while that
 file is busy or cannot be written is counted in an empty `history.lost.<random>.<n>.drop`
-file of its own; doctor adds them up. A data folder that takes no new file at all (a full
+file of its own; doctor adds them up, and warns about them until 30 days after the last one. A data folder that takes no new file at all (a full
 disk, missing permissions) loses the count; doctor reports such a folder when it can see that
 it is not writable. `promptmend history reset` deletes the spool and these files too, and the
 `history.lost.<pid>.tmp` and `history.spool.<pid>.tmp` files a write killed halfway leaves

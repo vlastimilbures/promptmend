@@ -113,8 +113,8 @@ In legacy mode, with `PROMPTMEND_ENV` set, that `.env` stays the only settings f
 
 ## API keys
 
-Keys (`OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`) live in `secrets.toml`, never in
-`config.toml`. They are never an argument on the command line:
+Keys (`OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`) live in `secrets.toml`,
+never in `config.toml`. They are never an argument on the command line:
 
 ```bash
 promptmend secrets set OPENROUTER_API_KEY            # hidden prompt
