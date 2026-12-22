@@ -100,6 +100,11 @@ GROUP_BY = ("trigger", "provider", "model", "day")
 # The longest latency (ms, about 11.5 days) stats count and `history last` shows as it is; one
 # outside 0..LATENCY_MAX_MS is a row another tool edited.
 LATENCY_MAX_MS = 1e9
+# Stored as the requested model when the name is not an identifier or looks like a secret
+# (`WizardLM2:8x22b` does): the run is kept, the name is not.
+MODEL_NOT_RECORDED = "not-recorded"
+# How long after its last lost write the tracking counts as incomplete.
+_LOSS_AGE = timedelta(days=30)
 
 # Every column, by table. tests/test_history.py fails when the schema has any other.
 OPERATION_COLUMNS = (
@@ -380,7 +385,7 @@ def _attempt_row(
     charged, charged_unit = _amount(at, "charged_amount", "charged_unit")
     upstream, upstream_unit = _amount(at, "upstream_cost", "upstream_unit")
     tokens = {name: _int(at.get(name)) for name in TOKEN_FIELDS}
-    model = _ident(at.get("requested_model"), _MODEL, extra, required=True)
+    model = _ident(at.get("requested_model"), _MODEL, extra) or MODEL_NOT_RECORDED
     # `reported` exactly when there is a charge, `estimated` only from our own price table.
     cost_state = _choice(at.get("cost_state", "unknown"), COST_STATES)
     if charged is not None:
@@ -388,7 +393,7 @@ def _attempt_row(
     elif cost_state != "not_applicable":
         cost_state = "unknown"
     estimate = None
-    if cost_state == "unknown" and prices is not None and model is not None:
+    if cost_state == "unknown" and prices is not None:
         estimate = prices.estimate(model, tokens)
         if estimate is not None:
             cost_state = "estimated"
@@ -497,7 +502,8 @@ class Health:
     attempts: int | None
     lost_writes: int
     last_lost_utc: str | None
-    # Writes were lost, the sidecar marker cannot be read, or the files cannot be written.
+    # Writes were lost in the last _LOSS_AGE (or at an unknown time), the sidecar marker cannot
+    # be read, or the files cannot be written.
     tracking_incomplete: bool
     # Whether the files could be created or changed (see HistoryStore._writable).
     writable: bool
@@ -896,8 +902,8 @@ class HistoryStore(history_spool.SpoolFiles):
         files), the spooled records, whether a write could succeed, the SQLite library version
         and the database's journal mode (WAL had a rare reset bug before 3.51.3, so older
         libraries use the rollback journal). ``tracking_incomplete`` is set when writes were
-        lost, the marker or the drop files cannot be read or the files cannot be written, so a
-        store whose database and sidecar both fail still shows.
+        lost lately (_LOSS_AGE), the marker or the drop files cannot be read or the files cannot
+        be written, so a store whose database and sidecar both fail still shows.
         Spooled records are not lost: they show in ``spooled``.
         Never raises; never creates the database."""
         info: dict[str, Any] = {
@@ -948,9 +954,9 @@ class HistoryStore(history_spool.SpoolFiles):
         except Exception:
             sidecar_ok = False
         info["writable"] = self._writable()
-        info["tracking_incomplete"] = (
-            info["lost_writes"] > 0 or not sidecar_ok or not info["writable"]
-        )
+        last = info["last_lost_utc"]
+        lost_lately = info["lost_writes"] > 0 and (not last or last >= self.cutoff(_LOSS_AGE))
+        info["tracking_incomplete"] = lost_lately or not sidecar_ok or not info["writable"]
         with contextlib.suppress(Exception):
             info["exists"] = self.path.is_file()
         if not info["exists"] or "error" in info:

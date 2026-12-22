@@ -400,7 +400,6 @@ ATTEMPT_IDENTS = (
     "generation_id",
     "error_kind",
 )
-REQUIRED = {"provider", "requested_model"}
 
 
 def _assert_nothing_leaked(store: HistoryStore, *needles: Any) -> None:
@@ -429,7 +428,7 @@ def test_sentinels_never_reach_any_column_exports_or_health(store: HistoryStore)
             assert store.record(_op(**{column: value}), [_attempt()]), (column, value)
         for column in ATTEMPT_IDENTS:
             stored = store.record(_op(), [_attempt(**{column: value})])
-            assert stored is (column not in REQUIRED), (column, value)
+            assert stored is (column != "provider"), (column, value)
     assert store.record(_op(latency_ms="SENTINEL"), [_attempt(latency_ms="SENTINEL")])
     _assert_nothing_leaked(store, "SENTINEL", KEY)
     for row in _rows(store, "operations")[1:]:
@@ -443,7 +442,7 @@ def test_extra_patterns_keep_a_slug_shaped_sentinel_out(store: HistoryStore) -> 
     for column in (*OPERATION_IDENTS, *ATTEMPT_IDENTS):
         op = _op(**{column: "SENTINEL-form-pick"} if column in OPERATION_IDENTS else {})
         attempt = _attempt(**{column: "SENTINEL-form-pick"} if column in ATTEMPT_IDENTS else {})
-        assert store.record(op, [attempt]) is (column not in REQUIRED)
+        assert store.record(op, [attempt]) is (column != "provider")
     _assert_nothing_leaked(store, "SENTINEL")
     store.extra_patterns = "("
     assert store.record(_op(), [_attempt()]) is False
@@ -614,7 +613,7 @@ def test_a_secret_planted_in_the_spool_is_rejected_on_replay(
     spool = _spool(store)
     bad = json.loads(json.dumps(spool["records"][0]))
     bad["operation"]["id"] = planted = history.new_operation_id()
-    bad["attempts"][0]["requested_model"] = KEY
+    bad["attempts"][0]["provider"] = KEY
     spool["records"].insert(0, bad)
     store.spool_path.write_text(json.dumps(spool), "utf-8")
     assert store.record(_op())
@@ -624,6 +623,34 @@ def test_a_secret_planted_in_the_spool_is_rejected_on_replay(
     assert KEY.encode() not in store.path.read_bytes()
     assert _lost(store) == 1
     assert not store.spool_path.exists()
+
+
+@pytest.mark.parametrize("model", ["WizardLM2:8x22b", "MiniCPM4.1-8B", KEY])
+def test_a_run_whose_model_name_looks_like_a_secret_is_kept_without_the_name(
+    store: HistoryStore, monkeypatch: pytest.MonkeyPatch, model: str
+) -> None:
+    at = _attempt(requested_model=model, returned_model=model)
+    assert store.record(_op(), [at])
+    with monkeypatch.context() as patch:
+        patch.setattr(HistoryStore, "_write", _timeout)
+        assert store.record(_op(), [at]) is False
+    (entry,) = _spool(store)["records"]
+    assert entry["attempts"][0]["requested_model"] == "not-recorded"
+    _assert_nothing_leaked(store, model)  # its export replays the spool
+    assert [run.requested_model for run in store.last()] == ["not-recorded"] * 2
+    assert [(row.key, row.operations) for row in store.stats("model")] == [("not-recorded", 2)]
+    assert store.health().lost_writes == 0
+
+
+@pytest.mark.parametrize(("days", "incomplete"), [(29, True), (31, False)])
+def test_an_old_loss_does_not_leave_the_tracking_incomplete(
+    store: HistoryStore, days: int, incomplete: bool
+) -> None:
+    assert store.record(_op())
+    last = store.cutoff(timedelta(days=days))
+    store.lost_path.write_text(json.dumps({"lost_writes": 2, "last_lost_utc": last}), "utf-8")
+    health = store.health()
+    assert (health.lost_writes, health.tracking_incomplete) == (2, incomplete)
 
 
 @pytest.mark.parametrize(

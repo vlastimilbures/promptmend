@@ -930,7 +930,8 @@ def _local_body(fake_http: FakeHttp, provider: str, *args: str) -> dict[str, Any
 # Without --max-tokens the local bodies are what they always were: no output cap.
 def test_local_bodies_unchanged_without_max_tokens(fake_http: FakeHttp) -> None:
     assert _local_body(fake_http, "ollama") == {
-        "model": "qwen3:8b", "stream": False, "think": False, "options": {"temperature": 0.2},
+        "model": "qwen3:8b", "stream": False, "think": False, "truncate": False, "shift": False,
+        "options": {"temperature": 0.2},
     }  # fmt: skip
     fake_http.requests.clear()
     assert _local_body(fake_http, "lmstudio") == {"model": "local-model", "temperature": 0.2}
@@ -966,14 +967,25 @@ def test_num_ctx_alone(monkeypatch: pytest.MonkeyPatch, fake_http: FakeHttp) -> 
     assert _local_body(fake_http, "ollama")["options"] == {"num_ctx": 8192}
 
 
+# The marker for a draft longer than Ollama's context window names the setting to raise.
+def test_ollama_draft_too_long(fake_http: FakeHttp) -> None:
+    fake_http.reply({"error": "the input length exceeds the context length"}, status_code=400)
+    result = improve("--provider", "ollama", "--source", "argument", "--text", "d")
+    assert (result.exit_code, result.stdout) == (
+        0,
+        "[promptmend: Ollama: the draft does not fit the model's context window; "
+        "raise OLLAMA_NUM_CTX]",
+    )
+
+
 # A capped Ollama call that spent its budget before any text suggests --max-tokens.
 def test_ollama_capped_hint(fake_http: FakeHttp) -> None:
     fake_http.reply({"message": {"content": ""}, "done_reason": "length"})
     args = ["--provider", "ollama", "--max-tokens", "5", "--source", "argument", "--text", "d"]
     assert improve(*args).stdout.endswith("before writing any text; raise --max-tokens]")
-    # Without --max-tokens nothing capped the call, so there is nothing to raise.
+    # Without --max-tokens only the context window ends a reply.
     args = ["--provider", "ollama", "--source", "argument", "--text", "d"]
-    assert improve(*args).stdout.endswith("before writing any text]")
+    assert improve(*args).stdout.endswith("before writing any text; raise OLLAMA_NUM_CTX]")
 
 
 # The cap hint names the setting that capped this call, and --max-tokens only when this call
