@@ -5,6 +5,9 @@ no network, no clipboard."""
 
 from __future__ import annotations
 
+import contextlib
+import time
+from collections.abc import Iterator
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
@@ -25,6 +28,7 @@ pytestmark = pytest.mark.usefixtures("clipboard_untouched")
 KEY = "sk-or-v1-" + "cd34" * 16
 REAL_KEY = "-".join(("test", "key"))
 DRAFT = "Write a short plan for the quarterly report review."
+KEY_DRAFT = f"Use the key {KEY} to call the API."
 REPLY = {
     "id": "gen-abc123",
     "model": "google/gemini-3.5-flash-lite",
@@ -75,9 +79,7 @@ def test_stub_run_uses_the_placeholder_key_and_records_nothing(
 def test_stub_run_gate_blocks_before_the_stub_is_called(
     cloud: None, sent: list[httpx.Request]
 ) -> None:
-    outcome = try_run.run(
-        f"Use the key {KEY} to call the API.", "openrouter", None, settings(), stub=True
-    )
+    outcome = try_run.run(KEY_DRAFT, "openrouter", None, settings(), stub=True)
     assert outcome.error
     assert outcome.text.startswith("[promptmend: ")
     assert outcome.requests == 0
@@ -96,12 +98,111 @@ def test_stub_run_is_refused_under_local_only(
     assert sent == []
 
 
-def test_too_long_draft_has_the_one_wording(sent: list[httpx.Request]) -> None:
-    draft = "x" * (pipeline.MAX_DRAFT_CHARS + 1)
+@pytest.mark.parametrize("provider", ["ollama", "anthropic", "lmstudio"])
+def test_stub_run_with_each_provider_shape(provider: str, sent: list[httpx.Request]) -> None:
+    outcome = try_run.run(DRAFT, provider, "general", settings(provider), stub=True)
+    assert (outcome.text, outcome.requests, len(sent)) == (smoke.REPLY, 1, 1)
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "model"),
+    [
+        ("OLLAMA_BASE_URL", "https://ollama.example.com", "qwen3:8b"),
+        ("OLLAMA_BASE_URL", "http://localhost:11434", "gpt-oss:120b-cloud"),
+    ],
+)
+def test_a_stub_run_is_gated_as_the_real_call_would_be(
+    name: str,
+    value: str,
+    model: str,
+    sent: list[httpx.Request],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A remote Ollama (or a cloud model) is gated for real; the stub run is too, though the
+    stub settings point it at 127.0.0.1."""
+    monkeypatch.setenv(name, value)
+    monkeypatch.setenv("OLLAMA_MODEL", model)
+    outcome = try_run.run(KEY_DRAFT, "ollama", None, settings("ollama"), stub=True)
+    assert outcome.text.startswith("[promptmend: ")
+    assert outcome.requests == 0
+    assert sent == []
+
+
+def test_a_local_stub_run_stays_ungated(sent: list[httpx.Request]) -> None:
+    """A loopback Ollama is not gated for real (without PROMPT_GATE_LOCAL), nor for the stub:
+    even a draft with a key goes through."""
+    outcome = try_run.run(KEY_DRAFT, "ollama", None, settings("ollama"), stub=True)
+    assert outcome.text == smoke.REPLY
+    assert len(sent) == 1
+
+
+@pytest.mark.parametrize(
+    ("provider", "name", "value"),
+    [
+        ("openrouter", "OPENROUTER_BASE_URL", "http://relay.example/api/v1"),
+        ("anthropic", "ANTHROPIC_BASE_URL", "http://relay.example"),
+    ],
+)
+def test_a_stub_run_checks_the_real_base_url(
+    provider: str,
+    name: str,
+    value: str,
+    sent: list[httpx.Request],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The real call would be refused (plain http to a cloud URL), so the stub run is too."""
+    monkeypatch.setenv(name, value)
+    outcome = try_run.run(DRAFT, provider, None, settings(provider), stub=True)
+    assert outcome.text == f"[promptmend: {name} must be an https:// URL]"
+    assert outcome.requests == 0
+    assert sent == []
+
+
+def test_stub_latency_times_the_call_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The stub's shutdown is not in the usage line's time.
+
+    Timed against the stub's own block, not a fixed bound: the call runs inside it, so its
+    time is at most the block's (a slow runner makes both longer alike, #355). Counting the
+    0.6 s stop would put it at least 600 ms over."""
+    real_server = smoke.stub_server
+    block: list[float] = []
+
+    @contextlib.contextmanager
+    def slow_stop() -> Iterator[Any]:
+        with real_server() as stub:
+            block.append(time.monotonic())  # before the call starts
+            try:
+                yield stub
+            finally:
+                block.append(time.monotonic())  # the stop starts
+            time.sleep(0.6)
+
+    monkeypatch.setattr(smoke, "stub_server", slow_stop)
+    usage = try_run.run(DRAFT, "openrouter", None, settings(), stub=True).usage
+    entered, stopping = block
+    # Both clocks are monotonic, so the reading order holds; +1 for the usage line's rounding.
+    assert usage.startswith(f"{try_run.DRY_RUN_NOTE} · ")
+    latency = usage.removeprefix(f"{try_run.DRY_RUN_NOTE} · ").split(" ms")[0]
+    assert int(latency) <= (stopping - entered) * 1000 + 1
+
+
+@pytest.mark.parametrize(
+    ("draft", "words"),
+    [
+        ("", "Input is empty"),
+        ("  \n ", "Input is empty"),
+        (
+            "x" * (pipeline.MAX_DRAFT_CHARS + 1),
+            f"Input is too long (over {pipeline.MAX_DRAFT_CHARS} chars)",
+        ),
+    ],
+    # Short ids: pytest puts the test id in PYTEST_CURRENT_TEST, and Windows caps an
+    # environment variable at 32767 characters.
+    ids=["empty", "blank", "too-long"],
+)
+def test_empty_or_too_long_draft(draft: str, words: str, sent: list[httpx.Request]) -> None:
     outcome = try_run.run(draft, "ollama", None, settings("ollama"), stub=True)
-    assert (
-        outcome.text == f"[promptmend: Input is too long (over {pipeline.MAX_DRAFT_CHARS} chars)]"
-    )
+    assert (outcome.text, outcome.requests) == (f"[promptmend: {words}]", 0)
     assert sent == []
 
 

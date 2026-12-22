@@ -72,12 +72,6 @@ class SetupOptions:
     provider: str | None = None
 
 
-def make_plan(options: SetupOptions) -> tuple[deploy.Plan, str | None]:
-    """The deploy plan for ``options`` (as `setup --espanso-dir --launcher` makes it), and why
-    the default Espanso folder was used when `espanso path config` gave none."""
-    return setup_flow.read_plan(options.espanso_dir, options.launcher)
-
-
 # How each mark is coloured, on the rail and in the Done checklist alike.
 _MARK_STYLES = {
     setup_guide.MARKS[setup_guide.OK]: "green",
@@ -648,7 +642,7 @@ class SetupScreen(Screen[None]):
     @work(thread=True, group="setup-plan", exclusive=True, exit_on_error=False)
     def _read_plan(self, options: SetupOptions) -> None:
         try:
-            plan, fallback = make_plan(options)
+            plan, fallback = setup_flow.read_plan(options.espanso_dir, options.launcher)
         except Exception as exc:
             self.app.call_from_thread(self._show_plan, None, None, error_message(exc))
             return

@@ -242,6 +242,8 @@ def test_read_plan_install_and_in_sync(tmp_path: Path) -> None:
     (root / "match").mkdir(parents=True)
     plan, fallback = setup_flow.read_plan(str(root), "/bin/pm")
     assert fallback is None
+    assert plan.espanso_dir == root.resolve()
+    assert all(step.state == deploy.MISSING for step in plan.steps)
     assert not plan.in_sync
     outcome = deploy.apply(plan)
     assert outcome.changed

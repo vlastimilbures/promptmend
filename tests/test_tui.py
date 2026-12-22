@@ -1631,33 +1631,6 @@ def test_a_failing_load_is_shown_not_raised(espanso: FakeRunner) -> None:
     drive(scenario, loader=broken, quick_loader=broken)
 
 
-@pytest.mark.parametrize(
-    ("tab", "button"),
-    [
-        ("6", "#smoke"),
-        ("3", "#set-profile"),
-        ("5", "#export"),
-        ("5", "#prune"),
-    ],
-)
-def test_cancelling_a_dialog_changes_nothing(
-    saved: Path, espanso: FakeRunner, tab: str, button: str
-) -> None:
-    config_store.save_secret("OPENROUTER_API_KEY", KEY)
-    before = sorted((p, p.read_bytes()) for p in saved.rglob("*") if p.is_file())
-
-    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
-        await pilot.press(tab)
-        await press(app, pilot, button)
-        assert isinstance(app.screen, FormModal)
-        await pilot.press("escape")
-        await settle(pilot)
-        assert not isinstance(app.screen, FormModal)
-
-    drive(scenario)
-    assert sorted((p, p.read_bytes()) for p in saved.rglob("*") if p.is_file()) == before
-
-
 def _focused_id(app: ManageApp) -> str | None:
     return app.focused.id if app.focused is not None else None
 
@@ -1671,18 +1644,24 @@ def _focused_id(app: ManageApp) -> str | None:
         ("5", "#prune", "days"),
     ],
 )
-def test_a_form_that_deletes_nothing_opens_in_its_field(
-    espanso: FakeRunner, tab: str, button: str, field: str
+def test_a_form_that_deletes_nothing_opens_in_its_field_and_escape_changes_nothing(
+    saved: Path, espanso: FakeRunner, tab: str, button: str, field: str
 ) -> None:
     """#392: only a dialog that destroys something opens on Cancel."""
+    config_store.save_secret("OPENROUTER_API_KEY", KEY)
+    before = sorted((p, p.read_bytes()) for p in saved.rglob("*") if p.is_file())
 
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
         await pilot.press(tab)
         await press(app, pilot, button)
         assert isinstance(app.screen, FormModal)
         assert _focused_id(app) == field
+        await pilot.press("escape")
+        await settle(pilot)
+        assert not isinstance(app.screen, FormModal)
 
     drive(scenario)
+    assert sorted((p, p.read_bytes()) for p in saved.rglob("*") if p.is_file()) == before
 
 
 def test_a_form_refuses_to_focus_a_field_it_does_not_have() -> None:
@@ -4574,13 +4553,6 @@ def test_about_before_the_state_is_read(espanso: FakeRunner) -> None:
         assert "Installed: unknown" in app.screen.facts
 
     drive(scenario, loader=broken)
-
-
-@pytest.mark.parametrize("args", [("ui",), ()])
-def test_ui_opens(terminal: dict[str, Any], args: tuple[str, ...]) -> None:
-    result = _invoke(*args)
-    assert result.exit_code == 0, result.output
-    assert terminal["launched"] == 1
 
 
 # The intro is gone (#245), and so, since #414, is its `--no-intro`: a usage error, which
