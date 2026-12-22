@@ -327,8 +327,7 @@ All notable changes to this project are documented here. The format follows
   after the one that made it unnecessary, and no sooner than 30 days after that release.
   CONTRIBUTING.md, "Compatibility paths", lists each one that is left with its release. For
   users: a `config.toml` list setting saved as an array (before 0.27.0) stops loading in
-  0.29.0 at the earliest and not before 2026-12-17, and the note about a `.env` that is no
-  longer read goes with the first release on or after 2026-12-16.
+  0.29.0 at the earliest and not before 2026-12-17.
 
 ### Removed
 - The `default-pro` profile name (#414), an alias of `default` since 0.14.0. A
