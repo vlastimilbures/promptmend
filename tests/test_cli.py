@@ -24,7 +24,7 @@ from promptmend.cli import app
 from promptmend.config import Settings
 from promptmend.pipeline import read_input
 from promptmend.prompt_builder import PERSONA_PLACEHOLDER, system_prompt
-from promptmend.providers.base import TRUNCATED_NOTE, ProviderError
+from promptmend.providers.base import TEMPLATE_NOTE, TRUNCATED_NOTE, ProviderError
 from promptmend.providers.registry import PROVIDERS
 
 if TYPE_CHECKING:
@@ -1404,6 +1404,43 @@ def test_paste_output_keeps_stop_note(stub_provider: StubProvider, copied: list[
     stub_provider.result = "half" + note
     assert improve(*ARG).stdout == "half" + note
     assert copied == []
+
+
+SECTIONS = ("CONTEXT", "GOAL", "INSTRUCTIONS", "CONSTRAINTS", "INPUTS", "OUTPUTS")
+TEMPLATE_REWRITE = "\n\n".join(f"<{tag}>\ntext\n</{tag}>" for tag in SECTIONS)
+REFUSAL = "I'm sorry, but I can't help with that."
+
+
+# A reply that is not the profile's template keeps its text and gets a note, after the CONTEXT
+# slip is repaired; never a second note after a stop note, and never with `general`.
+@pytest.mark.parametrize(
+    ("reply", "profile", "printed"),
+    [
+        (REFUSAL, "default", REFUSAL + TEMPLATE_NOTE),
+        ("<CONTEXT>\nhalf\n</CONTEXT>", "default", "<CONTEXT>\nhalf\n</CONTEXT>" + TEMPLATE_NOTE),
+        (TEMPLATE_REWRITE, "default", TEMPLATE_REWRITE),
+        (TEMPLATE_REWRITE.replace("</CONTEXT>", "</GOAL>"), "default", TEMPLATE_REWRITE),
+        ("half" + TRUNCATED_NOTE, "default", "half" + TRUNCATED_NOTE),
+        (REFUSAL, "general", REFUSAL),
+    ],
+    ids=["refusal", "partial", "complete", "repaired", "cut-off", "general"],
+)
+def test_template_note(
+    stub_provider: StubProvider, template_check: None, reply: str, profile: str, printed: str
+) -> None:
+    stub_provider.result = reply
+    result = improve("--profile", profile, "--fail-on-marker", *ARG)
+    assert (result.exit_code, result.stdout) == (0, printed)
+
+
+# The template note is printed, never copied: clipboard output and --copy.
+def test_template_note_is_not_copied(
+    stub_provider: StubProvider, template_check: None, copied: list[str]
+) -> None:
+    stub_provider.result = REFUSAL
+    assert improve("--output", "clipboard", *ARG).stdout == TEMPLATE_NOTE.lstrip("\n")
+    assert improve("--copy", *ARG).stdout == REFUSAL + TEMPLATE_NOTE
+    assert copied == [REFUSAL, REFUSAL]
 
 
 # With --allow-flagged, stdout is only the sent-despite marker (no trailing blank line) and

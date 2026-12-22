@@ -173,7 +173,8 @@ Everything that is not the rewrite still pastes, so you see it where you typed:
 - the `[promptmend: sent despite: …]` note of `-iok-` (the clipboard then holds only the
   rewrite, without the note);
 - the cut-off note of a reply that hit its output limit (the clipboard holds the partial
-  rewrite).
+  rewrite);
+- the note of a reply that does not follow the template (the clipboard holds the reply).
 
 If the clipboard cannot be written, the rewrite is pasted after a
 `[promptmend: Clipboard unavailable: …]` marker, so it is never lost. `-p-` and the other

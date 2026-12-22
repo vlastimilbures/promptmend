@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows
 ## Unreleased
 
 ### Added
+- A reply that does not follow the profile's template, such as a refusal, now ends with
+  `[promptmend: the reply does not follow the template; check it before use]` (#478). Its text
+  is kept, the clipboard copy leaves the note out, and the exit code stays 0. `general` has no
+  template, so it never gets the note.
 - `PROMPT_LOCAL_PROFILE` (#404), default `general`: the profile of an Ollama or LM Studio
   call that names no `--profile`, so the local triggers no longer have `general` fixed in
   their command line and `promptmend config set PROMPT_LOCAL_PROFILE default` gives them the
