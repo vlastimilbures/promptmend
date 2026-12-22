@@ -8,11 +8,12 @@ import os
 from pathlib import Path
 
 import pytest
-from test_tui import KEY, BlockedLoad, FakeRunner, drive, press, settle, until
+from conftest import FakeRunner
 from textual import events
 from textual.containers import VerticalScroll
 from textual.pilot import Pilot
 from textual.widgets import Button, Input, OptionList, Static
+from tui_module import KEY, BlockedLoad, drive, press, settle, until
 
 from promptmend import (
     config_store,
@@ -32,30 +33,9 @@ from promptmend.tui.state import needs_setup
 
 
 @pytest.fixture
-def espanso(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeRunner:
-    """As test_tui's: Espanso found and running through a fake runner, a fixed launcher."""
-    root = tmp_path / "espanso"
-    (root / "match").mkdir(parents=True)
-    fake = FakeRunner(
-        {
-            "espanso path config": f"{root}\n",
-            "espanso status": "espanso is running",
-            "espanso restart": "",
-        }
-    )
-    monkeypatch.setattr(deploy, "run_command", fake)
-    launcher = tmp_path / "bin" / "promptmend"
-    launcher.parent.mkdir()
-    launcher.write_text("", encoding="utf-8")
-    monkeypatch.setattr(deploy, "resolve_launcher", lambda **_: deploy.Launcher(launcher, "uv"))
-    fake.root = root
-    return fake
-
-
-@pytest.fixture
-def saved(monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.delenv("PROMPTMEND_ENV")
-    return paths.user_config_dir()
+def espanso(running_espanso: FakeRunner) -> FakeRunner:
+    """Found and running here, where the other files' ``espanso`` is only its folder."""
+    return running_espanso
 
 
 @pytest.fixture

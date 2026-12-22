@@ -23,13 +23,6 @@ from promptmend import (
 KEY = "sk-or-v1-" + "ab12" * 16
 
 
-@pytest.fixture
-def saved(monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Saved mode: config.toml and the secrets file are read (conftest's per-test dir)."""
-    monkeypatch.delenv("PROMPTMEND_ENV")
-    return paths.user_config_dir()
-
-
 def _settings_file() -> Path:
     return config_store.read_settings().path
 

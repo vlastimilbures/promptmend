@@ -4,15 +4,19 @@ import faulthandler
 import json
 import math
 import os
+import re
+import subprocess
 import sys
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import httpx
+import pyperclip
 import pytest
 
-from promptmend import config, env_file
+from promptmend import clipboard_guard, config, deploy, env_file, history, paths, pipeline
 from promptmend.config import ALIASES, Settings, env_names
 from promptmend.providers import base
 
@@ -71,16 +75,11 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # editable.
     for name in ("HOME", "USERPROFILE"):
         monkeypatch.setenv(name, str(tmp_path / "home"))
-    from promptmend import paths
-
     monkeypatch.setattr(paths, "_PROJECT_ROOT", tmp_path / "project")
     # Never probe the developer's real clipboard: a concealed item there would fail tests.
-    import promptmend.pipeline as pipeline
-
     monkeypatch.setattr(pipeline, "is_concealed", lambda: None)
-    # ...nor run the real espanso, uv or brew: a deploy test passes or patches in its own.
-    import promptmend.deploy as deploy
 
+    # ...nor run the real espanso, uv or brew: a deploy test passes or patches in its own.
     def refuse(argv: list[str]) -> None:
         raise AssertionError(f"a test ran a real command: {argv}")
 
@@ -300,8 +299,6 @@ class StubProvider:
 @pytest.fixture
 def stub_provider(monkeypatch: pytest.MonkeyPatch) -> StubProvider:
     """Replace the make_provider rewrite() calls, so CLI tests never build a real provider."""
-    import promptmend.pipeline as pipeline
-
     stub = StubProvider()
     monkeypatch.setattr(pipeline, "make_provider", stub)
     return stub
@@ -316,8 +313,6 @@ def history_rows(monkeypatch: pytest.MonkeyPatch) -> HistoryRows:
     doctor do, so a slow runner cannot leave a database file without its tables behind."""
     import sqlite3
     from contextlib import closing
-
-    from promptmend import history
 
     monkeypatch.setattr(history, "_BUDGET", 2.25)
     monkeypatch.setattr(history, "_WRITE_BUDGET", 2.0)
@@ -343,9 +338,6 @@ def seed_history(monkeypatch: pytest.MonkeyPatch) -> SeedHistory:
     runner exhausts (the real one, and even history_rows' 2 s, have dropped a write on a slow
     Windows runner, #154), and a drop names the exception and the lost-write marker instead of
     a bare ``assert False``. The budget tests in test_history.py assert record() themselves."""
-    import sys
-
-    from promptmend import history
 
     def seed(
         operation: Mapping[str, Any],
@@ -532,3 +524,203 @@ def fake_clocks_are_honest() -> Iterator[None]:
     problems = [p for clock in FakeClock.made for p in clock.verify()]
     FakeClock.made.clear()
     assert not problems, f"FakeClock: {problems}"
+
+
+LAUNCHER = "/Users/me/.local/bin/promptmend"
+
+
+class FakeRunner:
+    """Stands in for deploy.run_command: ``answers`` by the whole command line, None (not
+    found) for any other; ``calls`` lists what was run."""
+
+    def __init__(
+        self, answers: Mapping[str, str | deploy.CommandFailure | None] | None = None
+    ) -> None:
+        self.answers = dict(answers or {})
+        self.calls: list[list[str]] = []
+        # Espanso's folder, when running_espanso made one (it answers `espanso path config`).
+        self.root = Path()
+
+    def __call__(self, argv: Sequence[str]) -> str | deploy.CommandFailure | None:
+        self.calls.append(list(argv))
+        return self.answers.get(" ".join(argv))
+
+
+@pytest.fixture
+def saved(monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Saved mode: no PROMPTMEND_ENV, so config.toml and the secrets file are read and
+    written (in the per-test config dir)."""
+    monkeypatch.delenv("PROMPTMEND_ENV")
+    return paths.user_config_dir()
+
+
+@pytest.fixture
+def espanso(tmp_path: Path) -> Path:
+    """An empty Espanso folder with its match/."""
+    root = tmp_path / "espanso"
+    (root / "match").mkdir(parents=True)
+    return root
+
+
+@pytest.fixture
+def running_espanso(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeRunner:
+    """Espanso's folder, found and running through a fake runner, and this install's
+    launcher resolved to a fixed path."""
+    root = tmp_path / "espanso"
+    (root / "match").mkdir(parents=True)
+    fake = FakeRunner(
+        {
+            "espanso path config": f"{root}\n",
+            "espanso status": "espanso is running",
+            "espanso restart": "",
+        }
+    )
+    monkeypatch.setattr(deploy, "run_command", fake)
+    launcher = tmp_path / "bin" / "promptmend"
+    launcher.parent.mkdir()
+    launcher.write_text("", encoding="utf-8")
+    monkeypatch.setattr(deploy, "resolve_launcher", lambda **_: deploy.Launcher(launcher, "uv"))
+    fake.root = root
+    return fake
+
+
+@pytest.fixture
+def record_ops(seed_history: SeedHistory) -> Callable[..., None]:
+    """record_ops(n) seeds n recorded -i- calls to OpenRouter."""
+
+    def record(n: int = 2) -> None:
+        for _ in range(n):
+            op = {
+                "id": history.new_operation_id(),
+                "origin": "espanso_managed",
+                "trigger_id": "-i-",
+                "kind": "improve",
+                "profile_id": "default",
+                "outcome": "ok",
+                "latency_ms": 1000.0,
+            }
+            attempt = {
+                "provider": "openrouter",
+                "requested_model": "google/gemini-3.5-flash-lite",
+                "endpoint": "remote",
+                "status": 200,
+                "latency_ms": 900.0,
+                "output": 30,
+                "input_uncached": 100,
+                "charged_amount": Decimal("0.0001"),
+                "charged_unit": "credits",
+            }
+            seed_history(op, [attempt])
+
+    return record
+
+
+def odd_rows(trigger_id: str | None) -> None:
+    """Four rows of ``trigger_id`` no record() writes (a database edited by another tool),
+    newer than the rest: a blob time, a far-future time, a time with a space and no fraction, a
+    text latency."""
+    import sqlite3
+
+    rows = [
+        (b"\x00\xff", 1.0),
+        ("9999-12-31T23:59:59.999999Z", 1.0),
+        ("2099-06-02 00:00:00", 1.0),
+        ("2099-06-01T00:00:00.000000Z", "soon"),
+    ]
+    with sqlite3.connect(history.history_path()) as conn:
+        for when, latency in rows:
+            conn.execute(
+                "INSERT INTO operations VALUES (?, ?, 'direct', ?, 'improve', NULL, 'ok', ?,"
+                " '1.0')",
+                (history.new_operation_id(), when, trigger_id, latency),
+            )
+    conn.close()
+
+
+@pytest.fixture
+def clipboard_untouched(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fails a test that reads or writes the clipboard, or asks whether it is concealed."""
+
+    def touched(*_: Any) -> Any:
+        raise AssertionError("a Try run touched the clipboard")
+
+    monkeypatch.setattr(pyperclip, "paste", touched)
+    monkeypatch.setattr(pyperclip, "copy", touched)
+    monkeypatch.setattr(clipboard_guard, "is_concealed", touched)
+    monkeypatch.setattr(pipeline, "is_concealed", touched)
+
+
+# The -i- and -ip- blocks of prompts-llm.yml as v0.20.0 shipped them: a `type: shell` var whose
+# one `cmd:` string holds the launcher and the options (v0.7.0 to v0.20.0), here deployed.
+V0_20_0_BLOCKS = r"""matches:
+  - trigger: "-i-"
+    label: "PromptMend: rewrite the clipboard (OpenRouter)"
+    left_word: true
+    replace: "{{output}}"
+    force_mode: clipboard
+    vars:
+      - name: output
+        type: shell
+        params:
+          cmd: "\"/home/me/.local/bin/promptmend\" improve --trigger-id i --provider openrouter --source clipboard"
+
+  - trigger: "-ip-"
+    label: "PromptMend: rewrite on the pro tier (OpenRouter)"
+    left_word: true
+    replace: "{{output}}"
+    force_mode: clipboard
+    vars:
+      - name: output
+        type: shell
+        params:
+          cmd: "\"/home/me/.local/bin/promptmend\" improve --trigger-id ip --provider openrouter --tier pro --source clipboard"
+"""  # noqa: E501 - the shipped lines, verbatim
+
+
+def _plain(text: str) -> str:
+    """``text`` without ANSI colours, Rich's panel borders or line wrapping: Typer's help and
+    error panels are coloured and boxed under GitHub Actions (FORCE_COLOR, COLUMNS)."""
+    # Colours go without a trace (Rich may colour the two halves of `--runs` apart); borders
+    # become spaces.
+    return " ".join(re.sub(r"[│╭╮╰╯─]", " ", re.sub(r"\x1b\[[0-9;]*m", "", text)).split())
+
+
+# Variables that would make the child load modules before the script runs (coverage's .pth
+# hook preloads sqlite3) or from somewhere else, which would hide or fake an import.
+_PRELOADING = ("COVERAGE_PROCESS_START", "COVERAGE_PROCESS_CONFIG", "PYTHONSTARTUP", "PYTHONPATH")
+
+
+def _isolated_env(tmp: Path) -> dict[str, str]:
+    """The environment without any setting or preloading variable, with the config, data
+    and home folders in ``tmp``."""
+    env = {
+        key: value for key, value in os.environ.items() if key not in {*env_names(), *_PRELOADING}
+    }
+    env["PROMPTMEND_ENV"] = str(tmp / ".env")
+    for name in ("XDG_CONFIG_HOME", "APPDATA", "XDG_DATA_HOME", "LOCALAPPDATA"):
+        env[name] = str(tmp / name.lower())
+    for name in ("HOME", "USERPROFILE"):
+        env[name] = str(tmp / "home")
+    return env
+
+
+def _startup(
+    script: str, tmp: Path, settings: dict[str, str] | None = None
+) -> tuple[bytes, dict[str, Any]]:
+    """Run ``script`` in a fresh interpreter in _isolated_env(), plus ``settings``."""
+    out = tmp / "modules.json"
+    proc = subprocess.run(
+        [sys.executable, "-c", script, str(out)],
+        capture_output=True,
+        stdin=subprocess.DEVNULL,
+        env={**_isolated_env(tmp), **(settings or {})},
+        cwd=tmp,
+        timeout=60,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", "replace")
+    return proc.stdout, json.loads(out.read_text(encoding="utf-8"))
+
+
+def _loaded(added: list[str], modules: tuple[str, ...]) -> list[str]:
+    return [m for m in added if any(m == x or m.startswith(x + ".") for x in modules)]
