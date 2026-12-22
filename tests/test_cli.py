@@ -1188,7 +1188,7 @@ def test_anthropic_sends_no_temperature_by_default(
 ) -> None:
     assert _cloud_body(monkeypatch, fake_http, "openrouter") == {
         "model": "google/gemini-3.5-flash-lite",
-        "max_tokens": 2400,
+        "max_tokens": 6000,
         "temperature": 0.2,
         "provider": {"order": ["google-ai-studio/flex"]},
         "reasoning": {"effort": "minimal", "exclude": True},
@@ -1243,7 +1243,7 @@ def test_bad_anthropic_temperature_is_a_marker(
 def test_call_options_reach_openai(monkeypatch: pytest.MonkeyPatch, fake_http: FakeHttp) -> None:
     assert _cloud_body(monkeypatch, fake_http, "openai") == {
         "model": "gpt-6-luna",
-        "max_completion_tokens": 2400,
+        "max_completion_tokens": 6000,
         "reasoning_effort": "low",
     }
     fake_http.requests.clear()
@@ -1293,10 +1293,10 @@ def _openrouter_max_tokens(
 # OPENROUTER_PRO_MAX_TOKENS caps the pro tier's request; unset, the pro tier sends
 # OPENROUTER_MAX_TOKENS as before, and --max-tokens beats both (#31).
 def test_pro_max_tokens_request(monkeypatch: pytest.MonkeyPatch, fake_http: FakeHttp) -> None:
-    assert _openrouter_max_tokens(monkeypatch, fake_http, "--tier", "pro") == 2400
+    assert _openrouter_max_tokens(monkeypatch, fake_http, "--tier", "pro") == 6000
     monkeypatch.setenv("OPENROUTER_PRO_MAX_TOKENS", "4000")
     assert _openrouter_max_tokens(monkeypatch, fake_http, "--tier", "pro") == 4000
-    assert _openrouter_max_tokens(monkeypatch, fake_http) == 2400
+    assert _openrouter_max_tokens(monkeypatch, fake_http) == 6000
     for keep in ([], ["--max-tokens", "default"]):
         assert _openrouter_max_tokens(monkeypatch, fake_http, "--tier", "pro", *keep) == 4000
     pick = ["--tier", "pro", "--max-tokens", "16000"]

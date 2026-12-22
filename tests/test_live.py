@@ -159,6 +159,6 @@ def test_live_openai_runs_offline(monkeypatch: pytest.MonkeyPatch, fake_http: Fa
     ((call),) = fake_http.calls
     assert call["url"] == "https://api.openai.com/v1/chat/completions"
     body = call["json"]
-    assert (body["model"], body["max_completion_tokens"]) == ("gpt-6-luna", 2400)
+    assert (body["model"], body["max_completion_tokens"]) == ("gpt-6-luna", 6000)
     assert body["reasoning_effort"] == "low"
     assert not {"max_tokens", "temperature", "reasoning", "provider"} & set(body)

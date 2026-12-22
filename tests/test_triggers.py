@@ -171,7 +171,7 @@ def test_pro_max_tokens_reach_triggers(
     monkeypatch.setenv("OPENROUTER_PRO_MAX_TOKENS", "4000")
     for trigger, (_, _, tier) in EXPECTED.items():
         _, cfg, _ = _replay(stub_provider, trigger)
-        assert cfg.openrouter_max_tokens == (4000 if tier == "pro" else 2400), trigger
+        assert cfg.openrouter_max_tokens == (4000 if tier == "pro" else 6000), trigger
         assert (cfg.anthropic_max_tokens, cfg.call_max_tokens) == (8000, None), trigger
     for pick, cap in (("default", 4000), ("2400", 2400), ("16000", 16000)):
         _, cfg, _ = _replay(stub_provider, "-if-", maxtokens=pick)

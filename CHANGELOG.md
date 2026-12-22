@@ -290,6 +290,12 @@ All notable changes to this project are documented here. The format follows
   that is no setting and not in the file is still a usage error (exit 2), and so is any such
   name with `PROMPTMEND_ENV` set; a `config.toml` that cannot be read is reported first
   (exit 1).
+- `OPENROUTER_MAX_TOKENS` and `OPENAI_MAX_TOKENS` default to 6000 instead of 2400 (#477), so
+  a rewrite that copies a long pasted mail is no longer cut off. A value you set is kept.
+  Only the tokens a reply uses are billed, so a short rewrite costs the same. A very long
+  `-ip-` rewrite can now reach the time limit instead (`PROMPT_PRO_TIMEOUT_SECONDS`), and with
+  a very low OpenRouter balance a call can now fail with HTTP 402, since OpenRouter checks the
+  whole cap against your credit first: add credits or lower the cap.
 
 ### Deprecated
 - The old names `OPENROUTER_PROVIDER`, `OPENROUTER_PRO_PROVIDER`, `ANTHROPIC_EFFORT` and

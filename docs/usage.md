@@ -87,6 +87,9 @@ have none. A match file you edited keeps the `--provider openrouter` that `-ip-`
 releases, so it stays on OpenRouter until you remove that pair. The settings are in
 [Configuration](configuration.md#pro-tier).
 
+A very long rewrite, such as a long pasted mail copied in full, can reach the time limit (45
+seconds by default) before the output cap: raise `PROMPT_PRO_TIMEOUT_SECONDS`.
+
 Each match has a label starting with `PromptMend:`, which Espanso's search bar
 (Alt+Space / Option+Space by default) shows instead of the `{{output}}` placeholder.
 
