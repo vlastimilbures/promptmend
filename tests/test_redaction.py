@@ -883,6 +883,12 @@ MUST_DETECT = [
     pytest.param(f"jane@example.com. {_FAKE}", "credential_pair", id="email-dot-password"),
     pytest.param("jane@example.com:aB3/" + _FAKE, "credential_pair", id="password-with-slash"),
     pytest.param(f"root@10.0.0.5 {_FAKE}", "credential_pair", id="ip-password"),
+    pytest.param(f"root@db.srv1:{_PW}", "credential_pair", id="host-digit-colon"),
+    pytest.param(f"admin@vps.lab2 / {_PW}", "credential_pair", id="host-digit-slash"),
+    pytest.param(f"root@pve.lan1\t{_PW}", "credential_pair", id="host-digit-tab"),
+    pytest.param(
+        "jane@example.com Winter" + "2026@home.net!", "credential_pair", id="password-with-at"
+    ),
     pytest.param(f"jane@пример.рф:{_FAKE}", "credential_pair", id="idn-password"),
     pytest.param(
         f"jane@example.com, bob2@example.com:{_FAKE}", "credential_pair", id="list-then-password"
@@ -998,6 +1004,9 @@ MUST_PASS = [
     pytest.param("npm i react@18.2.0 typescript@5.4.2 fails", id="version-pins"),
     pytest.param("Clone git@github.com:acme/app2.git and list the branches", id="git-address"),
     pytest.param("Clone `git@git.example.com:Acme/App2.git`.", id="git-address-mixed-case"),
+    pytest.param("Clone git@github.com:acme/app2 here", id="git-address-no-suffix"),
+    pytest.param("npm i git+ssh://git@github.com/acme/app2.git", id="git-ssh-url"),
+    pytest.param("Pin git@github.com:acme/app2.git#v1.2 in pip", id="git-address-ref"),
     pytest.param("scp a.txt deploy@web1.example.com:/srv/App2", id="scp-address"),
     pytest.param("git clone ssh://git@example.com:2222/acme/app2.git", id="ssh-url-port"),
     pytest.param("password=${DB_PASSWORD_1}", id="placeholder-braces"),
@@ -1005,6 +1014,7 @@ MUST_PASS = [
     pytest.param('Fix {"password":"${DB_PASS_1}","port":1}', id="placeholder-json"),
     pytest.param("Set API_KEY=<your-key-1> in .env", id="placeholder-brackets"),
     pytest.param("Explain <password>${DB_PASS_1}</password>", id="placeholder-xml"),
+    pytest.param("Explain <apiKey>${API_KEY_1}</apiKey>", id="placeholder-xml-key"),
     pytest.param("password = hash_password(pw1)", id="code-call"),
     pytest.param("Why does token:=parse_token(raw1) fail?", id="code-go"),
     pytest.param("token = tokens[0].strip()", id="code-index"),
@@ -1096,6 +1106,7 @@ def test_curl_user_needs_the_curl_command(text: str, flagged: bool) -> None:
         "Invite jane@example.com, bob2@example.com",
         "Invite jane@example.com,bob2@example.com,eve3@example.com.",
         "Connect to jane@example.com:8080",
+        "Ask jane@example.com, git@github.com:acme/app2.git is broken",
         "jane@example.com 2FA-enabled account",
         "jane@example.com about the Q3 plan",
     ],

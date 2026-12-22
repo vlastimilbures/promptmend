@@ -149,8 +149,9 @@ No code path builds a provider that can reach another machine without the gate.
   `clientSecret`/`dbPassword`, `PGPASSWORD`, `SECRET_KEY`, `PRIVATE_KEY`, `_authToken`, PHP
   `=>` and Go `:=` (the value must contain a digit), and passwords in prose (`the password is
   …`, `mật khẩu là …`). An assigned value that is only a placeholder (`${DB_PASSWORD_1}`,
-  `$DB_PASS_1`, `<your-key-1>`) or starts as code does (`hash_password(…`, `config.tokens[…`) passes,
-  so a real password of exactly that shape passes too.
+  `$DB_PASS_1`, `<your-key-1>`) or starts as code does (`hash_password(…`, `config.tokens[…`)
+  passes. So does a real password of that shape, and whatever follows the bracket
+  (`password = decrypt(Winter2026!)`), unless another pattern here matches it.
 - A draft that is a single password- or token-like word, such as a vault password left on the
   clipboard.
 - An email address next to a password (`jane@example.com:…`, `login jane@… / …`). Version pins

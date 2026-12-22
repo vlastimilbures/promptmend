@@ -80,23 +80,26 @@ _NOT_A_REFERENCE = (
     r"|(?<![\"'>])[A-Za-z_]\w{0,64}(?:\.[A-Za-z_]\w{0,64}){0,8}[(\[]))"
 )
 
-# user@host, where the host ends in an alphabetic label (react@18.2.0 is a version) or is an IPv4
-# address. The host is atomic, so what follows it is checked after the whole host.
+# user@host, where the host's last label starts with a letter (react@18.2.0 is a version; db.srv1
+# is a host) or the host is an IPv4 address. The host is atomic, so what follows it is checked
+# after the whole host.
 _ADDRESS = (
     r"\b[\w.+-]{1,64}@(?>(?:[\w-]{1,63}\.){1,10}"
-    # A TLD: letters, punycode, or a script whose vowel signs are not \w.
-    r"(?:[^\W\d_]{2,63}|xn--[\w-]{2,59}|[^\W\d_A-Za-z])(?![^\W_])"
-    r"|\d{1,3}(?:\.\d{1,3}){3}(?![\w-]|\.\d))"
+    # One letter is enough in a script whose vowel signs are not \w.
+    r"(?:[^\W\d_][^\W_]{1,62}|[^\W\d_A-Za-z])(?![^\W_])"
+    r"|\d{1,3}(?:\.\d{1,3}){3})"
 )
-# The path of a git or scp address (git@github.com:acme/app2.git, deploy@example.com:/srv/app2).
-# A relative path in mixed case needs ".git": half of all base64 passwords contain a "/".
+# The path of a git or scp address: git@github.com:acme/app2, deploy@example.com:/srv/App2,
+# ssh://git@github.com/acme/app2.git#v1.2. A relative path in mixed case needs ".git": half of all
+# base64 passwords contain a "/".
 _REMOTE_PATH = (
-    r":(?:(?:~|\.{1,2})?/[\w./-]{0,256}|[a-z0-9._-]{1,100}/[a-z0-9./_-]{0,256}"
-    rf"|[\w.-]{{1,100}}(?:/[\w.-]{{1,100}}){{0,8}}\.git){_VALUE_END}"
+    r"(?::(?:(?:~|\.{1,2})?/[\w./-]{0,256}|[a-z0-9._-]{1,100}/[a-z0-9./_-]{0,256})"
+    r"|[:/][\w.-]{1,100}(?:/[\w.-]{1,100}){0,8}\.git(?:[@#][\w./-]{1,100})?)"
+    rf"{_VALUE_END}"
 )
 # The next address of a list. Not right after ":", where it is the password and host of a URL
 # (https://jane@example.com:password@host.com).
-_NEXT_ADDRESS = rf"(?<!:)[^\w\s]{{0,2}}{_ADDRESS}(?:[,;:|/]|{_VALUE_END})"
+_NEXT_ADDRESS = rf"(?<!:){_ADDRESS}(?:[,:]|{_VALUE_END})"
 
 # A confidentiality label as a line holds it: "Confidential", "Highly confidential",
 # "Internal use only"; in the vn pack, Vietnamese "Mật" (secret), "Nội bộ" (internal).
