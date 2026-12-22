@@ -17,8 +17,10 @@ import pytest
 from conftest import _PRELOADING, _isolated_env, _loaded, _startup
 from typer.testing import CliRunner
 
+from promptmend import paths
 from promptmend.cli import app
 from promptmend.config import env_names
+from promptmend.config_files import SECRETS_FILE, SETTINGS_FILE
 from promptmend.providers.base import ProviderError
 from promptmend.providers.openai_compatible import OpenAICompatibleProvider
 from promptmend.smoke import PLACEHOLDER_KEY, REPLY
@@ -399,7 +401,7 @@ import sys
 out = sys.argv[1]
 started = set(sys.modules)
 sys.argv = ["promptmend", "improve", "--provider", "ollama", "--source", "argument", "--text", "x"]
-from promptmend.providers import ollama
+from promptmend.providers import base
 seen = []
 
 
@@ -408,7 +410,7 @@ def post_json(*args, **kwargs):
     return {"message": {"content": "done"}, "done_reason": "stop"}
 
 
-ollama.post_json = post_json
+base.post_json = post_json
 from promptmend.entry import main
 try:
     main()
@@ -525,19 +527,11 @@ def test_improve_startup_budget(tmp_path: Path, typer_extensions: set[str]) -> N
 
 # The same through a gated cloud provider (OpenRouter, a placeholder key): the gate scans the
 # draft before the call, and an ASCII draft needs no unicodedata for that (#312). The single
-# HTTP function is stubbed both where the provider calls it and at its source, and every
-# proxy points at a closed loopback port, so a stray call cannot leave the machine.
-_CLOUD_RUN = (
-    _IMPROVE_RUN.replace('"ollama"', '"openrouter"')
-    .replace("import ollama", "import base, openai_compatible")
-    .replace(
-        "ollama.post_json = post_json",
-        "openai_compatible.post_json = post_json\nbase.post_json = post_json",
-    )
-    .replace(
-        '{"message": {"content": "done"}, "done_reason": "stop"}',
-        f'{{"choices": [{{"message": {{"content": "{REPLY}"}}, "finish_reason": "stop"}}]}}',
-    )
+# HTTP function is stubbed, and every proxy points at a closed loopback port, so a stray call
+# cannot leave the machine.
+_CLOUD_RUN = _IMPROVE_RUN.replace('"ollama"', '"openrouter"').replace(
+    '{"message": {"content": "done"}, "done_reason": "stop"}',
+    f'{{"choices": [{{"message": {{"content": "{REPLY}"}}, "finish_reason": "stop"}}]}}',
 )
 _DEAD_PROXY = "http://127.0.0.1:9"
 CLOUD_KEY = {
@@ -584,6 +578,28 @@ def test_persona_startup_budget(tmp_path: Path, typer_extensions: set[str]) -> N
     assert stdout == PLACEHOLDER
     assert _loaded(data["added"], IMPROVE_FORBIDDEN) == []
     assert len(data["added"]) <= PERSONA_CEILING, f"persona added {len(data['added'])}"
+    assert set(_loaded(data["added"], WINDOWS_EXTENSIONS)) <= typer_extensions
+
+
+# The same with saved settings: config.toml holds the persona, secrets.toml the key, and reading
+# them loads no extension module either (#506: a digest of each file loaded _hashlib).
+@pytest.mark.parametrize(
+    ("script", "expected"),
+    [(_CLOUD_RUN, REPLY.encode()), (_PERSONA_RUN, b"I am a tester.")],
+    ids=["cloud", "persona"],
+)
+def test_saved_settings_startup_budget(
+    tmp_path: Path, typer_extensions: set[str], script: str, expected: bytes
+) -> None:
+    saved = {**NO_HISTORY, **CLOUD_KEY, "PROMPTMEND_ENV": ""}
+    key = saved.pop("OPENROUTER_API_KEY")
+    config_dir = paths.user_config_dir(_isolated_env(tmp_path))
+    config_dir.mkdir(parents=True)
+    (config_dir / SETTINGS_FILE).write_text('PROMPT_PERSONA = "I am a tester."\n', "utf-8")
+    (config_dir / SECRETS_FILE).write_text(f'OPENROUTER_API_KEY = "{key}"\n', "utf-8")
+    stdout, data = _startup(script, tmp_path, saved)
+    assert stdout == expected
+    assert _loaded(data["added"], IMPROVE_FORBIDDEN) == []
     assert set(_loaded(data["added"], WINDOWS_EXTENSIONS)) <= typer_extensions
 
 
