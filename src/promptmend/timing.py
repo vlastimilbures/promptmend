@@ -1,7 +1,7 @@
 """`doctor --timing`: each command through the launcher and the interpreter, the interface's
 import, and each check's duration. It times `--version`, `persona` and the -i- trigger as
-child processes against smoke's stub, a second harness next to smoke.time_runs: no provider
-is called and only the placeholder key is set.
+child processes against smoke's stub, with smoke.time_runs: no provider is called and only
+the placeholder key is set.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import installed_version, parsers
+from . import installed_version
 from .doctor import CHECK_IDS, Report
 from .providers.registry import PROVIDERS
 
@@ -136,7 +136,6 @@ def timing_env(port: int, environ: Mapping[str, str]) -> dict[str, str]:
     env = {
         **smoke.stub_env(port, environ),
         "PROMPT_PERSONA": "",
-        "PROMPT_OUTPUT": parsers.PASTE,
         "PROMPT_LOCAL_ONLY": "false",
         "PROMPT_EXTRA_PATTERNS": "",
     }
@@ -232,7 +231,5 @@ def _exits_zero(code: int, out: bytes, err: bytes) -> str | None:
 
 
 def _status_data(report: Report, check_id: str) -> Mapping[str, Any]:
-    for check in report.checks:
-        if check.id == check_id:
-            return check.data
-    return {}
+    check = report.check(check_id)
+    return check.data if check else {}

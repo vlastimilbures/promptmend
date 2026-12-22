@@ -17,7 +17,7 @@ the terminal kills Espanso). So on Windows nothing here reads Espanso's output:
 
 deploy.run_command() hands every `espanso ...` call here on Windows and keeps the answer's
 shape (stdout, or a CommandFailure), so its callers do not change. Inside one_look() (an
-interface reload, a `doctor` run) `path config` and `status` share one process enumeration
+interface reload, doctor's espanso check) `path config` and `status` share one process enumeration
 and one registry walk, and the registry is walked only when no earlier candidate is a file.
 """
 
