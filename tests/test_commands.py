@@ -1769,6 +1769,7 @@ def test_setup_non_interactive_end_to_end(saved: Path, espanso: Path, fake_run: 
     result = _setup(espanso, "--non-interactive", "--api-key-stdin", input=f"{KEY}\n")
     assert result.exit_code == 0, result.output
     assert (saved / "config.toml").is_file()
+    assert f"  Saved in {saved / 'config.toml'}" in result.stdout
     assert KEY in (saved / "secrets.toml").read_text("utf-8")
     assert KEY not in result.output
     assert "Dry run: nothing was written." in result.stdout
@@ -2503,6 +2504,7 @@ def test_setup_output_clipboard_and_back(
     result = _setup(espanso, "--non-interactive", "--output", "clipboard", "--no-smoke-test")
     assert result.exit_code == 0, result.output
     assert "PROMPT_OUTPUT=clipboard saved in " in result.stdout
+    assert "Unchanged." not in result.stdout
     assert settings_service.load_layers()[1].output == "clipboard"
     result = _setup(espanso, "--non-interactive", "--output", "paste", "--no-smoke-test")
     assert "PROMPT_OUTPUT removed from " in result.stdout
