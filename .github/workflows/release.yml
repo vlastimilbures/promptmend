@@ -85,7 +85,7 @@ jobs:
             done
             echo "::notice::The test workflow for $GITHUB_SHA: $tests."
             if [ "$release" = true ] && [ "$tests" != passed ]; then
-              echo "::error::Not releasing $tag: run the test workflow on main, then dispatch this one again when it is green."
+              echo "::error::Not releasing $tag: re-run the failed jobs of this commit's test run, then dispatch this workflow again when it is green."
               exit 1
             fi
           fi

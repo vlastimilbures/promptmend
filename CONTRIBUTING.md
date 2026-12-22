@@ -172,8 +172,8 @@ Releases are cut by `.github/workflows/release.yml`, never by hand-made tags.
    only the current head of `main`, checked again just before tagging, and does nothing for a
    version that already has a published Release. It also refuses unless the **test** workflow has
    passed for that commit: it waits up to an hour for a run that is still going; after a
-   failed one, get **test** green, then dispatch **release** again (a dry run only reports the
-   state). If a release run fails half way, re-run it: an annotated tag already on the same commit
+   failed one, re-run the failed jobs of **test**, then dispatch **release** again (a dry run
+   only reports the state). If a release run fails half way, re-run it: an annotated tag already on the same commit
    and a draft Release are reused, while a tag on any other commit, or a lightweight one, stops
    it. The Release is marked *Latest* only when no published Release has a higher version.
 3. Check the result: `gh release download vX.Y.Z` and `gh attestation verify <file> -R
