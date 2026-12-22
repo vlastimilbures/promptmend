@@ -32,7 +32,6 @@ from promptmend import (
     history,
     paths,
     settings_service,
-    setup_flow,
     setup_guide,
     smoke,
 )
@@ -2614,13 +2613,13 @@ def test_setup_deploy_keeps_an_edit_saved_since_its_plan(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     target = espanso / "match" / "prompts-llm.yml"
-    install = setup_flow.install
+    apply = deploy.apply
 
     def late(plan: deploy.Plan) -> deploy.Outcome:
         target.write_text("# mine\n", "utf-8")
-        return install(plan)
+        return apply(plan)
 
-    monkeypatch.setattr(setup_flow, "install", late)
+    monkeypatch.setattr(deploy, "apply", late)
     result = _setup(espanso, "--non-interactive", "--deploy")
     assert result.exit_code == 1
     assert "failed: the match files or the deploy record changed" in result.stderr
