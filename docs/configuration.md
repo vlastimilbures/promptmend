@@ -368,7 +368,7 @@ PromptMend asks for this with `truncate: false` and `shift: false`:
 
 - Ollama before 0.12.6 ignores both and still drops the start of a long prompt, the
   instructions first, without an error. Update Ollama if rewrites ignore the template.
-- Ollama 0.30.9 to 0.40.16 reloads the model when another app used it without `shift: false`
+- Ollama 0.30.0 to 0.40.16 reloads the model when another app used it without `shift: false`
   in between, so the first rewrite after that is slower.
 
 For LM Studio, set the context length when loading the model. Its API has no documented field
