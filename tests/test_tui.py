@@ -4155,7 +4155,7 @@ def test_config_folder_link_without_its_target(
     folder = config_store.config_dir()
     folder.parent.mkdir(parents=True, exist_ok=True)
     try:
-        folder.symlink_to(tmp_path / "gone")
+        folder.symlink_to(tmp_path / "gone", target_is_directory=True)
     except OSError:
         pytest.skip("no symlinks here")
 

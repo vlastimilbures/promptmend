@@ -841,7 +841,7 @@ def _break(kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     if kind == "linked-folder":
         directory.parent.mkdir(parents=True, exist_ok=True)
         try:
-            directory.symlink_to(tmp_path / "gone")
+            directory.symlink_to(tmp_path / "gone", target_is_directory=True)
         except OSError:  # Windows without the symlink privilege
             pytest.skip("cannot create symlinks here")
         return
