@@ -59,7 +59,8 @@ All notable changes to this project are documented here. The format follows
   no lock file any more, so a write that failed no longer waits for another process. Up to 200
   records can wait (100 before). A recorded run stores the ones it has time for; `stats`,
   `history last`, `history export` and `doctor` store all. Nothing to do: the files of 0.27.0
-  are read as before, and `promptmend history reset` deletes them. 0.27.0 does not read the new files, so run `promptmend stats` before you go back to it.
+  are read as before, and `promptmend history reset` deletes them. 0.27.0 does not read the new
+  files, so run `promptmend stats` before you go back to it.
 - Setup on a first run (#482): the API keys step opens in the field of the key you need, where
   a paste lands and Enter goes on, and says where to get an OpenRouter key. The Espanso step
   links Espanso's install page when Espanso is not found, and reads the folder again each time
