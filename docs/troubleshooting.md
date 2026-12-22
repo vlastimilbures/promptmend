@@ -256,6 +256,7 @@ others never leave this way (see [Overriding a block](privacy.md#overriding-a-bl
 | `payment_card` | a payment card number | A number of 13 to 19 digits written in groups that passes the card checksum, as at least one in ten does (an order number, a Unix time with a fraction); a long number without separators only when it also has a card brand's prefix and length | Replace the number with a placeholder or shorten it, or use a local trigger. `-iok-` does not send it |
 | `openrouter_key`, `anthropic_key`, `openai_key`, `stripe_key`, `google_api_key`, `xai_key` | an API key (OpenRouter), (Anthropic), (OpenAI), (Stripe), (Google), (xAI) | Example keys in documentation | Remove it, or use a local trigger |
 | `github_token`, `gitlab_token`, `huggingface_token`, `slack_token`, `npm_token` | an access token (GitHub), (GitLab), (Hugging Face), (Slack), (npm) | Example tokens in documentation | Remove it, or use a local trigger |
+| `service_token` | a service's token or webhook URL | Example tokens and webhook URLs in documentation (Atlassian, Google OAuth, Shopify, Slack, Discord and others; [the full list](privacy.md#what-it-blocks)) | Remove it, or use a local trigger |
 | `aws_access_key`, `azure_key` | an access key (AWS), (Azure) | Example keys in documentation | Remove it, or use a local trigger |
 | `jwt` | a JSON Web Token | Example tokens | Remove it, or use a local trigger |
 | `pem_private_key` | a private key | A `-----BEGIN … PRIVATE KEY-----` line quoted in docs | Remove it, or use a local trigger |
