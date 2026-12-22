@@ -357,7 +357,7 @@ All notable changes to this project are documented here. The format follows
   (`react@18.2.0`), git and scp addresses (`git@github.com:acme/app2.git`), a list of email
   addresses as an address with a password (it is still an email finding, which `-iok-` can
   send), and an assigned value that is only a placeholder (`password=${DB_PASSWORD_1}`,
-  `$DB_PASS_1`, `<your-key-1>`) or starts as code does (`hash_password(…`, `tokens[…`). A real
+  `$DB_PASS_1`, `<your-key-1>`) or starts as code does (`hash_password(…`, `config.tokens[…`). A real
   password of exactly one of those shapes now passes too.
 - Installing or upgrading no longer pulls in Typer 0.29 and Pydantic. Typer 0.29 loads
   Pydantic on every trigger, which makes each one start slower, and it changes the help

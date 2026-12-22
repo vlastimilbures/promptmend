@@ -73,9 +73,12 @@ _PLACEHOLDER = (
     r"|<[A-Za-z]{0,20}\d{0,3}(?:[_-][A-Za-z]{0,20}\d{0,3}){0,8}>)"
 )
 # A value that is wholly a placeholder, or that starts as code does: hash_password(pw1),
-# tokens[0]. Code only without a quote or an XML tag before it: "Winter2026(x" is a string. The
-# [=>] is the rest of a ":=" or "=>" that _ASSIGN read as one character.
-_NOT_A_REFERENCE = rf"(?![=>]?(?:{_PLACEHOLDER}{_VALUE_END}|(?<![\"'>])[A-Za-z_]\w{{0,64}}[(\[]))"
+# config.tokens[0]. Code only without a quote or an XML tag before it: "Winter2026(x" is a string.
+# The [=>] is the rest of a ":=" or "=>" that _ASSIGN read as one character.
+_NOT_A_REFERENCE = (
+    rf"(?![=>]?(?:{_PLACEHOLDER}{_VALUE_END}"
+    r"|(?<![\"'>])[A-Za-z_]\w{0,64}(?:\.[A-Za-z_]\w{0,64}){0,8}[(\[]))"
+)
 
 # user@host, where the host ends in an alphabetic label (react@18.2.0 is a version) or is an IPv4
 # address. The host is atomic, so what follows it is checked after the whole host.

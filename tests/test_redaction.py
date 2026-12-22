@@ -584,6 +584,7 @@ def test_custom_pattern_matches_raw_text() -> None:
         "password=<a1-a1-a1-" * 2_600,
         "password=${A" * 4_000,
         "password=a" * 5_000,
+        "password=a.a.a.a.a.a.a.a.a.a" * 1_800,
     ],
     ids=[
         "dots",
@@ -638,6 +639,7 @@ def test_custom_pattern_matches_raw_text() -> None:
         "bracket-placeholders",
         "brace-placeholders",
         "code-values",
+        "dotted-code-values",
     ],
 )
 def test_scan_is_fast_on_adversarial_input(text: str) -> None:
@@ -871,6 +873,9 @@ MUST_DETECT = [
     pytest.param("password=$ummer" + "2026", "secret_assignment", id="dollar-lower"),
     pytest.param(f"API_KEY=<{_FAKE}>", "secret_assignment", id="key-in-brackets"),
     pytest.param("password = 'Winter" + "2026(x'", "secret_assignment", id="quoted-parenthesis"),
+    pytest.param("password = Winter." + "2026!(x", "secret_assignment", id="dotted-password"),
+    pytest.param(f"token = jwt.decode({_B64_JSON}.{_B64_JSON}.x)", "jwt", id="jwt-in-call"),
+    pytest.param(f"key = os.getenv(ghp_{_BODY})", "github_token", id="github-token-in-call"),
     pytest.param(
         "<password>Winter" + "2026(x</password>", "secret_assignment", id="xml-parenthesis"
     ),
@@ -1003,6 +1008,9 @@ MUST_PASS = [
     pytest.param("password = hash_password(pw1)", id="code-call"),
     pytest.param("Why does token:=parse_token(raw1) fail?", id="code-go"),
     pytest.param("token = tokens[0].strip()", id="code-index"),
+    pytest.param("token = secrets.token_hex(32)", id="code-dotted-call"),
+    pytest.param('password = os.environ["DB_PASS_1"]', id="code-environ"),
+    pytest.param("api_key = config.keys[0]", id="code-dotted-index"),
 ]
 
 
