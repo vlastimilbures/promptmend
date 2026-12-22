@@ -105,6 +105,8 @@ def _stdin_key(steps: _Steps, use: str, provider: str | None, *, writable: bool)
         steps.fail("key", str(exc))
         return
     typer.echo(f"  {name} saved in the secrets file.")
+    for note in settings_service.after_save(name):
+        steps.later(note)
 
 
 def _deploy_step(

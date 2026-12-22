@@ -868,13 +868,13 @@ class ConfigLayers:
         )
 
     def hidden_by_empty_env(self, name: str) -> bool:
-        """Whether the key ``name`` is set and blank in the real environment while a settings
-        file below it (the secrets file, or the .env PROMPTMEND_ENV names) holds one: the
-        empty value wins, so the saved key is not used (#456)."""
+        """Whether the key ``name`` is set and blank in the real environment while the next
+        layer that sets it (the secrets file, or the .env PROMPTMEND_ENV names) holds one:
+        the empty value wins, so the saved key is not used (#456), until it is unset there."""
         entry = self.entries.get(name)
         if entry is None or entry.value or entry.source != ENV_SOURCE:
             return False
-        return bool(self.keys_below(name))
+        return any(source in entry.shadows[:1] for source in self.keys_below(name))
 
     def keys_below(self, name: str) -> tuple[str, ...]:
         """The sources that hold the key ``name`` too and lost (Entry.shadows), without those
