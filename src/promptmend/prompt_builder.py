@@ -225,6 +225,21 @@ def repair_template_tags(text: str) -> str:
     return text[: slip.end(1)] + "</CONTEXT>" + text[slip.start(2) :]
 
 
+# What the set-up check's stub (smoke.py) answers whatever the profile: never a rewrite, so
+# follows_template() accepts it.
+STUB_REPLY = "promptmend setup check: ok"
+
+
+def follows_template(text: str, system: str) -> bool:
+    """Whether ``text`` holds both tags of every section (a name in capitals) that ``system``,
+    a rendered profile, closes in its <output_template> block: a <NAME> never closed there is
+    a placeholder to fill in. The names are read from the profile, since a user's own may have
+    other sections; one without the block accepts any text."""
+    block = system.partition(TEMPLATE_MARKER)[2].partition("</output_template>")[0]
+    names = re.findall(r"</([A-Z][A-Z0-9_]*)>", block)
+    return text == STUB_REPLY or all(f"<{n}>" in text and f"</{n}>" in text for n in names)
+
+
 # A fence line: three or more backticks or tildes, optionally followed by an info string
 # (a language tag, maybe with attributes).
 _FENCE = re.compile(r"(`{3,}|~{3,})[ \t]*([^`\n]{0,80})")

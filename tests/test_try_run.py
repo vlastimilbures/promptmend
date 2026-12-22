@@ -68,7 +68,7 @@ def settings(provider: str = "openrouter") -> Settings:
 
 
 def test_stub_run_uses_the_placeholder_key_and_records_nothing(
-    cloud: None, sent: list[httpx.Request], history_rows: HistoryRows
+    cloud: None, template_check: None, sent: list[httpx.Request], history_rows: HistoryRows
 ) -> None:
     shown: list[Outcome] = []
     outcome = try_run.run(DRAFT, "openrouter", None, settings(), stub=True, show=shown.append)

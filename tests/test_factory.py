@@ -178,8 +178,8 @@ def test_cap_hint() -> None:
         "raise ANTHROPIC_MAX_TOKENS"
     )
     assert hint(PROVIDERS["openai"], cfg) == "raise OPENAI_MAX_TOKENS"
-    for name in ("ollama", "lmstudio"):
-        assert hint(PROVIDERS[name], cfg) == ""
+    for name, uncapped in (("ollama", "raise OLLAMA_NUM_CTX"), ("lmstudio", "")):
+        assert hint(PROVIDERS[name], cfg) == uncapped
         assert hint(PROVIDERS[name], cfg.for_call("standard", max_tokens="9")) == (
             "raise --max-tokens"
         )
@@ -367,6 +367,10 @@ def test_ollama_cloud_tag_spellings(
     monkeypatch.setenv("OLLAMA_MODEL", model)
     cfg = resolved_settings()
     assert factory._is_ollama_cloud(model) is cloud
+    # OLLAMA_NUM_CTX does not change a cloud model's window
+    assert factory.context_hint(PROVIDERS["ollama"], cfg) == (
+        "" if cloud else "raise OLLAMA_NUM_CTX"
+    )
     # the gate wraps it, and its cost is not_applicable only when it truly runs here
     provider = make_provider("ollama", cfg)
     assert isinstance(provider, GatedProvider) is cloud

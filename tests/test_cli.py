@@ -24,7 +24,7 @@ from promptmend.cli import app
 from promptmend.config import Settings
 from promptmend.pipeline import read_input
 from promptmend.prompt_builder import PERSONA_PLACEHOLDER, system_prompt
-from promptmend.providers.base import TRUNCATED_NOTE, ProviderError
+from promptmend.providers.base import TEMPLATE_NOTE, TRUNCATED_NOTE, ProviderError
 from promptmend.providers.registry import PROVIDERS
 
 if TYPE_CHECKING:
@@ -930,7 +930,8 @@ def _local_body(fake_http: FakeHttp, provider: str, *args: str) -> dict[str, Any
 # Without --max-tokens the local bodies are what they always were: no output cap.
 def test_local_bodies_unchanged_without_max_tokens(fake_http: FakeHttp) -> None:
     assert _local_body(fake_http, "ollama") == {
-        "model": "qwen3:8b", "stream": False, "think": False, "options": {"temperature": 0.2},
+        "model": "qwen3:8b", "stream": False, "think": False, "truncate": False, "shift": False,
+        "options": {"temperature": 0.2},
     }  # fmt: skip
     fake_http.requests.clear()
     assert _local_body(fake_http, "lmstudio") == {"model": "local-model", "temperature": 0.2}
@@ -966,14 +967,25 @@ def test_num_ctx_alone(monkeypatch: pytest.MonkeyPatch, fake_http: FakeHttp) -> 
     assert _local_body(fake_http, "ollama")["options"] == {"num_ctx": 8192}
 
 
+# The marker for a draft longer than Ollama's context window names the setting to raise.
+def test_ollama_draft_too_long(fake_http: FakeHttp) -> None:
+    fake_http.reply({"error": "the input length exceeds the context length"}, status_code=400)
+    result = improve("--provider", "ollama", "--source", "argument", "--text", "d")
+    assert (result.exit_code, result.stdout) == (
+        0,
+        "[promptmend: Ollama: the draft does not fit the model's context window; "
+        "raise OLLAMA_NUM_CTX]",
+    )
+
+
 # A capped Ollama call that spent its budget before any text suggests --max-tokens.
 def test_ollama_capped_hint(fake_http: FakeHttp) -> None:
     fake_http.reply({"message": {"content": ""}, "done_reason": "length"})
     args = ["--provider", "ollama", "--max-tokens", "5", "--source", "argument", "--text", "d"]
     assert improve(*args).stdout.endswith("before writing any text; raise --max-tokens]")
-    # Without --max-tokens nothing capped the call, so there is nothing to raise.
+    # Without --max-tokens only the context window ends a reply.
     args = ["--provider", "ollama", "--source", "argument", "--text", "d"]
-    assert improve(*args).stdout.endswith("before writing any text]")
+    assert improve(*args).stdout.endswith("before writing any text; raise OLLAMA_NUM_CTX]")
 
 
 # The cap hint names the setting that capped this call, and --max-tokens only when this call
@@ -1176,7 +1188,7 @@ def test_anthropic_sends_no_temperature_by_default(
 ) -> None:
     assert _cloud_body(monkeypatch, fake_http, "openrouter") == {
         "model": "google/gemini-3.5-flash-lite",
-        "max_tokens": 2400,
+        "max_tokens": 6000,
         "temperature": 0.2,
         "provider": {"order": ["google-ai-studio/flex"]},
         "reasoning": {"effort": "minimal", "exclude": True},
@@ -1231,7 +1243,7 @@ def test_bad_anthropic_temperature_is_a_marker(
 def test_call_options_reach_openai(monkeypatch: pytest.MonkeyPatch, fake_http: FakeHttp) -> None:
     assert _cloud_body(monkeypatch, fake_http, "openai") == {
         "model": "gpt-6-luna",
-        "max_completion_tokens": 2400,
+        "max_completion_tokens": 6000,
         "reasoning_effort": "low",
     }
     fake_http.requests.clear()
@@ -1281,10 +1293,10 @@ def _openrouter_max_tokens(
 # OPENROUTER_PRO_MAX_TOKENS caps the pro tier's request; unset, the pro tier sends
 # OPENROUTER_MAX_TOKENS as before, and --max-tokens beats both (#31).
 def test_pro_max_tokens_request(monkeypatch: pytest.MonkeyPatch, fake_http: FakeHttp) -> None:
-    assert _openrouter_max_tokens(monkeypatch, fake_http, "--tier", "pro") == 2400
+    assert _openrouter_max_tokens(monkeypatch, fake_http, "--tier", "pro") == 6000
     monkeypatch.setenv("OPENROUTER_PRO_MAX_TOKENS", "4000")
     assert _openrouter_max_tokens(monkeypatch, fake_http, "--tier", "pro") == 4000
-    assert _openrouter_max_tokens(monkeypatch, fake_http) == 2400
+    assert _openrouter_max_tokens(monkeypatch, fake_http) == 6000
     for keep in ([], ["--max-tokens", "default"]):
         assert _openrouter_max_tokens(monkeypatch, fake_http, "--tier", "pro", *keep) == 4000
     pick = ["--tier", "pro", "--max-tokens", "16000"]
@@ -1404,6 +1416,43 @@ def test_paste_output_keeps_stop_note(stub_provider: StubProvider, copied: list[
     stub_provider.result = "half" + note
     assert improve(*ARG).stdout == "half" + note
     assert copied == []
+
+
+SECTIONS = ("CONTEXT", "GOAL", "INSTRUCTIONS", "CONSTRAINTS", "INPUTS", "OUTPUTS")
+TEMPLATE_REWRITE = "\n\n".join(f"<{tag}>\ntext\n</{tag}>" for tag in SECTIONS)
+REFUSAL = "I'm sorry, but I can't help with that."
+
+
+# A reply that is not the profile's template keeps its text and gets a note, after the CONTEXT
+# slip is repaired; never a second note after a stop note, and never with `general`.
+@pytest.mark.parametrize(
+    ("reply", "profile", "printed"),
+    [
+        (REFUSAL, "default", REFUSAL + TEMPLATE_NOTE),
+        ("<CONTEXT>\nhalf\n</CONTEXT>", "default", "<CONTEXT>\nhalf\n</CONTEXT>" + TEMPLATE_NOTE),
+        (TEMPLATE_REWRITE, "default", TEMPLATE_REWRITE),
+        (TEMPLATE_REWRITE.replace("</CONTEXT>", "</GOAL>"), "default", TEMPLATE_REWRITE),
+        ("half" + TRUNCATED_NOTE, "default", "half" + TRUNCATED_NOTE),
+        (REFUSAL, "general", REFUSAL),
+    ],
+    ids=["refusal", "partial", "complete", "repaired", "cut-off", "general"],
+)
+def test_template_note(
+    stub_provider: StubProvider, template_check: None, reply: str, profile: str, printed: str
+) -> None:
+    stub_provider.result = reply
+    result = improve("--profile", profile, "--fail-on-marker", *ARG)
+    assert (result.exit_code, result.stdout) == (0, printed)
+
+
+# The template note is printed, never copied: clipboard output and --copy.
+def test_template_note_is_not_copied(
+    stub_provider: StubProvider, template_check: None, copied: list[str]
+) -> None:
+    stub_provider.result = REFUSAL
+    assert improve("--output", "clipboard", *ARG).stdout == TEMPLATE_NOTE.lstrip("\n")
+    assert improve("--copy", *ARG).stdout == REFUSAL + TEMPLATE_NOTE
+    assert copied == [REFUSAL, REFUSAL]
 
 
 # With --allow-flagged, stdout is only the sent-despite marker (no trailing blank line) and

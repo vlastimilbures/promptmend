@@ -882,8 +882,8 @@ def test_flush_after_the_hard_deadline_ends_at_once(
     assert exits.codes == [0]
 
 
-# A rewrite holding a lone surrogate still reaches the paste after the clipboard-stalled
-# marker, the surrogate replaced as sys.stdout replaces it, instead of the whole text vanishing.
+# A rewrite holding a lone surrogate, which UTF-8 cannot encode, still reaches the paste after
+# the clipboard-stalled marker, without the surrogate.
 def test_stalled_copy_with_lone_surrogate(
     exits: Exits, clock: FakeClock, capfdbinary: pytest.CaptureFixture[bytes]
 ) -> None:
@@ -891,7 +891,7 @@ def test_stalled_copy_with_lone_surrogate(
     watch.delivering("", "a\ud800b")
     clock.advance(LATER)
     stalled = trigger.CLIPBOARD_STALLED.replace("\n", os.linesep).encode()
-    assert capfdbinary.readouterr().out == stalled + b"a?b"
+    assert capfdbinary.readouterr().out == stalled + b"ab"
     assert exits.codes == [0]
 
 

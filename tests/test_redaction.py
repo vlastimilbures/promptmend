@@ -574,6 +574,17 @@ def test_custom_pattern_matches_raw_text() -> None:
         "ghp_" * 50_000,
         "xoxb-" * 40_000,
         "Bearer -" * 25_000,
+        "password>1" * 20_000,
+        "ya29.dp.st." * 18_000,
+        "a@" + "a." * 25_000,
+        "a@b.cd:" + "a/" * 25_000,
+        "a@b.cd:a/a " * 5_000,
+        "a2@b.cd," * 6_000,
+        "password=<" + "a1-" * 17_000,
+        "password=<a1-a1-a1-" * 2_600,
+        "password=${A" * 4_000,
+        "password=a" * 5_000,
+        "password=a.a.a.a.a.a.a.a.a.a" * 1_800,
     ],
     ids=[
         "dots",
@@ -618,6 +629,17 @@ def test_custom_pattern_matches_raw_text() -> None:
         "github-prefixes",
         "slack-prefixes",
         "bearer-dashes",
+        "xml-values",
+        "service-prefixes",
+        "long-host",
+        "long-remote-path",
+        "remote-paths",
+        "email-list",
+        "long-bracket-placeholder",
+        "bracket-placeholders",
+        "brace-placeholders",
+        "code-values",
+        "dotted-code-values",
     ],
 )
 def test_scan_is_fast_on_adversarial_input(text: str) -> None:
@@ -780,6 +802,106 @@ MUST_DETECT = [
     pytest.param(f"smtp login jane@example.com / {_FAKE}", "credential_pair", id="email-slash"),
     pytest.param(f"redis://:{_FAKE}@cache.example.com:6379", "url_credentials", id="url-no-user"),
     pytest.param(f"Tài khoản: jane@example.com, mk: {_FAKE}", "password_value", id="vn-mk"),
+    # Token formats of single services, inside a sentence (#474).
+    *(
+        pytest.param(f"Why does {token} fail?", name, id=token[:9].strip("-_."))
+        for token, name in [
+            ("ghs_" + "123456_eyJ" + "hbGciOi." + _BODY, "github_token"),
+            ("AQ" + ".Ab8" + _BODY, "google_api_key"),
+            *(
+                (f"gl{kind}-" + _BODY[:20], "gitlab_token")
+                for kind in ("oas", "dt", "rt", "rtr", "cbt", "ptt", "ft", "agent")
+            ),
+            ("xapp" + "-1-A0123ABCDEF-" + _BODY, "slack_token"),
+            ("xoxe" + "-1-" + _BODY, "slack_token"),
+            ("xwfp" + "-" + _BODY, "slack_token"),
+            ("GOCSPX" + "-" + _BODY[:28], "service_token"),
+            ("ya29" + ".a0" + _BODY, "service_token"),
+            *((f"hv{kind}." + _BODY, "service_token") for kind in "bsr"),
+            ("whsec" + "_" + _BODY[:32], "service_token"),
+            *(
+                (f"shp{kind}_" + "0a1b2c3d" * 4, "service_token")
+                for kind in ("at", "ca", "pa", "rt", "ss")
+            ),
+            ("ATATT3" + "xFf" + _BODY, "service_token"),
+            *((f"do{kind}_v1_" + "0a1b2c3d" * 8, "service_token") for kind in "opr"),
+            *((f"sntry{kind}_" + "0a1b2c3d" * 8, "service_token") for kind in "chmsu"),
+            ("pypi" + "-AgE" + _BODY * 3, "service_token"),
+            ("ntn" + "_" + _BODY + "0123456789", "service_token"),
+            ("lin_api" + "_" + _BODY + "0123", "service_token"),
+            ("dp" + ".pt." + _BODY + "0123", "service_token"),
+            ("dp" + ".st.dev_eu." + _BODY + "0123", "service_token"),
+            ("SG" + "." + _BODY[:22] + "." + _BODY + "0123456", "service_token"),
+            ("dapi" + "0a1b2c3d" * 4, "service_token"),
+            ("r8" + "_" + _BODY + "0", "service_token"),
+            ("pplx" + "-" + _BODY + "0123", "service_token"),
+        ]
+    ),
+    pytest.param(
+        "Post to https://hooks.slack" + ".com/services/T0123/B0123/" + _BODY[:24] + " daily",
+        "service_token",
+        id="slack-webhook",
+    ),
+    pytest.param(
+        "Post to https://discord" + ".com/api/webhooks/123456789012345678/" + _BODY + " daily",
+        "service_token",
+        id="discord-webhook",
+    ),
+    # Markdown, JSON inside a string, XML and PASS names.
+    pytest.param(f"Log in with **Password:** {_FAKE} today", "secret_assignment", id="md-bold"),
+    pytest.param(f"Log in with **Password**: {_FAKE}", "secret_assignment", id="md-bold-name"),
+    pytest.param(
+        f'the body is "{{\\"password\\":\\"{_FAKE}\\"}}"', "secret_assignment", id="json-escaped"
+    ),
+    pytest.param(
+        f"set <password>{_FAKE}</password><user-name>x</user-name>", "secret_assignment", id="xml"
+    ),
+    pytest.param(
+        "<password>" + "a1" * 200 + "</password>", "secret_assignment", id="xml-past-the-bound"
+    ),
+    pytest.param(
+        f"in <ns:clientSecret>{_FAKE}</ns:clientSecret>", "secret_assignment", id="xml-key"
+    ),
+    pytest.param(f"run it with DB_PASS={_FAKE}", "secret_assignment", id="env-pass"),
+    pytest.param(f"smtp_pass: {_FAKE}", "secret_assignment", id="yaml-pass"),
+    pytest.param(f"PASS={_FAKE} ./deploy.sh", "secret_assignment", id="bare-pass"),
+    pytest.param(f"*Password:* {_FAKE}", "secret_assignment", id="slack-bold"),
+    pytest.param(f"set `DB_PASS`: {_FAKE}", "secret_assignment", id="backticks"),
+    # Close to the placeholders, code and addresses that pass (#475).
+    pytest.param(f"DB_PASSWORD=${{DB_PW:-{_FAKE}}}", "secret_assignment", id="shell-default"),
+    pytest.param(f"password=${{DB_PW_1}}{_FAKE}", "secret_assignment", id="placeholder-prefix"),
+    pytest.param("password=$ummer" + "2026", "secret_assignment", id="dollar-lower"),
+    pytest.param(f"API_KEY=<{_FAKE}>", "secret_assignment", id="key-in-brackets"),
+    pytest.param("password = 'Winter" + "2026(x'", "secret_assignment", id="quoted-parenthesis"),
+    pytest.param("password = Winter." + "2026!(x", "secret_assignment", id="dotted-password"),
+    pytest.param(f"token = jwt.decode({_B64_JSON}.{_B64_JSON}.x)", "jwt", id="jwt-in-call"),
+    pytest.param(f"key = os.getenv(ghp_{_BODY})", "github_token", id="github-token-in-call"),
+    pytest.param(
+        "<password>Winter" + "2026(x</password>", "secret_assignment", id="xml-parenthesis"
+    ),
+    pytest.param("jane@example.com hunter2x!", "credential_pair", id="email-space-password"),
+    pytest.param(f"jane@example.com. {_FAKE}", "credential_pair", id="email-dot-password"),
+    pytest.param("jane@example.com:aB3/" + _FAKE, "credential_pair", id="password-with-slash"),
+    pytest.param(f"root@10.0.0.5 {_FAKE}", "credential_pair", id="ip-password"),
+    pytest.param(f"root@db.srv1:{_PW}", "credential_pair", id="host-digit-colon"),
+    pytest.param(f"admin@vps.lab2 / {_PW}", "credential_pair", id="host-digit-slash"),
+    pytest.param(f"root@pve.lan1\t{_PW}", "credential_pair", id="host-digit-tab"),
+    pytest.param(
+        "jane@example.com Winter" + "2026@home.net!", "credential_pair", id="password-with-at"
+    ),
+    pytest.param(f"jane@пример.рф:{_FAKE}", "credential_pair", id="idn-password"),
+    pytest.param(
+        f"jane@example.com, bob2@example.com:{_FAKE}", "credential_pair", id="list-then-password"
+    ),
+    pytest.param(
+        f"clone https://jane@example.com:{_FAKE}@git.example.com/app",
+        "credential_pair",
+        id="url-email-user",
+    ),
+    pytest.param(f"ftp://deploy:{_FAKE}@example.com", "url_credentials", id="ftp-url"),
+    pytest.param("mail _jane@example.com_ today", "email", id="email-markdown"),
+    pytest.param("mail jane@example.xn--p1ai today", "email", id="email-punycode"),
+    pytest.param("mail jane@example.भारत today", "email", id="email-devanagari"),
 ]
 
 # Ordinary drafts the gate must let through.
@@ -859,6 +981,46 @@ MUST_PASS = [
     pytest.param("chứng minh rằng 100000007 là số nguyên tố", id="vn-prove"),
     pytest.param("cmt line 123456789", id="cmt-lower"),
     pytest.param("labels: internal-api", id="k8s-label"),
+    # Prefixes, placeholders and names close to the token formats above (#474).
+    pytest.param("Which services use GOCSPX-, ya29., whsec_ and shpat_ prefixes?", id="prefixes"),
+    pytest.param("Is ghs_<app id>_eyJ... the new GitHub token format?", id="ghs-placeholder"),
+    pytest.param("kubectl logs xapp-1-frontend-7d9f8b6c5-x2k9p", id="xapp-pod"),
+    pytest.param("POST https://discord.com/api/webhooks/{id}/{token}", id="discord-placeholder"),
+    pytest.param("pip install pypi-attestations pypi-simple==1.8.0", id="pypi-package"),
+    pytest.param("Compare perplexity/pplx-70b-online with llama-3.3-70b", id="pplx-model"),
+    pytest.param("--- PASS: TestLogin2 (0.00s)", id="test-result"),
+    pytest.param("Why does PASS=$((PASS+1)) fail in sh?", id="pass-shell-counter"),
+    pytest.param(r"Explain PASS='\033[0;32mOK\033[0m'", id="pass-escape-code"),
+    pytest.param("Results: PASS=12,FAIL=3,SKIP=1", id="pass-count"),
+    pytest.param("Define TEST_PASS = 0x0001", id="pass-constant"),
+    pytest.param("Set proxy_pass = 'http://backend1:3000' here", id="proxy-pass"),
+    pytest.param("Epoch log: forward_pass: 12.53ms, num_pass=1432,num_fail=3", id="pass-metrics"),
+    pytest.param("FAIL_TO_PASS: tests/test_x1.py::test_a", id="fail-to-pass"),
+    pytest.param("**Password:** at least 12 characters", id="md-password-rule"),
+    pytest.param("Explain <password>changeme</password><port>5432</port>", id="xml-no-digit"),
+    pytest.param("Explain <maxToken>16384000</maxToken>", id="xml-count"),
+    pytest.param("if password>minimum2 then fail", id="password-comparison"),
+    # Version pins, git and scp addresses, placeholders and code (#475).
+    pytest.param("npm i react@18.2.0 typescript@5.4.2 fails", id="version-pins"),
+    pytest.param("Clone git@github.com:acme/app2.git and list the branches", id="git-address"),
+    pytest.param("Clone `git@git.example.com:Acme/App2.git`.", id="git-address-mixed-case"),
+    pytest.param("Clone git@github.com:acme/app2 here", id="git-address-no-suffix"),
+    pytest.param("npm i git+ssh://git@github.com/acme/app2.git", id="git-ssh-url"),
+    pytest.param("Pin git@github.com:acme/app2.git#v1.2 in pip", id="git-address-ref"),
+    pytest.param("scp a.txt deploy@web1.example.com:/srv/App2", id="scp-address"),
+    pytest.param("git clone ssh://git@example.com:2222/acme/app2.git", id="ssh-url-port"),
+    pytest.param("password=${DB_PASSWORD_1}", id="placeholder-braces"),
+    pytest.param('Use DB_PASS="$DB_PASS_1", then deploy', id="placeholder-quoted"),
+    pytest.param('Fix {"password":"${DB_PASS_1}","port":1}', id="placeholder-json"),
+    pytest.param("Set API_KEY=<your-key-1> in .env", id="placeholder-brackets"),
+    pytest.param("Explain <password>${DB_PASS_1}</password>", id="placeholder-xml"),
+    pytest.param("Explain <apiKey>${API_KEY_1}</apiKey>", id="placeholder-xml-key"),
+    pytest.param("password = hash_password(pw1)", id="code-call"),
+    pytest.param("Why does token:=parse_token(raw1) fail?", id="code-go"),
+    pytest.param("token = tokens[0].strip()", id="code-index"),
+    pytest.param("token = secrets.token_hex(32)", id="code-dotted-call"),
+    pytest.param('password = os.environ["DB_PASS_1"]', id="code-environ"),
+    pytest.param("api_key = config.keys[0]", id="code-dotted-index"),
 ]
 
 
@@ -941,6 +1103,10 @@ def test_curl_user_needs_the_curl_command(text: str, flagged: bool) -> None:
     "text",
     [
         "Send to jane@example.com, 2024-10-04 latest",
+        "Invite jane@example.com, bob2@example.com",
+        "Invite jane@example.com,bob2@example.com,eve3@example.com.",
+        "Connect to jane@example.com:8080",
+        "Ask jane@example.com, git@github.com:acme/app2.git is broken",
         "jane@example.com 2FA-enabled account",
         "jane@example.com about the Q3 plan",
     ],

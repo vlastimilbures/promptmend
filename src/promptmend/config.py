@@ -410,8 +410,8 @@ class Settings:
     ollama_base_url: str = _env("OLLAMA_BASE_URL", "http://127.0.0.1:11434", _base_url)
     ollama_model: str = _env("OLLAMA_MODEL", "qwen3:8b")
     ollama_think: bool = _env("OLLAMA_THINK", "false", _bool)
-    # options.num_ctx, the context window in tokens: Ollama truncates a prompt longer
-    # than it without an error. Empty (the default) sends nothing, so Ollama's own applies.
+    # options.num_ctx, the context window in tokens. Empty (the default) sends nothing, so
+    # Ollama's own applies.
     ollama_num_ctx: int | None = _env("OLLAMA_NUM_CTX", "", _optional_positive_int)
     openrouter_base_url: str = _env(
         "OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1", _base_url
@@ -419,7 +419,7 @@ class Settings:
     openrouter_model: str = _env("OPENROUTER_MODEL", "google/gemini-3.5-flash-lite")
     # Stripped: a space pasted along with a key is never part of it.
     openrouter_api_key: str = _env("OPENROUTER_API_KEY", "", str.strip, secret=True)
-    openrouter_max_tokens: int = _env("OPENROUTER_MAX_TOKENS", "2400", _positive_int)
+    openrouter_max_tokens: int = _env("OPENROUTER_MAX_TOKENS", "6000", _positive_int)
     # OpenRouter routes one model slug across many hosts, and the host drives latency,
     # cost and template fidelity (see docs/benchmark.md). Pin one
     # endpoint tag; empty string restores OpenRouter's own blended routing.
@@ -484,7 +484,7 @@ class Settings:
     # The model -ip- runs through OpenRouter (openai/gpt-6-luna), benchmarked at effort low.
     openai_model: str = _env("OPENAI_MODEL", "gpt-6-luna")
     openai_api_key: str = _env("OPENAI_API_KEY", "", str.strip, secret=True)
-    openai_max_tokens: int = _env("OPENAI_MAX_TOKENS", "2400", _positive_int)
+    openai_max_tokens: int = _env("OPENAI_MAX_TOKENS", "6000", _positive_int)
     # A top-level `reasoning_effort`: without one a reasoning model takes its default effort,
     # too slow for a trigger. Empty omits the field, for a model without a reasoning control.
     openai_reasoning_effort: str = _env("OPENAI_REASONING_EFFORT", "low", _effort)

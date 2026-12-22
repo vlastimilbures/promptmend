@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     # Imported where a cost is parsed, not here: _decimal costs a few ms on every trigger.
     from decimal import Decimal
 
-CostState = Literal["reported", "estimated", "unknown", "not_applicable"]
+CostState = Literal["reported", "unknown", "not_applicable"]
 
 # How an attempt failed (AttemptUsage.error_kind), as post_json() and Meter.begin() record it.
 ERROR_TIMEOUT = "timeout"

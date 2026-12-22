@@ -66,7 +66,6 @@ other project cannot change its endpoint or switch off the gate. Only the settin
 | `config.toml` | config folder | config folder |
 | `secrets.toml` | config folder, mode 600 | config folder, readable by your account alone |
 | `profiles/<name>.md` | config folder | config folder |
-| `prices.toml` (optional) | config folder | config folder |
 | `history.sqlite3`, `history.spool`, `history.lost`, `history.lost.*.drop` | data folder | data folder |
 | `espanso-manifest.json` | data folder | data folder |
 | `update-check.json` | data folder (the [update check](privacy.md#update-check)'s last answer) | data folder |
@@ -113,8 +112,8 @@ In legacy mode, with `PROMPTMEND_ENV` set, that `.env` stays the only settings f
 
 ## API keys
 
-Keys (`OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`) live in `secrets.toml`, never in
-`config.toml`. They are never an argument on the command line:
+Keys (`OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`) live in `secrets.toml`,
+never in `config.toml`. They are never an argument on the command line:
 
 ```bash
 promptmend secrets set OPENROUTER_API_KEY            # hidden prompt
@@ -241,7 +240,7 @@ has no certificate of its own; the server's certificate behind it is checked as 
 | `OPENROUTER_REASONING_EFFORT` | `minimal` | `none`…`high`; empty omits it (models without the control) |
 | `OPENROUTER_ALLOW_FALLBACKS` | `true` | `false` makes the pin binding |
 | `OPENROUTER_DATA_COLLECTION` | *(empty)* | `deny` routes every OpenRouter call (both tiers) only to endpoints that do not store or train on requests; `allow` permits them; empty sends nothing, so your OpenRouter account setting applies. See [Privacy](privacy.md#data-collection-preference) |
-| `OPENROUTER_MAX_TOKENS` | `2400` | Output cap (cost control), for both tiers unless `OPENROUTER_PRO_MAX_TOKENS` is set |
+| `OPENROUTER_MAX_TOKENS` | `6000` | Output cap (cost control), for both tiers unless `OPENROUTER_PRO_MAX_TOKENS` is set. Only the tokens a reply uses are billed, but OpenRouter checks the whole cap against your credit first (see [HTTP 402](troubleshooting.md#provider-errors)). Lower it for a model that allows less output |
 | `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | API endpoint; must be `https://` |
 
 ### Pro tier
@@ -266,7 +265,7 @@ existed: OpenRouter, `openai/gpt-6-luna` on the `openai` endpoint at effort `low
 | `OPENROUTER_PRO_ENDPOINT` | `openai` | Endpoint pin for the pro tier on OpenRouter |
 | `OPENROUTER_PRO_REASONING_EFFORT` | `low` | Reasoning effort for the pro tier on OpenRouter |
 | `OPENROUTER_PRO_MAX_TOKENS` | *(empty)* | Output cap for the pro tier on OpenRouter, whose reasoning counts against it; empty = `OPENROUTER_MAX_TOKENS` |
-| `PROMPT_PRO_TIMEOUT_SECONDS` | `45` | Time limit for one pro-tier call, retry included, on any provider |
+| `PROMPT_PRO_TIMEOUT_SECONDS` | `45` | Time limit for one pro-tier call, retry included, on any provider. A very long reply can reach it before the output cap; raise it if that happens |
 | `PROMPT_PRO_PROFILE` | *(empty)* | Profile for the pro tier when it runs its own model (not one picked in `-if-`); empty = `PROMPT_PROFILE` |
 
 ### Anthropic
@@ -289,7 +288,7 @@ OpenAI's own API, called directly (the commented-out `-io-` trigger, `--provider
 | `OPENAI_API_KEY` | — | Required for OpenAI |
 | `OPENAI_MODEL` | `gpt-6-luna` | Model; the pro tier's model, benchmarked at effort `low` (see the [benchmark](benchmark.md)) |
 | `OPENAI_REASONING_EFFORT` | `low` | `none`…`high`, sent as `reasoning_effort` (each model accepts only some of them; OpenAI's `xhigh` and `max` are not offered, being too slow for a trigger); `--effort` sets it for one call. Empty omits it, for a model without a reasoning control, which rejects the field |
-| `OPENAI_MAX_TOKENS` | `2400` | Output cap, sent as `max_completion_tokens` (OpenAI's reasoning models reject `max_tokens`); the reasoning counts against it |
+| `OPENAI_MAX_TOKENS` | `6000` | Output cap, sent as `max_completion_tokens` (OpenAI's reasoning models reject `max_tokens`); the reasoning counts against it. Lower it for a model that allows less output |
 | `OPENAI_TEMPERATURE` | *(empty)* | Sampling temperature for OpenAI; empty sends none, since OpenAI's reasoning models return HTTP 400 for any temperature but the default. A set value is sent as is, so set it only for a model that accepts one |
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | API endpoint; must be `https://` |
 
@@ -352,15 +351,27 @@ Read from the real environment only, never from a file.
 
 ## Ollama context window
 
-Ollama may shorten a prompt longer than its context window without reporting an error. The
-`default` profile is much longer than `general`, and the window must hold the profile, the
-draft and the reply. Ollama's default window depends on its version, the model and the
-available memory.
+The context window must hold the profile, the draft and the reply. Ollama's default window
+depends on its version, the model and the available memory, and can be as small as 4,096
+tokens. The `default` profile alone takes about 4,000 tokens; `general`, which the local
+triggers use, about 300.
 
-If rewrites through `--provider ollama` ignore the template, set `OLLAMA_NUM_CTX` to a larger
-value the model supports. A larger window uses more memory, and changing it reloads the model.
-It applies to models Ollama runs on this machine; a cloud-tagged model uses its own context.
-For LM Studio, set the context length when loading the model.
+A draft that does not fit gives `[promptmend: Ollama: the draft does not fit the model's
+context window; raise OLLAMA_NUM_CTX]`. A reply that fills the window ends there, with the
+output-limit note after it. In both cases set `OLLAMA_NUM_CTX` to a larger value the model
+supports, such as `promptmend config set OLLAMA_NUM_CTX 16384`. A larger window uses more
+memory, and changing it reloads the model. It applies to models that Ollama runs itself; a
+cloud-tagged model uses its own context.
+
+PromptMend asks for this with `truncate: false` and `shift: false`:
+
+- Ollama before 0.12.6 ignores both and still drops the start of a long prompt, the
+  instructions first, without an error. Update Ollama if rewrites ignore the template.
+- Ollama 0.30.0 to 0.40.16 reloads the model when another app used it without `shift: false`
+  in between, so the first rewrite after that is slower.
+
+For LM Studio, set the context length when loading the model. Its API has no documented field
+that makes a too-long prompt fail, so PromptMend cannot tell when LM Studio shortens one.
 
 ## Renamed settings
 

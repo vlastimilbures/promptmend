@@ -24,11 +24,12 @@ from .factory import make_provider
 from .gate import GateBlocked, GatedProvider
 from .prompt_builder import (
     TEMPLATE_MARKER,
+    follows_template,
     repair_template_tags,
     strip_outer_fence,
     system_prompt,
 )
-from .providers.base import ProviderError, split_stop_note
+from .providers.base import TEMPLATE_NOTE, ProviderError, split_stop_note
 from .redaction import describe, redact_message
 from .sanitize import clean
 
@@ -228,7 +229,9 @@ def rewrite(
     body = strip_outer_fence(body)
     if TEMPLATE_MARKER in system:
         body = repair_template_tags(body)
-    return f"{body}\n\n{stop}" if stop else body
+    if stop:
+        return f"{body}\n\n{stop}"
+    return body if follows_template(body, system) else body + TEMPLATE_NOTE
 
 
 def marker(exc: Exception) -> str:
