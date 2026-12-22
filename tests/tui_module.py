@@ -44,7 +44,8 @@ async def settle(pilot: Pilot[int]) -> None:
         for result in results:
             if isinstance(result, BaseException) and not isinstance(result, WorkerCancelled):
                 raise result
-    await pilot.pause()
+    # A new focus scrolls into sight with an animation, which outlasts pause() on a slow runner.
+    await pilot.wait_for_scheduled_animations()
 
 
 def drive(
