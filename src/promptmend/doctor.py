@@ -20,8 +20,9 @@ import platform
 import shutil
 import sys
 import time
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -39,6 +40,7 @@ from . import (
     update_check,
 )
 from .config import ConfigLayers, secret_names
+from .espanso_windows import one_look
 from .providers.registry import PROVIDERS
 from .settings_checks import (
     gate_packs_note,
@@ -55,30 +57,8 @@ if TYPE_CHECKING:
 SCHEMA_VERSION = 1
 OK, WARN, FAIL, INFO = "ok", "warn", "fail", "info"
 _RANK = {INFO: 0, OK: 0, WARN: 1, FAIL: 2}
-# Every check, in report order; each appears in every report.
-CHECK_IDS = (
-    "version",
-    "cli",
-    "install",
-    "path_shadow",
-    "config",
-    "keys",
-    "pro_provider",
-    "persona",
-    "gate_packs",
-    "espanso",
-    "match_files",
-    "launcher",
-    "history",
-    "sqlite",
-    "clipboard",
-    "profiles",
-    "folders",
-    "local_servers",
-    "tls",
-)
-# Every key of each check's data, in every report: a check that could not run has them all
-# as None, so a consumer never meets a missing key.
+# Every check, in report order, and every key of its data; all of them are in every report. A
+# check that could not run has its keys as None, so a consumer never meets a missing key.
 DATA_KEYS = {
     "version": ("version", "python", "platform", "latest", "update_available", "checked_at"),
     "cli": ("path", "executable", "frozen"),
@@ -122,6 +102,7 @@ DATA_KEYS = {
     "local_servers": ("servers", "deployed", "slow_localhost"),
     "tls": ("verified_against", "ca_variable"),
 }
+CHECK_IDS = tuple(DATA_KEYS)
 
 
 @dataclass(frozen=True)
@@ -139,6 +120,10 @@ class Report:
     @property
     def status(self) -> str:
         return max((c.status for c in self.checks), key=_RANK.__getitem__, default=OK)
+
+    def check(self, check_id: str) -> Check | None:
+        """The check of that id; None in a report without it (the interface's quick State)."""
+        return next((c for c in self.checks if c.id == check_id), None)
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -175,13 +160,7 @@ class Verdict:
     line: str
 
     def to_json(self) -> dict[str, Any]:
-        return {
-            "problems": self.problems,
-            "warnings": self.warnings,
-            "first": self.first,
-            "setup": self.setup,
-            "line": self.line,
-        }
+        return asdict(self)
 
 
 # The checks whose fail or warning `promptmend setup` deals with on a machine with no match
@@ -306,7 +285,7 @@ def _version_check(update: update_check.UpdateStatus, install: Check | None) -> 
 def with_update(report: Report, update: update_check.UpdateStatus) -> Report:
     """``report`` with its version check made again for ``update``: the interface's update
     check, when it lands after the rest."""
-    install = next((c for c in report.checks if c.id == "install"), None)
+    install = report.check("install")
     return Report(
         tuple(_version_check(update, install) if c.id == "version" else c for c in report.checks)
     )
@@ -490,11 +469,10 @@ def _keys_check(
     (factory.missing_key(): `secrets set`, or that an empty environment variable overrides
     the saved key). PROMPT_PROVIDER only counts for a bare `improve` and the Try tab."""
     keys = {}
-    hidden = {name for name in secret_names() if layers.hidden_by_empty_env(name)}
+    hidden = settings.hidden_keys
     for name in secret_names():
         entry = layers.entries[name]
-        # Set as the key setting parses it (str.strip): a blank value is no key (#456).
-        is_set = bool(entry.value.strip())
+        is_set = bool(entry.value)
         keys[name] = {
             "set": is_set,
             "source": entry.source if is_set else None,
@@ -528,20 +506,16 @@ def _keys_check(
             f"but {_missing(bare.key, hidden)}",
             data,
         )
-    shown = ", ".join(f"{n}: {_key_state(n, bool(k['set']), hidden)}" for n, k in keys.items())
+    shown = ", ".join(
+        f"{n}: {factory.key_state(bool(k['set']), hidden=n in hidden)}" for n, k in keys.items()
+    )
     return Check("keys", OK, shown, data)
 
 
-def _missing(name: str, hidden: set[str]) -> str:
+def _missing(name: str, hidden: tuple[str, ...]) -> str:
     """What sets the missing key ``name`` (factory.missing_key()); ``hidden``: the keys an
-    empty environment variable hides (ConfigLayers.hidden_by_empty_env())."""
+    empty environment variable hides (Settings.hidden_keys)."""
     return factory.missing_key(name, hidden=name in hidden)
-
-
-def _key_state(name: str, is_set: bool, hidden: set[str]) -> str:
-    if is_set:
-        return "set"
-    return "empty in the environment, over the saved key" if name in hidden else "not set"
 
 
 def _local_servers_check(
@@ -720,6 +694,7 @@ def _gate_packs_check(settings: config.Settings) -> Check:
     return Check("gate_packs", OK, "every gate pack is on", data)
 
 
+@one_look()  # on Windows its two queries share one look at the processes
 def espanso_check(runner: deploy.Runner, espanso_dir: Path | None) -> tuple[Check, Path]:
     """The `espanso` check (found and running) and the config folder it goes by."""
     answer = runner(deploy.PATH_CONFIG)
@@ -1018,6 +993,16 @@ def _tls_check() -> Check:
     return Check("tls", OK if source != tls.CERTIFI else INFO, message, data)
 
 
+@contextmanager
+def _clock(spent: dict[str, float], check_id: str) -> Iterator[None]:
+    """Add the block's seconds to ``spent[check_id]`` (`doctor --timing`)."""
+    started = time.perf_counter()
+    try:
+        yield
+    finally:
+        spent[check_id] = spent.get(check_id, 0.0) + time.perf_counter() - started
+
+
 @dataclass(frozen=True)
 class Lookups:
     """This install's launcher and the deploy manifest, each looked up once, so the interface's
@@ -1036,22 +1021,20 @@ def lookups(
     """resolve_launcher() and Manifest.load(), their failures kept. ``durations`` gets the
     first's seconds as install and the second's as launcher (doctor --timing)."""
     spent = durations if durations is not None else {}
-    started = time.perf_counter()
     found: deploy.Launcher | None = None
     launcher_error = None
-    try:
-        found = deploy.resolve_launcher(runner=runner or deploy.run_command)
-    except deploy.DeployError as exc:
-        launcher_error = str(exc)
-    spent["install"] = spent.get("install", 0.0) + time.perf_counter() - started
-    started = time.perf_counter()
+    with _clock(spent, "install"):
+        try:
+            found = deploy.resolve_launcher(runner=runner or deploy.run_command)
+        except deploy.DeployError as exc:
+            launcher_error = str(exc)
     manifest: deploy.Manifest | None = None
     manifest_error = None
-    try:
-        manifest = deploy.Manifest.load()
-    except deploy.DeployError as exc:
-        manifest_error = str(exc)
-    spent["launcher"] = spent.get("launcher", 0.0) + time.perf_counter() - started
+    with _clock(spent, "launcher"):
+        try:
+            manifest = deploy.Manifest.load()
+        except deploy.DeployError as exc:
+            manifest_error = str(exc)
     return Lookups(found, launcher_error, manifest, manifest_error)
 
 
@@ -1086,60 +1069,24 @@ def run(
     and sqlite share one read (history)."""
     spent = durations if durations is not None else {}
     run_command = runner or deploy.run_command
-    # On Windows, `espanso path config` and `status` share one look at the processes.
-    from .espanso_windows import one_look
-
-    with one_look():
-        return _run(
-            espanso_dir=espanso_dir,
-            launcher=launcher,
-            clipboard=clipboard,
-            run_command=run_command,
-            update=update,
-            spent=spent,
-            layers=layers,
-            found=found,
-            plan=plan,
-        )
-
-
-def _run(
-    *,
-    espanso_dir: Path | None,
-    launcher: str | None,
-    clipboard: bool,
-    run_command: deploy.Runner,
-    update: update_check.UpdateStatus | None,
-    spent: dict[str, float],
-    layers: ConfigLayers | None,
-    found: Lookups | None,
-    plan: deploy.Plan | None,
-) -> Report:
-    def clock(check_id: str, started: float) -> None:
-        spent[check_id] = spent.get(check_id, 0.0) + time.perf_counter() - started
 
     def timed(check_id: str, build: Callable[[], Check]) -> Check:
-        started = time.perf_counter()
-        check = _safely(check_id, build)
-        clock(check_id, started)
-        return check
+        with _clock(spent, check_id):
+            return _safely(check_id, build)
 
-    started = time.perf_counter()
-    if layers is None:
-        layers = ConfigLayers.resolve(strict=False)
-    settings = layers.settings()
-    clock("config", started)
+    with _clock(spent, "config"):
+        if layers is None:
+            layers = ConfigLayers.resolve(strict=False)
+        settings = layers.settings()
     if update is None:
-        started = time.perf_counter()
-        update = update_check.check_configured()
-        clock("version", started)
-    started = time.perf_counter()
-    try:
-        ConfigLayers.resolve().settings()
-        strict_error = None
-    except ValueError as exc:
-        strict_error = str(exc)
-    clock("config", started)
+        with _clock(spent, "version"):
+            update = update_check.check_configured()
+    with _clock(spent, "config"):
+        try:
+            ConfigLayers.resolve().settings()
+            strict_error = None
+        except ValueError as exc:
+            strict_error = str(exc)
 
     looked = found or lookups(run_command, spent)
     current = launcher or (str(looked.launcher.path) if looked.launcher else None)
@@ -1161,42 +1108,39 @@ def _run(
         timed("path_shadow", lambda: _path_shadow_check(looked.launcher)),
         timed("config", lambda: _config_check(layers, strict_error)),
     ]
-    started = time.perf_counter()
-    try:
-        espanso, target = espanso_check(run_command, espanso_dir)
-    except Exception as exc:
-        target = espanso_dir or deploy.default_espanso_dir()
-        # The folder the deployed triggers are read from, which the interface reads too.
-        data = {"config_dir": str(target)}
-        espanso = Check("espanso", FAIL, f"check failed: {type(exc).__name__}", data)
-    clock("espanso", started)
-    started = time.perf_counter()
-    try:
-        triggers, deployed = deployed_triggers(target)
-    except Exception:
-        triggers, deployed = [], False
-    clock("keys", started)
+    with _clock(spent, "espanso"):
+        try:
+            espanso, target = espanso_check(run_command, espanso_dir)
+        except Exception as exc:
+            target = espanso_dir or deploy.default_espanso_dir()
+            # The folder the deployed triggers are read from, which the interface reads too.
+            data = {"config_dir": str(target)}
+            espanso = Check("espanso", FAIL, f"check failed: {type(exc).__name__}", data)
+    with _clock(spent, "keys"):
+        try:
+            triggers, deployed = deployed_triggers(target)
+        except Exception:
+            triggers, deployed = [], False
     checks += [
         timed("keys", lambda: _keys_check(layers, settings, triggers, deployed)),
         timed("pro_provider", lambda: _pro_provider_check(settings, triggers, deployed)),
         timed("persona", lambda: _persona_check(settings, _persona_readable())),
         timed("gate_packs", lambda: _gate_packs_check(settings)),
         espanso,
+        timed("match_files", lambda: _match_check(target, compare, manifest, plan)),
+        timed("launcher", lambda: _launcher_check(current, manifest)),
     ]
-    checks.append(timed("match_files", lambda: _match_check(target, compare, manifest, plan)))
-    checks.append(timed("launcher", lambda: _launcher_check(current, manifest)))
-    started = time.perf_counter()
-    try:
-        checks.extend(_history_checks(settings))
-    except Exception as exc:
-        checks.append(Check("history", FAIL, f"check failed: {type(exc).__name__}"))
-        checks.append(Check("sqlite", WARN, "unknown"))
-    clock("history", started)
-    checks.append(timed("clipboard", lambda: _clipboard_check(clipboard)))
-    checks.append(timed("profiles", lambda: _profiles_check(settings)))
-    checks.append(timed("folders", _folders_check))
-    checks.append(
-        timed("local_servers", lambda: _local_servers_check(layers, settings, triggers, deployed))
-    )
-    checks.append(timed("tls", _tls_check))
+    with _clock(spent, "history"):
+        try:
+            checks += _history_checks(settings)
+        except Exception as exc:
+            checks.append(Check("history", FAIL, f"check failed: {type(exc).__name__}"))
+            checks.append(Check("sqlite", WARN, "unknown"))
+    checks += [
+        timed("clipboard", lambda: _clipboard_check(clipboard)),
+        timed("profiles", lambda: _profiles_check(settings)),
+        timed("folders", _folders_check),
+        timed("local_servers", lambda: _local_servers_check(layers, settings, triggers, deployed)),
+        timed("tls", _tls_check),
+    ]
     return Report(tuple(checks))

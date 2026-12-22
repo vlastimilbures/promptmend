@@ -11,14 +11,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import resolved_settings
+from conftest import LAUNCHER, V0_20_0_BLOCKS, resolved_settings
 
 import promptmend
 from promptmend import assets, deploy, doctor, paths, timing, update_check
 from promptmend.config import ConfigLayers, Settings
 from promptmend.history import Health
-
-LAUNCHER = "/Users/me/.local/bin/promptmend"
 
 
 def _runner(
@@ -508,33 +506,6 @@ def test_pro_provider_warns_about_an_older_deployed_ip(
     assert doctor.stale_pro_pins(inactive, resolved_settings()) == {}
 
 
-# The -i- and -ip- blocks of prompts-llm.yml as v0.20.0 shipped them: a `type: shell` var whose
-# one `cmd:` string holds the launcher and the options (v0.7.0 to v0.20.0), here deployed.
-V0_20_0_BLOCKS = r"""matches:
-  - trigger: "-i-"
-    label: "PromptMend: rewrite the clipboard (OpenRouter)"
-    left_word: true
-    replace: "{{output}}"
-    force_mode: clipboard
-    vars:
-      - name: output
-        type: shell
-        params:
-          cmd: "\"/home/me/.local/bin/promptmend\" improve --trigger-id i --provider openrouter --source clipboard"
-
-  - trigger: "-ip-"
-    label: "PromptMend: rewrite on the pro tier (OpenRouter)"
-    left_word: true
-    replace: "{{output}}"
-    force_mode: clipboard
-    vars:
-      - name: output
-        type: shell
-        params:
-          cmd: "\"/home/me/.local/bin/promptmend\" improve --trigger-id ip --provider openrouter --tier pro --source clipboard"
-"""  # noqa: E501 - the shipped lines, verbatim
-
-
 # A file deployed by v0.7.0 to v0.20.0 is no longer read for its triggers (#414): each reads
 # as one with no command line, so the keys check names none of them and no old -ip- pin is
 # reported. match_files still fails it as stale and names the deploy, which replaces it
@@ -878,13 +849,6 @@ def test_espanso_not_found_and_not_running(tmp_path: Path) -> None:
         assert why in check.message
     answers = {"espanso path config": str(tmp_path), "espanso status": "espanso is not running"}
     assert doctor.espanso_check(_runner(answers), None)[0].data["running"] is False
-
-
-@pytest.fixture
-def espanso(tmp_path: Path) -> Path:
-    root = tmp_path / "espanso"
-    (root / "match").mkdir(parents=True)
-    return root
 
 
 def test_match_files_in_sync_edited_and_unknown(espanso: Path) -> None:

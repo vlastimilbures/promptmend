@@ -9,11 +9,11 @@ import dataclasses
 from collections.abc import Awaitable, Callable
 
 import pytest
+from conftest import V0_20_0_BLOCKS
 from rich.text import Text
-from test_tui import tab_changes as _tab_changes
-from test_tui_snapshots import fixed_state, quick_of
 from textual.pilot import Pilot
 from textual.widgets import Button, Input, OptionList, TabbedContent, Tabs
+from tui_module import _plan, _report, _with_env, fixed_state, quick_of, ready, tab_changes
 
 from promptmend import deploy, doctor, update_check
 from promptmend.config import ConfigLayers, Settings
@@ -26,42 +26,8 @@ from promptmend.tui.modals import FormModal
 from promptmend.tui.state import State
 
 
-def _report(state: State, **statuses: str) -> doctor.Report:
-    """The fixed report with some checks' statuses (and messages) replaced."""
-    return doctor.Report(
-        tuple(
-            dataclasses.replace(c, status=statuses[c.id], message=f"{c.id} says so")
-            if c.id in statuses
-            else c
-            for c in state.report.checks
-        )
-    )
-
-
-def _plan(state: State, **states: str) -> deploy.Plan:
-    assert state.plan is not None
-    steps = [
-        dataclasses.replace(s, state=states.get(s.name, deploy.IN_SYNC)) for s in state.plan.steps
-    ]
-    return dataclasses.replace(state.plan, steps=steps)
-
-
-def ready() -> State:
-    """Every check ok and every match file in sync."""
-    state = fixed_state()
-    return dataclasses.replace(
-        state, report=_report(state, match_files=doctor.OK), plan=_plan(state)
-    )
-
-
 def _rows(state: State) -> dict[str, HomeRow]:
     return {row.label: row for row in home_rows(state)}
-
-
-def _with_env(state: State, **environ: str) -> State:
-    base = {"XDG_CONFIG_HOME": "/home/me/.config", "HOME": "/home/me", **environ}
-    layers = ConfigLayers.resolve(base, strict=False)
-    return dataclasses.replace(state, layers=layers, settings=layers.settings())
 
 
 def test_ready_install() -> None:
@@ -143,6 +109,21 @@ def test_a_missing_key_is_the_headline_and_points_to_providers() -> None:
     )
 
 
+# Only spaces is no key (#505); over a saved key, saving it again would not help, so Home says
+# what does and offers no Set key.
+def test_a_blank_key_is_a_missing_key() -> None:
+    state = _with_env(ready(), OPENROUTER_API_KEY="  ")
+    row = _rows(state)["Rewrites"]
+    assert (row.status, row.detail, row.key) == (doctor.FAIL, "key not set", "OPENROUTER_API_KEY")
+    hidden = dataclasses.replace(state.settings, hidden_keys=("OPENROUTER_API_KEY",))
+    row = _rows(dataclasses.replace(state, settings=hidden))["Rewrites"]
+    assert (row.status, row.detail, row.key) == (doctor.FAIL, "key not set", "")
+    assert row.problem == (
+        "-i- cannot rewrite: OPENROUTER_API_KEY is set and empty in the environment and "
+        "overrides the saved key: unset OPENROUTER_API_KEY there"
+    )
+
+
 # -ip- names no provider: its row follows PROMPT_PRO_PROVIDER, with that provider's own model
 # and key (#278).
 def test_pro_row_follows_the_pro_provider() -> None:
@@ -190,8 +171,6 @@ def test_pro_row_follows_an_older_deployed_ip() -> None:
 # OpenRouter too, so PROMPT_PROVIDER=ollama still does not make Home say it stays local
 # (#278); the shipped -ip- shows PROMPT_PRO_PROVIDER, not the old file's OpenRouter pin.
 def test_rows_of_a_shell_form_deployed_file_are_the_shipped_ones() -> None:
-    from test_doctor import V0_20_0_BLOCKS
-
     from promptmend import assets
 
     deployed = assets.triggers_in(V0_20_0_BLOCKS, "prompts-llm.yml")
@@ -652,7 +631,7 @@ def test_the_fix_button_opens_the_deploy_preview(monkeypatch: pytest.MonkeyPatch
 
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
         assert _fix_buttons(app) == {"home-deploy": "Deploy…"}
-        changes = _tab_changes(app)
+        changes = tab_changes(app)
         await _press_fix(app, pilot, "home-deploy", how)
         assert changes == ["triggers"]
         dialog = app.screen
@@ -695,7 +674,7 @@ def test_the_deploy_fix_only_reports_while_the_quick_state_is_in(
 def test_the_fix_button_opens_set_key_for_the_missing_key(how: str) -> None:
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
         assert _fix_buttons(app) == {"home-set-key": "Set OPENROUTER_API_KEY…"}
-        changes = _tab_changes(app)
+        changes = tab_changes(app)
         await _press_fix(app, pilot, "home-set-key", how)
         assert changes == ["settings"]
         dialog = app.screen
@@ -723,7 +702,7 @@ def test_the_fix_button_opens_the_tab_otherwise(how: str) -> None:
 
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
         assert _fix_buttons(app) == {"home-open": f"Open {home.TAB_LABELS['diagnostics']}"}
-        changes = _tab_changes(app)
+        changes = tab_changes(app)
         await _press_fix(app, pilot, "home-open", how)
         assert changes == ["diagnostics"]
         assert isinstance(app.focused, Tabs)
@@ -740,7 +719,7 @@ def test_leaving_home_changes_the_tab_once(focus: str) -> None:
         await _settle(app, pilot)
         _home(app).query_one(f"#{focus}").focus()
         await _settle(app, pilot)
-        changes = _tab_changes(app)
+        changes = tab_changes(app)
         await pilot.press("2")
         await _settle(app, pilot)
         assert changes == ["settings"]
@@ -768,7 +747,7 @@ def test_leaving_home_changes_the_tab_once(focus: str) -> None:
 # The Try tab (its draft) and the setup wizard over Home: still one tab change each way.
 def test_try_tab_and_setup_wizard_change_the_tab_once() -> None:
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
-        changes = _tab_changes(app)
+        changes = tab_changes(app)
         await pilot.press("7")
         await _settle(app, pilot)
         assert changes == ["try"]
@@ -797,7 +776,7 @@ def test_a_hidden_fix_button_does_nothing(monkeypatch: pytest.MonkeyPatch) -> No
 
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
         assert _fix_buttons(app) == {}
-        changes = _tab_changes(app)
+        changes = tab_changes(app)
         # Called directly: Button.press() itself skips a hidden button.
         pane = _home(app)
         for handler in (pane._fix_deploy, pane._fix_key, pane._fix_open):

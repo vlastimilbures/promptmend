@@ -8,11 +8,12 @@ import os
 from pathlib import Path
 
 import pytest
-from test_tui import KEY, BlockedLoad, FakeRunner, drive, press, settle, until
+from conftest import FakeRunner
 from textual import events
 from textual.containers import VerticalScroll
 from textual.pilot import Pilot
 from textual.widgets import Button, Input, OptionList, Static
+from tui_module import KEY, BlockedLoad, drive, press, settle, until
 
 from promptmend import (
     config_store,
@@ -32,30 +33,9 @@ from promptmend.tui.state import needs_setup
 
 
 @pytest.fixture
-def espanso(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeRunner:
-    """As test_tui's: Espanso found and running through a fake runner, a fixed launcher."""
-    root = tmp_path / "espanso"
-    (root / "match").mkdir(parents=True)
-    fake = FakeRunner(
-        {
-            "espanso path config": f"{root}\n",
-            "espanso status": "espanso is running",
-            "espanso restart": "",
-        }
-    )
-    monkeypatch.setattr(deploy, "run_command", fake)
-    launcher = tmp_path / "bin" / "promptmend"
-    launcher.parent.mkdir()
-    launcher.write_text("", encoding="utf-8")
-    monkeypatch.setattr(deploy, "resolve_launcher", lambda **_: deploy.Launcher(launcher, "uv"))
-    fake.root = root
-    return fake
-
-
-@pytest.fixture
-def saved(monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.delenv("PROMPTMEND_ENV")
-    return paths.user_config_dir()
+def espanso(running_espanso: FakeRunner) -> FakeRunner:
+    """Found and running here, where the other files' ``espanso`` is only its folder."""
+    return running_espanso
 
 
 @pytest.fixture
@@ -352,6 +332,33 @@ def test_wizard_both_asks_for_the_key_and_tests_both_paths(
     assert settings_service.load_layers()[0].entries["OPENROUTER_API_KEY"].value == KEY
     assert not settings_service.load_layers()[1].local_only
     assert not any(KEY in entry.command or KEY in entry.message for entry in app.session)
+
+
+@pytest.mark.parametrize("over_saved", [False, True])
+def test_wizard_calls_a_blank_key_not_set(
+    saved: Path, espanso: FakeRunner, monkeypatch: pytest.MonkeyPatch, over_saved: bool
+) -> None:
+    if over_saved:
+        config_store.save_secret("OPENROUTER_API_KEY", KEY)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "  ")
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        state = app.state
+        assert state is not None
+        line = _text(app, "#setup-line-OPENROUTER_API_KEY")
+        _wizard(app).go("done")
+        await settle(pilot)
+        summary = _text(app, "#setup-summary")
+        if over_saved:
+            assert "empty in the environment, over the saved key; needed by -i-" in line
+            assert "Unset OPENROUTER_API_KEY in the environment" in line
+            assert "✗ OPENROUTER_API_KEY: OPENROUTER_API_KEY is set and empty" in summary
+        else:
+            assert needs_setup(state)  # a blank key is no sign of an earlier setup
+            assert "OPENROUTER_API_KEY: not set; needed by -i-" in line
+            assert "✗ OPENROUTER_API_KEY: not set: `promptmend secrets set" in summary
+
+    drive(scenario, setup=_options(espanso))
 
 
 def test_wizard_test_failure_names_the_path(

@@ -9,14 +9,18 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from conftest import _PRELOADING, _isolated_env, _loaded, _startup
 from typer.testing import CliRunner
 
+from promptmend import paths
 from promptmend.cli import app
 from promptmend.config import env_names
+from promptmend.config_files import SECRETS_FILE, SETTINGS_FILE
 from promptmend.providers.base import ProviderError
 from promptmend.providers.openai_compatible import OpenAICompatibleProvider
 from promptmend.smoke import PLACEHOLDER_KEY, REPLY
@@ -25,6 +29,7 @@ if TYPE_CHECKING:
     from conftest import FakeHttp, StubProvider
 
 runner = CliRunner()
+Golden = Callable[[list[str], bytes], None]
 
 PLACEHOLDER = b"I am working as [role] in [company]."
 
@@ -36,28 +41,29 @@ PLACEHOLDER = b"I am working as [role] in [company]."
 EOL = os.linesep.encode()
 
 
-# Every in-process golden test runs with the usage history on (the default) and off: recording
-# a run must not change a byte of it.
-@pytest.fixture(autouse=True, params=["true", "false"], ids=["history-on", "history-off"])
-def _history_setting(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+# Compares what a command prints in this process, with the usage history on (the default) and
+# off: recording a run must not change a byte of it.
+@pytest.fixture(params=["true", "false"], ids=["history-on", "history-off"])
+def golden(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Golden:
     monkeypatch.setenv("PROMPT_HISTORY", request.param)
 
+    def check(args: list[str], expected: bytes) -> None:
+        """``expected`` is written with LF; each newline is checked as this platform prints it."""
+        result = runner.invoke(app, args)
+        assert result.exit_code == 0
+        assert result.stdout_bytes == expected.replace(b"\n", EOL)
+        assert not result.stdout_bytes.endswith(b"\n")
 
-def _golden(args: list[str], expected: bytes) -> None:
-    """``expected`` is written with LF; each newline is checked as this platform prints it."""
-    result = runner.invoke(app, args)
-    assert result.exit_code == 0
-    assert result.stdout_bytes == expected.replace(b"\n", EOL)
-    assert not result.stdout_bytes.endswith(b"\n")
+    return check
 
 
 IMPROVE = ["improve", "--provider", "ollama", "--source", "argument", "--text", "a draft"]
 
 
 # The rewrite is pasted as-is, UTF-8, cleaned of control characters, with no newline added.
-def test_improve_success(stub_provider: StubProvider) -> None:
+def test_improve_success(stub_provider: StubProvider, golden: Golden) -> None:
     stub_provider.result = "Přepiš —\ndone\x1b[201~ ✓"
-    _golden(IMPROVE, "Přepiš —\ndone[201~ ✓".encode())
+    golden(IMPROVE, "Přepiš —\ndone[201~ ✓".encode())
 
 
 # Each failure class becomes one marker; only an unexpected error gets the prefix.
@@ -73,9 +79,11 @@ def test_improve_success(stub_provider: StubProvider) -> None:
     ],
     ids=["provider-error", "value-error", "unexpected"],
 )
-def test_improve_error_marker(stub_provider: StubProvider, exc: Exception, expected: bytes) -> None:
+def test_improve_error_marker(
+    stub_provider: StubProvider, exc: Exception, expected: bytes, golden: Golden
+) -> None:
     stub_provider.exc = exc
-    _golden(IMPROVE, expected)
+    golden(IMPROVE, expected)
 
 
 # A bad setting fails before any provider is built, with the same marker shape.
@@ -83,10 +91,10 @@ SETTINGS_ERROR = b"[promptmend: PROMPT_LOCAL_ONLY must be true or false, got 'ma
 
 
 def test_improve_settings_error_marker(
-    monkeypatch: pytest.MonkeyPatch, stub_provider: StubProvider
+    monkeypatch: pytest.MonkeyPatch, stub_provider: StubProvider, golden: Golden
 ) -> None:
     monkeypatch.setenv("PROMPT_LOCAL_ONLY", "maybe")
-    _golden(IMPROVE, SETTINGS_ERROR)
+    golden(IMPROVE, SETTINGS_ERROR)
     assert not stub_provider.built
 
 
@@ -99,61 +107,67 @@ NOTE = b"[promptmend: sent despite: an email address, a confidentiality label]\n
 FLAGGED = ["improve", "--provider", "openrouter", "--allow-flagged", "--source", "argument"]
 
 
-def test_improve_sent_despite_note(monkeypatch: pytest.MonkeyPatch, fake_http: FakeHttp) -> None:
+def test_improve_sent_despite_note(
+    monkeypatch: pytest.MonkeyPatch, fake_http: FakeHttp, golden: Golden
+) -> None:
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
     fake_http.reply({"choices": [{"message": {"content": "rewrite"}}]})
-    _golden([*FLAGGED, "--text", DRAFT], NOTE + b"rewrite")
+    golden([*FLAGGED, "--text", DRAFT], NOTE + b"rewrite")
 
 
-def test_improve_sent_despite_note_with_error(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_improve_sent_despite_note_with_error(
+    monkeypatch: pytest.MonkeyPatch, golden: Golden
+) -> None:
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
 
     def fail(self: OpenAICompatibleProvider, prompt: str, system_prompt: str) -> None:
         raise ProviderError("upstream down")
 
     monkeypatch.setattr(OpenAICompatibleProvider, "generate", fail)
-    _golden([*FLAGGED, "--text", DRAFT], NOTE + b"[promptmend: upstream down]")
+    golden([*FLAGGED, "--text", DRAFT], NOTE + b"[promptmend: upstream down]")
 
 
 # Clipboard output (PROMPT_OUTPUT=clipboard, #134): a success prints nothing at all, the note
 # alone is printed without its blank line, and error markers are unchanged.
 def test_improve_clipboard_output(
-    monkeypatch: pytest.MonkeyPatch, stub_provider: StubProvider
+    monkeypatch: pytest.MonkeyPatch, stub_provider: StubProvider, golden: Golden
 ) -> None:
     monkeypatch.setattr("pyperclip.copy", lambda text: None)
     monkeypatch.setenv("PROMPT_OUTPUT", "clipboard")
-    _golden(IMPROVE, b"")
+    golden(IMPROVE, b"")
     stub_provider.exc = ProviderError("Ollama request failed")
-    _golden(IMPROVE, b"[promptmend: Ollama request failed]")
+    golden(IMPROVE, b"[promptmend: Ollama request failed]")
 
 
 def test_improve_clipboard_output_sent_despite(
-    monkeypatch: pytest.MonkeyPatch, fake_http: FakeHttp
+    monkeypatch: pytest.MonkeyPatch, fake_http: FakeHttp, golden: Golden
 ) -> None:
     monkeypatch.setattr("pyperclip.copy", lambda text: None)
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
     fake_http.reply({"choices": [{"message": {"content": "rewrite"}}]})
-    _golden([*FLAGGED, "--output", "clipboard", "--text", DRAFT], NOTE.rstrip(b"\n"))
+    golden([*FLAGGED, "--output", "clipboard", "--text", DRAFT], NOTE.rstrip(b"\n"))
 
 
-def test_persona_set(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_persona_set(monkeypatch: pytest.MonkeyPatch, golden: Golden) -> None:
     monkeypatch.setenv("PROMPT_PERSONA", "I am a risk analyst at Česká banka.")
-    _golden(["persona"], "I am a risk analyst at Česká banka.".encode())
+    golden(["persona"], "I am a risk analyst at Česká banka.".encode())
 
 
-def test_persona_unset_placeholder() -> None:
-    _golden(["persona"], PLACEHOLDER)
+def test_persona_unset_placeholder(golden: Golden) -> None:
+    golden(["persona"], PLACEHOLDER)
 
 
 # Settings that fail to load never give a marker or a blank: an unrelated bad value still
 # leaves the persona, and a persona that cannot be read gives the placeholder.
-def test_persona_when_settings_fail(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_persona_when_settings_fail(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, golden: Golden
+) -> None:
     monkeypatch.setenv("PROMPT_PERSONA", "I am a tester.")
     monkeypatch.setenv("PROMPT_LOCAL_ONLY", "maybe")
-    _golden(["persona"], b"I am a tester.")
+    golden(["persona"], b"I am a tester.")
     monkeypatch.delenv("PROMPT_PERSONA")
     (tmp_path / ".env").write_bytes("PROMPT_PERSONA=never shown\n".encode("utf-16"))
-    _golden(["persona"], PLACEHOLDER)
+    golden(["persona"], PLACEHOLDER)
 
 
 # Runs the trigger commands in a fresh interpreter, the way Espanso does, with the real
@@ -281,10 +295,6 @@ HISTORY_MODULES = ("promptmend.history", "promptmend.history_spool", "sqlite3", 
 # 3.13 with the history on, 304 -> 323 off; about 4.5 ms). A coarse ceiling, not a
 # timing: a new dependency tree on the trigger path crosses it; ordinary growth does not.
 MODULE_CEILING = 400
-
-# Variables that would make the child load modules before the script runs (coverage's .pth
-# hook preloads sqlite3) or from somewhere else, which would hide or fake an import.
-_PRELOADING = ("COVERAGE_PROCESS_START", "COVERAGE_PROCESS_CONFIG", "PYTHONSTARTUP", "PYTHONPATH")
 
 
 @pytest.fixture(scope="module", params=[True, False], ids=["tracking-on", "tracking-off"])
@@ -475,42 +485,6 @@ WINDOWS_EXTENSIONS = (
 TYPER_EXTENSIONS_ALLOWED = ("_bz2", "_ctypes", "_lzma", "select", "_uuid", "_wmi", "_zstd")
 
 
-def _isolated_env(tmp: Path) -> dict[str, str]:
-    """The environment without any setting or preloading variable, with the config, data
-    and home folders in ``tmp``."""
-    env = {
-        key: value for key, value in os.environ.items() if key not in {*env_names(), *_PRELOADING}
-    }
-    env["PROMPTMEND_ENV"] = str(tmp / ".env")
-    for name in ("XDG_CONFIG_HOME", "APPDATA", "XDG_DATA_HOME", "LOCALAPPDATA"):
-        env[name] = str(tmp / name.lower())
-    for name in ("HOME", "USERPROFILE"):
-        env[name] = str(tmp / "home")
-    return env
-
-
-def _startup(
-    script: str, tmp: Path, settings: dict[str, str] | None = None
-) -> tuple[bytes, dict[str, Any]]:
-    """Run ``script`` in a fresh interpreter in _isolated_env(), plus ``settings``."""
-    out = tmp / "modules.json"
-    proc = subprocess.run(
-        [sys.executable, "-c", script, str(out)],
-        capture_output=True,
-        stdin=subprocess.DEVNULL,
-        env={**_isolated_env(tmp), **(settings or {})},
-        cwd=tmp,
-        timeout=60,
-        check=False,
-    )
-    assert proc.returncode == 0, proc.stderr.decode("utf-8", "replace")
-    return proc.stdout, json.loads(out.read_text(encoding="utf-8"))
-
-
-def _loaded(added: list[str], modules: tuple[str, ...]) -> list[str]:
-    return [m for m in added if any(m == x or m.startswith(x + ".") for x in modules)]
-
-
 def test_version_startup_budget(tmp_path: Path) -> None:
     from promptmend import installed_version
 
@@ -604,6 +578,28 @@ def test_persona_startup_budget(tmp_path: Path, typer_extensions: set[str]) -> N
     assert stdout == PLACEHOLDER
     assert _loaded(data["added"], IMPROVE_FORBIDDEN) == []
     assert len(data["added"]) <= PERSONA_CEILING, f"persona added {len(data['added'])}"
+    assert set(_loaded(data["added"], WINDOWS_EXTENSIONS)) <= typer_extensions
+
+
+# The same with saved settings: config.toml holds the persona, secrets.toml the key, and reading
+# them loads no extension module either (#506: a digest of each file loaded _hashlib).
+@pytest.mark.parametrize(
+    ("script", "expected"),
+    [(_CLOUD_RUN, REPLY.encode()), (_PERSONA_RUN, b"I am a tester.")],
+    ids=["cloud", "persona"],
+)
+def test_saved_settings_startup_budget(
+    tmp_path: Path, typer_extensions: set[str], script: str, expected: bytes
+) -> None:
+    saved = {**NO_HISTORY, **CLOUD_KEY, "PROMPTMEND_ENV": ""}
+    key = saved.pop("OPENROUTER_API_KEY")
+    config_dir = paths.user_config_dir(_isolated_env(tmp_path))
+    config_dir.mkdir(parents=True)
+    (config_dir / SETTINGS_FILE).write_text('PROMPT_PERSONA = "I am a tester."\n', "utf-8")
+    (config_dir / SECRETS_FILE).write_text(f'OPENROUTER_API_KEY = "{key}"\n', "utf-8")
+    stdout, data = _startup(script, tmp_path, saved)
+    assert stdout == expected
+    assert _loaded(data["added"], IMPROVE_FORBIDDEN) == []
     assert set(_loaded(data["added"], WINDOWS_EXTENSIONS)) <= typer_extensions
 
 

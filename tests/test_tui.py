@@ -12,26 +12,37 @@ import json
 import os
 import re
 import sys
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Callable, Iterator
 from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from conftest import resolved_settings
+from conftest import FakeRunner, _plain, odd_rows, resolved_settings
 from rich.cells import cell_len
 from textual import events
 from textual.pilot import Pilot
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, OptionList, Select, Static
-from textual.worker import WorkerCancelled
+from tui_module import (
+    KEY,
+    BlockedLoad,
+    _with_env,
+    drive,
+    landed,
+    press,
+    ready,
+    settle,
+    tab_changes,
+    threads_now,
+    until,
+)
 
 from promptmend import (
     config,
     config_store,
     deploy,
     history,
-    paths,
     settings_service,
     smoke,
     update_check,
@@ -57,7 +68,6 @@ from promptmend.tui.state import FULL, QUICK, State, gather, quick
 
 if TYPE_CHECKING:
     from conftest import SeedHistory
-    from textual.app import App
     from textual.widget import Widget
     from typer.testing import Result
 
@@ -65,94 +75,12 @@ if TYPE_CHECKING:
 
 # Kept at import, before the espanso fixture replaces it.
 REAL_RESOLVE_LAUNCHER = deploy.resolve_launcher
-# Built at runtime, so no key-shaped literal lands in the repo (gitleaks).
-KEY = "sk-or-v1-" + "cd34" * 16
-SIZE = (120, 50)
-
-
-class FakeRunner:
-    def __init__(self, answers: dict[str, str | deploy.CommandFailure]) -> None:
-        self.answers = answers
-        self.calls: list[list[str]] = []
-        # The Espanso folder the espanso fixture made (it answers `espanso path config`).
-        self.root = Path()
-
-    def __call__(self, argv: list[str]) -> str | deploy.CommandFailure | None:
-        self.calls.append(list(argv))
-        return self.answers.get(" ".join(argv))
 
 
 @pytest.fixture
-def espanso(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeRunner:
-    """Espanso's folder, found and running through a fake runner, and this install's
-    launcher resolved to a fixed path."""
-    root = tmp_path / "espanso"
-    (root / "match").mkdir(parents=True)
-    fake = FakeRunner(
-        {
-            "espanso path config": f"{root}\n",
-            "espanso status": "espanso is running",
-            "espanso restart": "",
-        }
-    )
-    monkeypatch.setattr(deploy, "run_command", fake)
-    launcher = tmp_path / "bin" / "promptmend"
-    launcher.parent.mkdir()
-    launcher.write_text("", encoding="utf-8")
-    monkeypatch.setattr(deploy, "resolve_launcher", lambda **_: deploy.Launcher(launcher, "uv"))
-    fake.root = root
-    return fake
-
-
-@pytest.fixture
-def saved(monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Saved mode: config.toml and the secrets file are read and written (per-test dirs)."""
-    monkeypatch.delenv("PROMPTMEND_ENV")
-    return paths.user_config_dir()
-
-
-async def settle(pilot: Pilot[int]) -> None:
-    """Let every worker (the state load, an action) and what it set off finish."""
-    for _ in range(4):
-        await pilot.pause()
-        # A newer state load cancels an older one (exclusive group "load"), as a deploy's
-        # early reload and _done()'s do on a slow runner (#215): that one never completes.
-        waits = [worker.wait() for worker in pilot.app.workers]
-        # Bounded (#375): a worker that never ends fails here with every thread's stack.
-        try:
-            results = await asyncio.wait_for(asyncio.gather(*waits, return_exceptions=True), 30)
-        except TimeoutError:
-            raise AssertionError(f"a worker never ended\n{threads_now(pilot.app)}") from None
-        for result in results:
-            if isinstance(result, BaseException) and not isinstance(result, WorkerCancelled):
-                raise result
-    await pilot.pause()
-
-
-def drive(
-    scenario: Callable[[ManageApp, Pilot[int]], Awaitable[None]],
-    *,
-    settled: bool = True,
-    size: tuple[int, int] = SIZE,
-    **kwargs: Any,
-) -> ManageApp:
-    """Run ``scenario`` on a ManageApp(**kwargs) in a ``size`` terminal, once every load has
-    ended (``settled``) or at once (a scenario whose loader blocks waits itself, see
-    until())."""
-    app = ManageApp(**kwargs)
-
-    async def main() -> None:
-        async with app.run_test(size=size) as pilot:
-            if settled:
-                await settle(pilot)
-            await scenario(app, pilot)
-            # A check still on its way would land while run_test() tears the screens down,
-            # which repaints a pane whose widgets are gone (#350): it lands here first.
-            if app.state is not None and app.state.pending is not None:
-                await landed(app, pilot)
-
-    asyncio.run(main())
-    return app
+def espanso(running_espanso: FakeRunner) -> FakeRunner:
+    """Found and running here, where the other files' ``espanso`` is only its folder."""
+    return running_espanso
 
 
 def _state(app: ManageApp) -> State:
@@ -384,15 +312,6 @@ async def focus_a_key_field(wizard: SetupScreen, pilot: Pilot[int]) -> Input:
     return field
 
 
-async def landed(app: ManageApp, pilot: Pilot[int]) -> State:
-    """Wait (pausing, at most ~10 s) until the late update check is on screen."""
-    for _ in range(1000):
-        if app.state is not None and app.state.update.state != update_check.CHECKING:
-            return app.state
-        await pilot.pause(0.01)
-    raise AssertionError("the update check never landed")
-
-
 def test_the_version_row_fills_in_on_every_screen(
     espanso: FakeRunner, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -544,55 +463,6 @@ ONE_THREAD = pytest.param(
         sys.platform == "win32", reason="Textual's timers sleep in the pool on Windows"
     ),
 )
-
-
-def threads_now(app: App[Any] | None = None) -> str:
-    """Every thread's stack (and the app's workers): what a wait that never ended was held by,
-    for a CI run no one can step through (the Windows 3.12 runs of #317)."""
-    import sys
-    import threading
-    import traceback
-
-    frames = sys._current_frames()
-    parts: list[str] = []
-    for thread in threading.enumerate():
-        frame = frames.get(thread.ident or -1)
-        stack = "".join(traceback.format_stack(frame)) if frame else "  (no frame)\n"
-        parts.append(f"--- thread {thread.name!r} daemon={thread.daemon}\n{stack}")
-    if app is not None:
-        workers = [f"{w.group}/{w.name}: {w.state.name}" for w in app.workers]
-        parts.append(f"--- workers {workers}")
-    return "\n".join(parts)
-
-
-async def until(
-    pilot: Pilot[int], done: Callable[[], bool], why: Callable[[], object] = lambda: ""
-) -> None:
-    """Pause (at most ~10 s of pauses) until ``done()``: for a scenario whose full load is
-    blocked, which settle() would wait for. ``why()`` says what was seen when it never is,
-    followed by every thread's stack."""
-    for _ in range(1000):
-        if done():
-            return
-        await pilot.pause(0.01)
-    raise AssertionError(f"never happened: {why()}\n{threads_now(pilot.app)}")
-
-
-class BlockedLoad:
-    """gather(), held until released: the full stage of a slow doctor and plan."""
-
-    def __init__(self) -> None:
-        import threading
-
-        self.release = threading.Event()
-        self.calls = 0
-        self.firsts: list[State | None] = []
-
-    def __call__(self, group_by: str, first: State | None = None) -> State:
-        self.calls += 1
-        self.firsts.append(first)
-        assert self.release.wait(10), f"never released\n{threads_now()}"
-        return gather(group_by, first)
 
 
 def _home_text(app: ManageApp) -> str:
@@ -1248,11 +1118,6 @@ def table_rows(app: ManageApp, tab: str, selector: str) -> dict[str, list[str]]:
     return found
 
 
-async def press(app: ManageApp, pilot: Pilot[int], selector: str) -> None:
-    app.screen.query_one(selector, Button).press()
-    await settle(pilot)
-
-
 async def click_on(app: ManageApp, pilot: Pilot[int], selector: str) -> None:
     """A real click that lands on ``selector``. Pilot.click() says whether the widget was
     under the pointer when the click arrived; on a slow runner it can miss while the pane is
@@ -1338,37 +1203,6 @@ async def pick(app: ManageApp, pilot: Pilot[int], name: str, value: str) -> None
     await settle(pilot)
 
 
-@pytest.fixture
-def record_ops(seed_history: SeedHistory) -> Callable[..., None]:
-    """record_ops(n) seeds n recorded -i- calls to OpenRouter."""
-
-    def record(n: int = 2) -> None:
-        for _ in range(n):
-            op = {
-                "id": history.new_operation_id(),
-                "origin": "espanso_managed",
-                "trigger_id": "-i-",
-                "kind": "improve",
-                "profile_id": "default",
-                "outcome": "ok",
-                "latency_ms": 1000.0,
-            }
-            attempt = {
-                "provider": "openrouter",
-                "requested_model": "google/gemini-3.5-flash-lite",
-                "endpoint": "remote",
-                "status": 200,
-                "latency_ms": 900.0,
-                "output": 30,
-                "input_uncached": 100,
-                "charged_amount": Decimal("0.0001"),
-                "charged_unit": "credits",
-            }
-            seed_history(op, [attempt])
-
-    return record
-
-
 # --- app, keys, theme ---------------------------------------------------------------------
 
 
@@ -1399,19 +1233,6 @@ def test_digits_switch_tabs_and_t_toggles_contrast(espanso: FakeRunner) -> None:
 DIGITS = {tab: str(n) for n, tab in enumerate(TABS, start=1)}
 # What has the focus as a tab opens: its list on Home and Settings, the tab bar elsewhere.
 ARRIVAL = {"home": "#home-rows", "settings": "#settings-list"}
-
-
-def tab_changes(app: ManageApp) -> list[str]:
-    """Every value TabbedContent.active takes from now on."""
-    from textual.widgets import TabbedContent
-
-    changes: list[str] = []
-
-    def changed(tab: str) -> None:
-        changes.append(tab)
-
-    app.main.watch(app.main.query_one(TabbedContent), "active", changed, init=False)
-    return changes
 
 
 def _takes_text(widget: Widget) -> bool:
@@ -2679,6 +2500,28 @@ def test_settings_local_only_shows_in_the_diagnostics_routes(
     assert "PROMPT_LOCAL_ONLY = true" in (saved / "config.toml").read_text("utf-8")
 
 
+def test_a_blank_key_is_not_set_in_checks_and_settings(
+    saved: Path, espanso: FakeRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_store.save_secret("OPENROUTER_API_KEY", KEY)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "  ")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "  ")
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await open_tab(app, pilot, "diagnostics")
+        routes = table_rows(app, "diagnostics", "#routes")
+        assert routes["anthropic"][4] == "not set"
+        assert routes["openrouter"][4] == "empty in the environment, over the saved key"
+        await on_row(app, pilot, "OPENROUTER_API_KEY")
+        settings = settings_tab(app)
+        assert settings.rows["OPENROUTER_API_KEY"].value == "not set"
+        assert settings.rows["ANTHROPIC_API_KEY"].value == "not set"
+        help_line = str(settings.query_one("#settings-help", Static).render())
+        assert "over the saved key: unset OPENROUTER_API_KEY there" in help_line
+
+    drive(scenario)
+
+
 def test_settings_never_show_the_persona(
     saved: Path, espanso: FakeRunner, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -3011,8 +2854,6 @@ def test_settings_summary_line_of_a_failing_row_without_detail() -> None:
     """#389: a deployed trigger naming a provider no route knows is a FAIL with no detail;
     its summary line says so in Home's status word, never looking healthy. A stale deployed
     -ip- says redeploy, as Home does."""
-    from test_tui_home import _with_env, ready
-
     unknown = [
         dataclasses.replace(t, provider="nosuch") if t.trigger == "-i-" else t
         for t in ready().triggers
@@ -3965,26 +3806,6 @@ def test_history_last_runs_on_a_read_error(
     drive(scenario)
 
 
-def _odd_rows() -> None:
-    """Rows no record() writes (another tool edited the database), newer than the rest."""
-    import sqlite3
-
-    rows = [
-        (b"\x00\xff", 1.0),
-        ("9999-12-31T23:59:59.999999Z", 1.0),
-        ("2027-01-01 00:00:00", 1.0),
-        ("2026-12-01T00:00:00.000000Z", "soon"),
-    ]
-    with sqlite3.connect(history.history_path()) as conn:
-        for when, latency in rows:
-            conn.execute(
-                "INSERT INTO operations VALUES (?, ?, 'direct', NULL, 'improve', NULL, 'ok', ?,"
-                " '1.0')",
-                (history.new_operation_id(), when, latency),
-            )
-    conn.close()
-
-
 def test_odd_stored_rows_never_break_the_history_tab(
     espanso: FakeRunner, seed_history: SeedHistory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -3992,7 +3813,7 @@ def test_odd_stored_rows_never_break_the_history_tab(
     gated buttons and the tabs painted after History are all there."""
     _plus_two(monkeypatch)
     _seed_runs(seed_history, 1)
-    _odd_rows()
+    odd_rows(None)
 
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
         await pilot.press("5")
@@ -4002,8 +3823,8 @@ def test_odd_stored_rows_never_break_the_history_tab(
         assert [row[0] for row in rows] == [
             "?",
             "'9999-12-3…",
-            "'2027-01-0…",
-            "12-01 02:00",
+            "'2099-06-0…",
+            "06-01 02:00",
             "11-28 11:00",
         ]
         assert rows[3][1] == "(none)"
@@ -4765,8 +4586,6 @@ def test_ui_opens(terminal: dict[str, Any], args: tuple[str, ...]) -> None:
 # The intro is gone (#245), and so, since #414, is its `--no-intro`: a usage error, which
 # opens nothing.
 def test_ui_no_intro_is_a_usage_error(terminal: dict[str, Any]) -> None:
-    from test_commands import _plain
-
     result = _invoke("ui", "--no-intro")
     assert result.exit_code == 2
     assert "No such option: --no-intro" in _plain(result.output)

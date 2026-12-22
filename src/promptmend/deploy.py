@@ -710,7 +710,8 @@ class Plan:
     yours: list[Path] = field(default_factory=list)
 
     @property
-    def _files_in_sync(self) -> bool:
+    def in_sync(self) -> bool:
+        """Every file is in sync: a no-op, or only gone manifest entries to forget."""
         return all(
             s.state == IN_SYNC and s.entry is not None and s.entry.digest == _digest(s.rendered)
             for s in self.steps
@@ -718,13 +719,13 @@ class Plan:
 
     @property
     def is_noop(self) -> bool:
-        return self._files_in_sync and not self.orphans
+        return self.in_sync and not self.orphans
 
     @property
     def only_forgets(self) -> bool:
         """Every file is in sync and the only work is forgetting gone entries: apply then
         touches no file, only the manifest, so it needs no question."""
-        return self._files_in_sync and bool(self.orphans)
+        return self.in_sync and bool(self.orphans)
 
     @property
     def conflicts(self) -> list[FileStep]:

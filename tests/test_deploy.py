@@ -15,12 +15,13 @@ import stat
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
 import pytest
 import yaml
+from conftest import LAUNCHER, FakeRunner
 from typer.testing import CliRunner, Result
 
 from promptmend import __version__, assets, deploy
@@ -33,7 +34,6 @@ runner = CliRunner()
 REPO = Path(__file__).resolve().parents[1]
 MATCH = REPO / "espanso" / "match"
 NAMES = sorted(p.name for p in MATCH.glob("*.yml"))
-LAUNCHER = "/Users/me/.local/bin/promptmend"
 VERSION = __version__
 # Captured at import, before conftest swaps it for a refusal in every test.
 REAL_RUN_COMMAND = deploy.run_command
@@ -169,13 +169,6 @@ def test_launcher_windows_slashes() -> None:
 
 
 # --- Plan, apply, states ------------------------------------------------------------------
-
-
-@pytest.fixture
-def espanso(tmp_path: Path) -> Path:
-    root = tmp_path / "espanso"
-    (root / "match").mkdir(parents=True)
-    return root
 
 
 def _plan(espanso: Path, launcher: str = LAUNCHER) -> deploy.Plan:
@@ -562,16 +555,6 @@ def test_bad_manifest(content: str, error: str) -> None:
 
 
 # --- Launcher resolver ----------------------------------------------------------------------
-
-
-class FakeRunner:
-    def __init__(self, answers: Mapping[str, str | deploy.CommandFailure] | None = None) -> None:
-        self.answers = answers or {}
-        self.calls: list[list[str]] = []
-
-    def __call__(self, argv: Sequence[str]) -> str | deploy.CommandFailure | None:
-        self.calls.append(list(argv))
-        return self.answers.get(" ".join(argv))
 
 
 def _exe(path: Path, body: str = "") -> Path:
