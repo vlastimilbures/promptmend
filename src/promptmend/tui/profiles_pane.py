@@ -136,15 +136,21 @@ class ProfilesPane(Pane):
                 error=True,
             )
             return
+        problem: Exception | None = None
         try:
             with self.app.suspend():
-                code = run_editor(path)
+                # Caught in here: Textual resumes the app only when the block ends normally.
+                try:
+                    code = run_editor(path)
+                except (OSError, ValueError) as exc:
+                    problem = exc
         except SuspendNotSupported:
             self.report("This terminal cannot hand over to an editor.", error=True)
             return
-        except (OSError, ValueError) as exc:
+        if problem is not None:
             self.report(
-                f"error: could not start the editor; check $VISUAL and $EDITOR ({exc})", error=True
+                f"error: could not start the editor; check $VISUAL and $EDITOR ({problem})",
+                error=True,
             )
             return
         self.report(f"{path.name}: the editor exited with {code}", error=code != 0)

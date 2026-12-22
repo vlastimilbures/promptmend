@@ -3339,16 +3339,22 @@ def test_editor_command() -> None:
 def test_profiles_editor_that_cannot_start(
     espanso: FakeRunner, monkeypatch: pytest.MonkeyPatch, editor: str
 ) -> None:
-    """One that is not there, or whose command has an open quote (#483)."""
+    """One that is not there, or whose command has an open quote (#483): the app resumes."""
+    from contextlib import contextmanager
+
     _user_profile()
     monkeypatch.setenv("VISUAL", editor)
+    resumed: list[bool] = []
+
+    @contextmanager
+    def suspend() -> Iterator[None]:
+        yield
+        resumed.append(True)  # like Textual's: not reached when the block raises
 
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
-        from contextlib import nullcontext
-
         from textual.widgets import DataTable
 
-        monkeypatch.setattr(app, "suspend", nullcontext)
+        monkeypatch.setattr(app, "suspend", suspend)
         await pilot.press("3")
         table = pane(app, "profiles").query_one("#profiles", DataTable)
         table.move_cursor(row=table.get_row_index("user:mine"))
@@ -3356,6 +3362,7 @@ def test_profiles_editor_that_cannot_start(
         assert "could not start the editor" in pane(app, "profiles").last_message
 
     drive(scenario)
+    assert resumed == [True]
 
 
 def test_run_editor(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
