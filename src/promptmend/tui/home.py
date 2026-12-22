@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from .. import deploy, doctor, installed_version, update_check
 from ..commands import common
 from ..config import Settings, model_setting
-from ..factory import routes
+from ..factory import missing_key, routes
 from .state import State
 
 OK, WARN, FAIL = doctor.OK, doctor.WARN, doctor.FAIL
@@ -38,9 +38,8 @@ CHECK_AGAIN = "r: check again"
 HOW_TO_UPDATE = "a: how to update"
 _RANK = {OK: 0, WARN: 1, FAIL: 2}
 
-# Tab id -> its label; the digit in each label is its key (app.TABS adds each pane's module
-# and class, imported when its tab first opens). Short enough for 70 columns (#394): the tab
-# `diagnostics` shows as Checks.
+# Tab id -> its label; the digit in each label is its key. Short enough for 70 columns (#394):
+# the tab `diagnostics` shows as Checks.
 TAB_LABELS = {
     "home": "1 Home",
     "settings": "2 Settings",
@@ -173,7 +172,12 @@ def trigger_row(state: State, label: str, name: str) -> HomeRow:
             FAIL, label, text, "refused", "settings", "; ".join(filter(None, (problem, redeploy)))
         )
     if route.key and not entries[route.key].value:
-        problem = f"{route.key} is not set, so {name} cannot rewrite"
+        hidden = route.key in cfg.hidden_keys  # saving the key again would not help
+        problem = (
+            f"{name} cannot rewrite: {missing_key(route.key, hidden=True)}"
+            if hidden
+            else f"{route.key} is not set, so {name} cannot rewrite"
+        )
         # A stale -ip- points to Triggers: once redeployed it runs on PROMPT_PRO_PROVIDER,
         # which may need another key or none, so the redeploy comes first (fix()).
         return HomeRow(
@@ -183,7 +187,7 @@ def trigger_row(state: State, label: str, name: str) -> HomeRow:
             "key not set",
             jump,
             "; ".join(filter(None, (problem, redeploy))),
-            key=route.key,
+            key="" if hidden else route.key,
             redeploy=bool(stale),
         )
     detail = "key set" if route.key else ("no key needed" if route.remote else "stays local")

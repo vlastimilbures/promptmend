@@ -14,12 +14,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from conftest import _PRELOADING, _isolated_env, _loaded, _startup
+from conftest import _isolated_env, _loaded, _startup
 from typer.testing import CliRunner
 
 from promptmend import paths
 from promptmend.cli import app
-from promptmend.config import env_names
 from promptmend.config_files import SECRETS_FILE, SETTINGS_FILE
 from promptmend.providers.base import ProviderError
 from promptmend.providers.openai_compatible import OpenAICompatibleProvider
@@ -305,13 +304,7 @@ def trigger_run(
     (tmp / ".env").write_text("", encoding="utf-8")
     # Module-scoped, so conftest's per-test isolation has not run yet: drop every setting here,
     # and keep the run's config, data (the usage history) and home in this temp dir.
-    dropped = {*env_names(), *_PRELOADING}
-    env = {key: value for key, value in os.environ.items() if key not in dropped}
-    env["PROMPTMEND_ENV"] = str(tmp / ".env")
-    for name in ("XDG_CONFIG_HOME", "APPDATA", "XDG_DATA_HOME", "LOCALAPPDATA"):
-        env[name] = str(tmp / name.lower())
-    for name in ("HOME", "USERPROFILE"):
-        env[name] = str(tmp / "home")
+    env = _isolated_env(tmp)
     if not request.param:
         env["PROMPT_HISTORY"] = "false"
     # Built at runtime, so no key-shaped literal lands in the repo.
@@ -401,7 +394,7 @@ import sys
 out = sys.argv[1]
 started = set(sys.modules)
 sys.argv = ["promptmend", "improve", "--provider", "ollama", "--source", "argument", "--text", "x"]
-from promptmend.providers import ollama
+from promptmend.providers import base
 seen = []
 
 
@@ -410,7 +403,7 @@ def post_json(*args, **kwargs):
     return {"message": {"content": "done"}, "done_reason": "stop"}
 
 
-ollama.post_json = post_json
+base.post_json = post_json
 from promptmend.entry import main
 try:
     main()
@@ -527,19 +520,11 @@ def test_improve_startup_budget(tmp_path: Path, typer_extensions: set[str]) -> N
 
 # The same through a gated cloud provider (OpenRouter, a placeholder key): the gate scans the
 # draft before the call, and an ASCII draft needs no unicodedata for that (#312). The single
-# HTTP function is stubbed both where the provider calls it and at its source, and every
-# proxy points at a closed loopback port, so a stray call cannot leave the machine.
-_CLOUD_RUN = (
-    _IMPROVE_RUN.replace('"ollama"', '"openrouter"')
-    .replace("import ollama", "import base, openai_compatible")
-    .replace(
-        "ollama.post_json = post_json",
-        "openai_compatible.post_json = post_json\nbase.post_json = post_json",
-    )
-    .replace(
-        '{"message": {"content": "done"}, "done_reason": "stop"}',
-        f'{{"choices": [{{"message": {{"content": "{REPLY}"}}, "finish_reason": "stop"}}]}}',
-    )
+# HTTP function is stubbed, and every proxy points at a closed loopback port, so a stray call
+# cannot leave the machine.
+_CLOUD_RUN = _IMPROVE_RUN.replace('"ollama"', '"openrouter"').replace(
+    '{"message": {"content": "done"}, "done_reason": "stop"}',
+    f'{{"choices": [{{"message": {{"content": "{REPLY}"}}, "finish_reason": "stop"}}]}}',
 )
 _DEAD_PROXY = "http://127.0.0.1:9"
 CLOUD_KEY = {

@@ -28,6 +28,7 @@ from textual import on, work
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.reactive import reactive
 from textual.screen import Screen
 from textual.widgets import (
     Button,
@@ -40,7 +41,7 @@ from textual.widgets import (
 )
 from textual.widgets.option_list import Option, OptionDoesNotExist
 
-from .. import config, deploy, paths, setup_flow, setup_guide, smoke
+from .. import config, deploy, paths, settings_service, setup_flow, setup_guide, smoke
 from ..config import secret_names
 from . import teach
 from .base import error_message, result_text
@@ -71,12 +72,6 @@ class SetupOptions:
     provider: str | None = None
 
 
-def make_plan(options: SetupOptions) -> tuple[deploy.Plan, str | None]:
-    """The deploy plan for ``options`` (as `setup --espanso-dir --launcher` makes it), and why
-    the default Espanso folder was used when `espanso path config` gave none."""
-    return setup_flow.read_plan(options.espanso_dir, options.launcher)
-
-
 # How each mark is coloured, on the rail and in the Done checklist alike.
 _MARK_STYLES = {
     setup_guide.MARKS[setup_guide.OK]: "green",
@@ -92,6 +87,9 @@ class SetupScreen(Screen[None]):
         Binding("escape", "back", "Back"),
         Binding("q", "quit_setup", "Quit setup"),
     ]
+    # A deploy or the test is running: Back, Next and Quit setup are refused until it ends
+    # (nothing is queued), Back and Quit setup greyed out in the footer.
+    working = reactive(False, bindings=True, init=False)
 
     def __init__(self, options: SetupOptions | None = None) -> None:
         super().__init__()
@@ -102,7 +100,6 @@ class SetupScreen(Screen[None]):
         self.plan_error: str | None = None
         self.plan_asked = False
         self.tested: bool | None = None
-        self._working = False
         self.keys: list[setup_guide.KeyRow] = []
         # The Cloud or local step's answer, once Next was pressed on it.
         self.use: str | None = None
@@ -198,17 +195,6 @@ class SetupScreen(Screen[None]):
     def _button(id_: str, label: str) -> Button:
         return Button(label, id=id_, tooltip=teach.tooltip(id_))
 
-    @property
-    def working(self) -> bool:
-        """A deploy or the test is running: Back, Next and Quit setup are refused until it
-        ends (nothing is queued)."""
-        return self._working
-
-    @working.setter
-    def working(self, value: bool) -> None:
-        self._working = value
-        self.refresh_bindings()  # Back and Quit setup grey out while it runs
-
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         """Quit setup is hidden while a key field has the focus (the field takes `q`); it and
         Back are shown greyed out (refused) while a deploy or the test runs."""
@@ -243,12 +229,12 @@ class SetupScreen(Screen[None]):
     def show(self, state: State) -> None:
         """Fill every step from a fresh State (the app calls this after each reload)."""
         notes = []
-        where = setup_flow.storage()
-        if where.legacy:
+        legacy = settings_service.legacy_env()
+        if legacy:
             notes.append(setup_guide.LEGACY_NOTE)
         if self.options.provider:
             notes.append(setup_guide.provider_not_saved(self.options.provider))
-        notes.append(setup_guide.history_line(state.settings.history, legacy=bool(where.legacy)))
+        notes.append(setup_guide.history_line(state.settings.history, legacy=bool(legacy)))
         self.query_one("#setup-welcome-notes", Static).update("\n".join(notes))
         # What setup shows as current is what config.toml holds (saved_settings()), so a plain
         # Next on every step writes nothing, whatever the shell says. In legacy mode Next saves
@@ -256,7 +242,7 @@ class SetupScreen(Screen[None]):
         saved = setup_flow.saved_settings(state.settings)
         self.query_one("#setup-use-note", Static).update(
             setup_guide.local_note(
-                state.triggers, state.settings, legacy=where.legacy, already=saved.local_only
+                state.triggers, state.settings, legacy=legacy, already=saved.local_only
             )
         )
         self._fill("#setup-uses", setup_guide.use_choices(state.triggers, saved), self.options.use)
@@ -267,7 +253,6 @@ class SetupScreen(Screen[None]):
         self._fill("#setup-outputs", setup_guide.output_choices(saved), self.options.output)
         self._show_test_intro(state)
         self._show_keys(state)
-        legacy = where.legacy
         self.query_one("#setup-keys-intro", Static).update(
             setup_guide.legacy_keys_intro(legacy) if legacy else setup_guide.KEYS_INTRO
         )
@@ -275,7 +260,7 @@ class SetupScreen(Screen[None]):
         for name in secret_names():
             self.query_one(f"#setup-key-{name}", Input).display = not legacy
         self.query_one("#setup-save-keys", Button).display = not legacy
-        servers = next((c for c in state.report.checks if c.id == "local_servers"), None)
+        servers = state.report.check("local_servers")
         line = servers.message if servers else ""
         if not state.full:  # a quick State
             line = (
@@ -295,10 +280,10 @@ class SetupScreen(Screen[None]):
 
     def _profile_setting(self) -> str:
         """The setting the Profile step saves: PROMPT_LOCAL_PROFILE after the answer local,
-        else PROMPT_PROFILE (setup_flow.profile_setting())."""
+        else PROMPT_PROFILE (setup_guide.profile_setting())."""
         state = self.manage.state
         use = self.use if state is None else self.answer(state.settings)
-        return setup_flow.profile_setting(use)
+        return setup_guide.profile_setting(use)
 
     def _prefill_setting(self, settings: config.Settings) -> str:
         """The setting `setup --profile` was given for: the one of `--use`'s answer, else of
@@ -306,7 +291,7 @@ class SetupScreen(Screen[None]):
         carries the prefill onto the other setting's list."""
         if self.prefill_for is None:
             use = self.options.use or setup_flow.current_use(setup_flow.saved_settings(settings))
-            self.prefill_for = setup_flow.profile_setting(use)
+            self.prefill_for = setup_guide.profile_setting(use)
         return self.prefill_for
 
     def _show_profiles(self, state: State, *, fresh: bool = False) -> None:
@@ -391,7 +376,7 @@ class SetupScreen(Screen[None]):
             "profile": "#setup-profiles",
             "output": "#setup-outputs",
         }.get(step)
-        if step == "keys" and not setup_flow.storage().legacy:  # legacy mode shows no field
+        if step == "keys" and not settings_service.legacy_env():  # legacy mode shows no field
             focus = next(
                 (f"#setup-key-{row.name}" for row in self.keys if row.needed and not row.set), None
             )
@@ -443,13 +428,13 @@ class SetupScreen(Screen[None]):
             self.keys,
             self.plan,
             self.tested,
-            setup_flow.storage().legacy,
+            settings_service.legacy_env(),
             self.skipped,
             from_env=setup_flow.local_only_from_env(state.layers),
             saved=saved,
             overrides=setup_flow.env_overrides(state.layers, saved),
             reading=self.plan is None and self.plan_error is None,
-            espanso=next((c for c in state.report.checks if c.id == "espanso"), None),
+            espanso=state.report.check("espanso"),
         )
 
     def _repaint(self) -> None:
@@ -604,9 +589,9 @@ class SetupScreen(Screen[None]):
         if option is None or option.id is None:
             return True
         value = value_of(option.id)
-        legacy = setup_flow.storage().legacy
+        legacy = settings_service.legacy_env()
         if legacy:
-            # Nothing can be saved (as headless setup's writable=False): say so and move on.
+            # Nothing can be saved: say so and move on.
             if setup_flow.current_choice(name) != value:
                 self.app.notify(
                     f"{name} not saved: {paths.ENV_FILE_VAR} is set, so settings stay in "
@@ -615,17 +600,17 @@ class SetupScreen(Screen[None]):
                     markup=False,
                 )
             return True
+        command = teach.equivalent("config", *setup_flow.choice_command(name, value))
         try:
-            message, argv = setup_flow.save_choice(name, value)
+            message = setup_flow.save_choice(name, value)
         except Exception as exc:
-            command = teach.equivalent("config", *setup_flow.choice_command(name, value))
             self.report(error_message(exc), error=True, command=command)
             return False
         if message:
             # Only the warning (an environment variable that overrides it) is carried onto
             # the next step's screen; what was saved and where is in the log.
-            warning = "; ".join(setup_flow.save_warnings(name))
-            self.report(message, command=teach.equivalent("config", *argv), shown=warning)
+            warning = "; ".join(settings_service.after_save(name))
+            self.report(message, command=command, shown=warning)
             self.manage.reload()
         return True
 
@@ -636,7 +621,7 @@ class SetupScreen(Screen[None]):
             for name in secret_names()
             if (field := self.query_one(f"#setup-key-{name}", Input)).value.strip()
         ]
-        if not typed or setup_flow.storage().legacy:
+        if not typed or settings_service.legacy_env():
             return True
         command = "; ".join(teach.for_setting("set-key", name) for name, _ in typed)
         ok = self.attempt(lambda: setup_flow.save_keys(typed), command=command)
@@ -657,7 +642,7 @@ class SetupScreen(Screen[None]):
     @work(thread=True, group="setup-plan", exclusive=True, exit_on_error=False)
     def _read_plan(self, options: SetupOptions) -> None:
         try:
-            plan, fallback = make_plan(options)
+            plan, fallback = setup_flow.read_plan(options.espanso_dir, options.launcher)
         except Exception as exc:
             self.app.call_from_thread(self._show_plan, None, None, error_message(exc))
             return
@@ -685,7 +670,7 @@ class SetupScreen(Screen[None]):
         lines += [f"  {name:<{width}}  {words}" for name, words in setup_guide.file_rows(plan)]
         lines += ["", setup_guide.deploy_summary(plan)]
         self.query_one("#setup-files", Static).update("\n".join(lines))
-        button.disabled = setup_flow.in_sync(plan)
+        button.disabled = plan.in_sync
         self._repaint()
 
     @on(Button.Pressed, "#setup-deploy")
@@ -699,7 +684,7 @@ class SetupScreen(Screen[None]):
     @work(thread=True, group="setup-action", exit_on_error=False)
     def _apply(self, plan: deploy.Plan) -> None:
         try:
-            outcome = setup_flow.install(plan)  # an edited file is kept, never overwritten
+            outcome = deploy.apply(plan)  # an edited file is kept, never overwritten
             lines = list(outcome.lines)
             if outcome.changed:
                 if self.options.no_restart:

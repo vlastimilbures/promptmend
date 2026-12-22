@@ -1014,6 +1014,9 @@ def test_secret_sentinel(saved_mode: Path) -> None:
         assert not [text for text in shown if secret in text]
     assert Settings.load().anthropic_api_key == ANTHROPIC_VALUE
     assert Settings.load().openrouter_api_key == ""
+    # A key put into config.toml by hand (#454): neither the table nor the bytes show it.
+    _write(saved_mode / "config.toml", f"OPENROUTER_API_KEY = '{OPENROUTER_VALUE}'\n")
+    assert OPENROUTER_VALUE not in repr(config_store.read_settings())
 
 
 # Every secret field is flagged, so it can never be saved in config.toml.

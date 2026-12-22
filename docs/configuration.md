@@ -48,9 +48,9 @@ Order of precedence, lowest first: built-in default < `config.toml` (or the `PRO
 file) < `secrets.toml` < real environment variable < a trigger's own options.
 
 A variable set but empty in the environment counts as set: `OPENROUTER_API_KEY=` there wins
-over the key in `secrets.toml`, so no key is sent. The trigger's marker and
-`promptmend doctor` then say that the variable is set and empty and overrides the saved key;
-unset it where Espanso starts.
+over the key in `secrets.toml`, so no key is sent. A key of only spaces counts as empty. The
+trigger's marker, `promptmend doctor`, `promptmend secrets status`, setup and the interface
+then say that the variable is empty and overrides the saved key; unset it where Espanso starts.
 
 The CLI never reads a settings file from the current directory, so running it inside some
 other project cannot change its endpoint or switch off the gate. Only the settings in the

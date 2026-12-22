@@ -109,6 +109,21 @@ def test_a_missing_key_is_the_headline_and_points_to_providers() -> None:
     )
 
 
+# Only spaces is no key (#505); over a saved key, saving it again would not help, so Home says
+# what does and offers no Set key.
+def test_a_blank_key_is_a_missing_key() -> None:
+    state = _with_env(ready(), OPENROUTER_API_KEY="  ")
+    row = _rows(state)["Rewrites"]
+    assert (row.status, row.detail, row.key) == (doctor.FAIL, "key not set", "OPENROUTER_API_KEY")
+    hidden = dataclasses.replace(state.settings, hidden_keys=("OPENROUTER_API_KEY",))
+    row = _rows(dataclasses.replace(state, settings=hidden))["Rewrites"]
+    assert (row.status, row.detail, row.key) == (doctor.FAIL, "key not set", "")
+    assert row.problem == (
+        "-i- cannot rewrite: OPENROUTER_API_KEY is set and empty in the environment and "
+        "overrides the saved key: unset OPENROUTER_API_KEY there"
+    )
+
+
 # -ip- names no provider: its row follows PROMPT_PRO_PROVIDER, with that provider's own model
 # and key (#278).
 def test_pro_row_follows_the_pro_provider() -> None:
@@ -760,17 +775,17 @@ def test_a_hidden_fix_button_does_nothing(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(triggers_pane, "current_plan", never)
 
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
-        assert _fix_buttons(app) == {}
         changes = tab_changes(app)
-        # Called directly: Button.press() itself skips a hidden button.
-        pane = _home(app)
-        for handler in (pane._fix_deploy, pane._fix_key, pane._fix_open):
-            await handler()
+        # Posted: Button.press() itself skips a hidden button.
+        for id_ in set(FIX_BUTTONS.values()) - set(_fix_buttons(app)):
+            button = _home(app).query_one(f"#{id_}", Button)
+            button.post_message(Button.Pressed(button))
             await _settle(app, pilot)
         assert changes == []
         assert app.screen is app.main
 
-    _drive(ready, scenario)
+    _drive(ready, scenario)  # no fix
+    _drive(fixed_state, scenario)  # another button's fix
 
 
 # The highlighted row is all in the highlight's colour (#388's rule): its status word too.

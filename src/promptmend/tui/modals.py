@@ -17,7 +17,7 @@ from __future__ import annotations
 import enum
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import ClassVar, Final
+from typing import ClassVar, Final, cast
 
 from rich.text import Text
 from textual import on
@@ -77,6 +77,10 @@ class _Dialog[T](ModalScreen[T]):
         if use_default:
             yield Button("Use default", id="use-default", tooltip=teach.tooltip("use-default"))
 
+    @on(Button.Pressed, "#use-default")
+    def _use_default(self) -> None:
+        self.dismiss(cast("T", USE_DEFAULT))  # only a dialog whose T has it shows the button
+
 
 class ConfirmModal(_Dialog[bool]):
     """Asks before a change; True only when the confirm button (or y) is pressed."""
@@ -101,11 +105,8 @@ class ConfirmModal(_Dialog[bool]):
     def on_mount(self) -> None:
         self.query_one("#cancel", Button).focus()
 
-    def action_confirm(self) -> None:
-        self.dismiss(True)
-
     @on(Button.Pressed, "#confirm")
-    def _confirm(self) -> None:
+    def action_confirm(self) -> None:
         self.dismiss(True)
 
 
@@ -171,10 +172,6 @@ class PickModal(_Dialog[str | UseDefault | None]):
     def _picked(self, event: OptionList.OptionSelected) -> None:
         self.dismiss(self.choices[event.option_index][1])
 
-    @on(Button.Pressed, "#use-default")
-    def _use_default(self) -> None:
-        self.dismiss(USE_DEFAULT)
-
 
 class EditModal(_Dialog[str | UseDefault | None]):
     """One value to type, prefilled (a setting); returns it, or None when cancelled.
@@ -218,10 +215,6 @@ class EditModal(_Dialog[str | UseDefault | None]):
             self.dismiss(value)
             return
         self.query_one("#edit-error", Static).update(problem)
-
-    @on(Button.Pressed, "#use-default")
-    def _use_default(self) -> None:
-        self.dismiss(USE_DEFAULT)
 
 
 class FormModal(_Dialog[dict[str, str] | None]):

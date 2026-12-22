@@ -313,3 +313,26 @@ def test_one_look_shares_the_process_list_between_queries(
     before = len(enumerations)
     assert espanso_windows.run(["espanso", "status"]) == "espanso is running\n"
     assert len(enumerations) == before + 2  # find_daemon, then is_running
+
+
+def test_a_doctor_run_enumerates_the_processes_once(
+    box: Fakes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    daemon = box.exe(box.tmp / "running")
+    box.pipes = None  # so status falls back to the process list
+    enumerations: list[int] = []
+
+    def images() -> list[str]:
+        enumerations.append(1)
+        return [str(daemon)]
+
+    fake = dataclasses.replace(box.system(), images=images)
+    monkeypatch.setattr(espanso_windows, "System", lambda: fake)
+    report = doctor.run(
+        clipboard=False,
+        runner=lambda argv: espanso_windows.run(argv) if argv[0] == "espanso" else None,
+    )
+    check = report.check("espanso")
+    assert check is not None
+    assert check.data["running"] is True
+    assert len(enumerations) == 1
