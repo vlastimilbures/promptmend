@@ -25,6 +25,7 @@ from textual.widgets.option_list import Option
 from .. import config_store, settings_service
 from ..commands import common
 from ..commands import doctor as doctor_cmd
+from ..factory import key_state
 from . import home, settings_model, teach
 from .base import EXPECTED, Pane, error_message
 from .modals import USE_DEFAULT, ConfirmModal, EditModal, Field, FormModal, PickModal, UseDefault
@@ -355,7 +356,10 @@ class SettingsPane(Pane):
             where = f"From {row.where}" if row.where else "Not set"
             text = Text(no_wrap=True, overflow="ellipsis")
             text.append(f"{row.meta.help}\n")
-            text.append(f"{where} · {command}", style="dim")
+            note = f"{where} · {command}"
+            if self.state is not None and row.name in self.state.settings.hidden_keys:
+                note = f"{key_state(False, hidden=True).capitalize()}: unset {row.name} there"
+            text.append(note, style="dim")
         self.query_one("#settings-help", Static).update(text)
 
     def moved(self, name: str | None) -> None:

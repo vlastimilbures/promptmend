@@ -32,11 +32,9 @@ from .state import State, current_plan
 def _servers_down(state: State) -> set[str]:
     """The local providers (ollama, lmstudio) whose server did not answer doctor's
     local_servers check; asked there once, never again here."""
-    for check in state.report.checks:
-        if check.id == "local_servers":
-            servers = check.data.get("servers", {})
-            return {name for name, info in servers.items() if info.get("answers") is False}
-    return set()
+    check = state.report.check("local_servers")
+    servers = check.data.get("servers", {}) if check else {}
+    return {name for name, info in servers.items() if info.get("answers") is False}
 
 
 def hinted(resolved: Resolved, entries: Mapping[str, Entry]) -> Text:
@@ -132,7 +130,7 @@ class TriggersPane(Pane):
             if state.plan.yours:
                 names = ", ".join(p.name for p in state.plan.yours)
                 text += f"\nYour own match files (never touched by deploy or detach): {names}"
-            espanso = next((c for c in state.report.checks if c.id == "espanso"), None)
+            espanso = state.report.check("espanso")
             if espanso and (espanso.data.get("found") is False or espanso.data.get("query_failed")):
                 # Deploy and detach then use the default folder: never silently.
                 text += f"\n{espanso.message}"

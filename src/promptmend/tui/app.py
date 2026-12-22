@@ -361,10 +361,8 @@ class ManageApp(App[int]):
             self.push_screen(_setup_screen_class()(self.setup_options))
 
     def _about_facts(self) -> list[str]:
-        report = self.state.report if self.state else None
-        install = (
-            next((c.data for c in report.checks if c.id == "install"), None) if report else None
-        )
+        check = self.state.report.check("install") if self.state else None
+        install = check.data if check else None
         if self.state is not None and not self.state.full and self.state.failed is None:
             install = {"channel": "checking"}  # doctor's install check is still running
         update = self.state.update if self.state else None
