@@ -150,7 +150,6 @@ class SettingsList(OptionList):
         start = highlighted
         while start > 0 and self.options[start - 1].disabled:
             start -= 1
-        self._update_lines()
         try:
             first = self._index_to_line[start]
             end = self._index_to_line[highlighted] + self._heights[highlighted]

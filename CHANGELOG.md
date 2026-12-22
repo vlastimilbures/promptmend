@@ -53,6 +53,14 @@ All notable changes to this project are documented here. The format follows
   removed, the deploy record is not changed and Espanso is not restarted.
 
 ### Changed
+- Usage history: a record whose write did not finish in time now waits in a file of its own,
+  `history.spool.<id>.json`, instead of the one `history.spool` (#487), and each lost write is
+  counted in an empty `history.lost.<id>.<n>.drop` file instead of in `history.lost`. There is
+  no lock file any more, so a write that failed no longer waits for another process. Up to 200
+  records can wait (100 before). A recorded run stores the ones it has time for; `stats`,
+  `history last`, `history export` and `doctor` store all. Nothing to do: the files of 0.27.0
+  are read as before, and `promptmend history reset` deletes them. 0.27.0 does not read the new
+  files, so run `promptmend stats` before you go back to it.
 - Setup on a first run (#482): the API keys step opens in the field of the key you need, where
   a paste lands and Enter goes on, and says where to get an OpenRouter key. The Espanso step
   links Espanso's install page when Espanso is not found, and reads the folder again each time
@@ -431,11 +439,10 @@ All notable changes to this project are documented here. The format follows
   validate` finding (`OPENROUTER_API_KEY in config.toml is a secret; …`) now name both
   commands, and the save adds `until then nothing is saved in config.toml`.
 - `promptmend history reset` now leaves none of the history's own files behind (#455): it
-  also deletes the `history.lost.lock.break` claim a process killed while breaking a stale
-  lock left, and the `history.lost.lock.<32 hex digits>.stale` files 0.27.0 and earlier left
-  when killed at the same point. docs/configuration.md ("Files and folders") now lists every
-  lock, claim and temp file of the history, `config.toml` and `secrets.toml`, what it is and
-  when it goes.
+  also deletes the `history.lost.lock.<32 hex digits>.stale` files 0.27.0 and earlier left
+  when killed while breaking a stale lock. docs/configuration.md ("Files and folders") now
+  lists every lock and temp file of the history, `config.toml` and `secrets.toml`, what it is
+  and when it goes.
 - `promptmend stats` no longer exits 1 on a record another tool edited (#455), such as a
   time stored as a blob, a latency stored as text, infinite or negative (which `--json`
   printed as `Infinity`, not JSON), or a cost with no unit. Such a record is left out of every
@@ -494,8 +501,7 @@ All notable changes to this project are documented here. The format follows
   killed process left (#413). A process that found the lock stale could move aside the fresh
   lock another one had just taken, and a third process could take the lock in that moment:
   both went on writing the spool or the lost-write count at once, and a record or a count
-  could be lost. Breaking a stale lock now takes a short `history.lost.lock.break` claim
-  first and deletes the lock only after checking its age again under it.
+  could be lost. The lock is gone (#487, see *Changed*).
 - Interface: a digit pressed for another tab no longer bounces back to the tab you were on
   (#428). It did with the focus on one of Profiles' two buttons, Triggers' three buttons,
   History's picker, table or buttons, or the Try tab's result box: the digit of any tab but

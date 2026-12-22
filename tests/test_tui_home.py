@@ -775,17 +775,17 @@ def test_a_hidden_fix_button_does_nothing(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(triggers_pane, "current_plan", never)
 
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
-        assert _fix_buttons(app) == {}
         changes = tab_changes(app)
-        # Called directly: Button.press() itself skips a hidden button.
-        pane = _home(app)
-        for handler in (pane._fix_deploy, pane._fix_key, pane._fix_open):
-            await handler()
+        # Posted: Button.press() itself skips a hidden button.
+        for id_ in set(FIX_BUTTONS.values()) - set(_fix_buttons(app)):
+            button = _home(app).query_one(f"#{id_}", Button)
+            button.post_message(Button.Pressed(button))
             await _settle(app, pilot)
         assert changes == []
         assert app.screen is app.main
 
-    _drive(ready, scenario)
+    _drive(ready, scenario)  # no fix
+    _drive(fixed_state, scenario)  # another button's fix
 
 
 # The highlighted row is all in the highlight's colour (#388's rule): its status word too.

@@ -183,7 +183,9 @@ the CLI again.
   holds the allowlist. Add a column only through a new `_MIGRATIONS` step (forward only).
 - Money is exact decimal text plus a unit, never REAL; a missing cost is `unknown`, never 0.
 - `record()` never raises and stays within `_BUDGET` (plus `_CREATE_EXTRA` when it creates the
-  database); recording never changes stdout, the exit code or a retry. With
+  database); recording never changes stdout, the exit code or a retry. A record that cannot be
+  written in time waits in a file of its own (`history_spool.py`); a dropped one is counted by an
+  empty file. No process rewrites another's file, so there is no lock: keep it so. With
   `PROMPT_HISTORY=false` the trigger path never imports `history`, `history_spool` or
   `sqlite3`.
 

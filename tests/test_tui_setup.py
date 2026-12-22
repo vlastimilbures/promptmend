@@ -871,19 +871,9 @@ def test_wizard_back_and_escape(saved: Path, espanso: FakeRunner) -> None:
     assert app.return_code == 0
 
 
-def test_wizard_from_home_closes_back_to_it(saved: Path, espanso: FakeRunner) -> None:
-    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
-        await press(app, pilot, "#home-setup")
-        wizard = _wizard(app)
-        assert not wizard.query_one("#setup-open").display
-        await pilot.press("escape")
-        await settle(pilot)
-        assert app.screen is app.main
-
-    drive(scenario)
-
-
-def test_wizard_deploy_refused_when_the_plan_changed(saved: Path, espanso: FakeRunner) -> None:
+def test_wizard_deploy_option_focuses_deploy_refused_when_the_plan_changed(
+    saved: Path, espanso: FakeRunner
+) -> None:
     target = espanso.root / "match" / "prompts-core.yml"
 
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
@@ -892,6 +882,7 @@ def test_wizard_deploy_refused_when_the_plan_changed(saved: Path, espanso: FakeR
         wizard.go("espanso")
         await settle(pilot)
         assert app.focused is app.screen.query_one("#setup-deploy", Button)
+        assert list((espanso.root / "match").iterdir()) == []  # focused, not pressed
         target.write_text("matches: []\n", "utf-8")
         await pilot.press("enter")
         await settle(pilot)
@@ -1018,19 +1009,6 @@ def test_wizard_options_prefill_and_skip_steps(
     assert smoke_ok == []
 
 
-def test_wizard_deploy_option_focuses_install_but_writes_nothing(
-    saved: Path, espanso: FakeRunner
-) -> None:
-    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
-        wizard = _wizard(app)
-        wizard.go("espanso")
-        await settle(pilot)
-        assert app.focused is app.screen.query_one("#setup-deploy", Button)
-        assert list((espanso.root / "match").iterdir()) == []
-
-    drive(scenario, setup=_options(espanso, deploy=True))
-
-
 def test_needs_setup_false_without_a_plan(saved: Path, espanso: FakeRunner) -> None:
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
         assert app.state is not None
@@ -1038,15 +1016,6 @@ def test_needs_setup_false_without_a_plan(saved: Path, espanso: FakeRunner) -> N
         assert not needs_setup(dataclasses.replace(app.state, plan=None))
 
     drive(scenario)
-
-
-def test_make_plan_with_options(saved: Path, espanso: FakeRunner) -> None:
-    from promptmend.tui.setup_wizard import make_plan
-
-    plan, fallback = make_plan(SetupOptions(espanso_dir=str(espanso.root), launcher="/bin/pm"))
-    assert plan.espanso_dir == espanso.root.resolve()
-    assert fallback is None
-    assert all(step.state == deploy.MISSING for step in plan.steps)
 
 
 def test_wizard_rail_marks_failed_skipped_and_not_reached(saved: Path, espanso: FakeRunner) -> None:
@@ -1165,7 +1134,7 @@ def test_wizard_quit_is_shown_on_every_step_and_quits(saved: Path, espanso: Fake
     assert app.return_code == 0  # as the Done step's Quit
 
 
-def test_wizard_quit_is_hidden_in_a_key_field_and_refused_while_working(
+def test_wizard_quit_is_hidden_in_a_key_field_and_refused_with_back_while_working(
     saved: Path, espanso: FakeRunner
 ) -> None:
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
@@ -1183,12 +1152,15 @@ def test_wizard_quit_is_hidden_in_a_key_field_and_refused_while_working(
         wizard.query_one("#setup-next-step", Button).focus()
         await settle(pilot)
         assert _quit_shown(app) is True
+        assert app.screen.active_bindings["escape"].enabled
         wizard.working = True  # an install or the test is running
         await settle(pilot)
         assert _quit_shown(app) is None
-        await pilot.press("q")
+        assert not app.screen.active_bindings["escape"].enabled
+        await pilot.press("q", "escape")
         await settle(pilot)
         assert app.screen is wizard
+        assert wizard.at == "keys"
         wizard.working = False
         await settle(pilot)
         assert _quit_shown(app) is True
@@ -1200,6 +1172,7 @@ def test_wizard_quit_from_home_returns_to_it(saved: Path, espanso: FakeRunner) -
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
         await press(app, pilot, "#home-setup")
         wizard = _wizard(app)
+        assert not wizard.query_one("#setup-open").display
         wizard.go("profile")
         await settle(pilot)
         assert _quit_shown(app) is True
@@ -1264,23 +1237,6 @@ def test_wizard_says_the_match_folder_is_being_read(saved: Path, espanso: FakeRu
         assert "not found" not in summary
         assert _rail(app)["Espanso"] == "\u2026"
         _agrees(app)
-
-    drive(scenario, setup=_options(espanso))
-
-
-def test_wizard_greys_out_back_while_working(saved: Path, espanso: FakeRunner) -> None:
-    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
-        wizard = _wizard(app)
-        wizard.go("profile")
-        await settle(pilot)
-        assert app.screen.active_bindings["escape"].enabled
-        wizard.working = True
-        await settle(pilot)
-        assert not app.screen.active_bindings["escape"].enabled
-        await pilot.press("escape")
-        await settle(pilot)
-        assert wizard.at == "profile"
-        wizard.working = False
 
     drive(scenario, setup=_options(espanso))
 

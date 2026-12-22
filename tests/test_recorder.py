@@ -86,7 +86,7 @@ def test_history_rows_finds_a_spooled_record(
     assert _run(LOCAL) == "improved"
     path = history.history_path()
     assert path.is_file()
-    assert path.with_name(history_spool.SPOOL_NAME).is_file()
+    assert len(list(path.parent.glob(f"{history_spool.SPOOL_NAME}.*.json"))) == 1
     assert _only_op(history_rows)["outcome"] == "ok"
 
 

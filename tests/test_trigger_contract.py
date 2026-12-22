@@ -14,12 +14,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from conftest import _PRELOADING, _isolated_env, _loaded, _startup
+from conftest import _isolated_env, _loaded, _startup
 from typer.testing import CliRunner
 
 from promptmend import paths
 from promptmend.cli import app
-from promptmend.config import env_names
 from promptmend.config_files import SECRETS_FILE, SETTINGS_FILE
 from promptmend.providers.base import ProviderError
 from promptmend.providers.openai_compatible import OpenAICompatibleProvider
@@ -305,13 +304,7 @@ def trigger_run(
     (tmp / ".env").write_text("", encoding="utf-8")
     # Module-scoped, so conftest's per-test isolation has not run yet: drop every setting here,
     # and keep the run's config, data (the usage history) and home in this temp dir.
-    dropped = {*env_names(), *_PRELOADING}
-    env = {key: value for key, value in os.environ.items() if key not in dropped}
-    env["PROMPTMEND_ENV"] = str(tmp / ".env")
-    for name in ("XDG_CONFIG_HOME", "APPDATA", "XDG_DATA_HOME", "LOCALAPPDATA"):
-        env[name] = str(tmp / name.lower())
-    for name in ("HOME", "USERPROFILE"):
-        env[name] = str(tmp / "home")
+    env = _isolated_env(tmp)
     if not request.param:
         env["PROMPT_HISTORY"] = "false"
     # Built at runtime, so no key-shaped literal lands in the repo.
