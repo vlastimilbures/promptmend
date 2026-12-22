@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import typer
 
-from .. import config, config_store, paths, settings_service
+from .. import config, config_store, factory, paths, settings_service
 from ..config import ConfigLayers, env_names, secret_names
 from ..redaction import safe_repr
 from . import common
@@ -223,16 +223,18 @@ def secrets_set(
 @guard
 def secrets_status() -> None:
     """Whether each key is set and where it comes from; never the value."""
-    layers, _ = settings_service.load_layers()
+    layers, settings = settings_service.load_layers()
     width = max(len(n) for n in secret_names())
     for name in secret_names():
         entry = layers.entries[name]
         if not entry.value:
-            typer.echo(f"{name:<{width}}  not set")
+            state = factory.key_state(False, hidden=name in settings.hidden_keys)
+            typer.echo(f"{name:<{width}}  {state}")
             continue
         where = common.source_label(entry.source)
-        also = f" (also set in {', '.join(map(common.source_label, entry.shadows))})"
-        typer.echo(f"{name:<{width}}  set  from {where}{also if entry.shadows else ''}")
+        below = layers.keys_below(name)
+        also = f" (also set in {', '.join(map(common.source_label, below))})" if below else ""
+        typer.echo(f"{name:<{width}}  set  from {where}{also}")
     common.show_findings(layers)
 
 

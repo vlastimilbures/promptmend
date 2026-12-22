@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 from conftest import resolved_settings
-from test_redaction import MUST_DETECT, MUST_PASS
+from gate_corpus import MUST_DETECT, MUST_PASS
 
 from promptmend import doctor, redaction, settings_checks
 from promptmend.config import Settings
