@@ -1,6 +1,6 @@
 """Generate the Homebrew formula for the vlastimilbures/homebrew-tap repository (#95).
 
-    python3 scripts/brew_formula.py --sdist dist/promptmend-X.Y.Z.tar.gz \\
+    uv run python scripts/brew_formula.py --sdist dist/promptmend-X.Y.Z.tar.gz \\
         -o ../homebrew-tap/Formula/promptmend.rb
 
 Run it from a checkout of the release tag, so uv.lock and pyproject.toml are the released
@@ -14,7 +14,8 @@ are left out. A marker this script cannot evaluate stops it rather than guess. I
 which `brew install` prints at the end, name the next steps: start Espanso, then run
 `promptmend setup` (CAVEATS).
 
-Standard library only, and offline: it reads files and never downloads anything.
+`uv run` because it needs `packaging` from the dev group. The script itself is offline: it
+reads files and never downloads anything.
 """
 
 from __future__ import annotations
@@ -28,6 +29,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from packaging.markers import Marker
 
 PROJECT = "promptmend"
 FORMULA = "promptmend"  # the tap's Formula/<FORMULA>.rb; the class name follows from it
@@ -67,109 +70,25 @@ def normalize(name: str) -> str:
 
 # --- Markers -------------------------------------------------------------------------------
 
-_TOKEN = re.compile(
-    r"\s*(?:(?P<str>'[^']*'|\"[^\"]*\")|(?P<op>==|!=|<=|>=|<|>|\(|\))"
-    r"|(?P<word>[A-Za-z_][A-Za-z0-9_.]*))"
-)
-_VERSION_VARS = {"python_version", "python_full_version"}
-
-
-def _tokens(marker: str) -> list[str]:
-    tokens, pos = [], 0
-    while pos < len(marker.rstrip()):
-        match = _TOKEN.match(marker, pos)
-        if not match:
-            raise FormulaError(f"cannot read the marker {marker!r}")
-        tokens.append(match.group(match.lastgroup or "word"))
-        pos = match.end()
-    return tokens
-
-
-def _version(text: str) -> tuple[int, ...]:
-    if not re.fullmatch(r"\d+(\.\d+)*", text):
-        raise FormulaError(f"cannot compare the version {text!r}")
-    return tuple(int(part) for part in text.split("."))
-
-
-def _compare(left: str, op: str, right: str, versions: bool) -> bool:
-    if versions:
-        a, b = _version(left), _version(right)
-        width = max(len(a), len(b))
-        a, b = a + (0,) * (width - len(a)), b + (0,) * (width - len(b))
-        ordered = {"<": a < b, "<=": a <= b, ">": a > b, ">=": a >= b}
-        if op in ordered:
-            return ordered[op]
-        return (a == b) == (op == "==")
-    if op in ("==", "!="):
-        return (left == right) == (op == "==")
-    raise FormulaError(f"cannot compare {left!r} {op} {right!r}")
-
 
 def evaluate(marker: str, env: Mapping[str, str]) -> bool:
-    """A PEP 508 marker (`and`, `or`, parentheses, comparisons) for one environment. A
-    variable missing from ``env`` stops the script; `extra` is never set (no extras are
-    installed), so `extra == '...'` is false."""
-    tokens = _tokens(marker)
-    pos = 0
-
-    def take() -> str:
-        nonlocal pos
-        if pos >= len(tokens):
-            raise FormulaError(f"the marker {marker!r} ends too early")
-        pos += 1
-        return tokens[pos - 1]
-
-    def peek() -> str | None:
-        return tokens[pos] if pos < len(tokens) else None
-
-    def value(token: str) -> tuple[str, str | None]:
-        if token[0] in "'\"":
-            return token[1:-1], None
-        if token == "extra":  # noqa: S105 - a marker variable, not a password
-            return "", token
-        if token not in env:
+    """A PEP 508 marker for one environment. `extra` is empty (no extras are installed). A
+    variable missing from ``env`` stops the script: `Marker.evaluate` would take its value from
+    the machine that runs this."""
+    try:
+        parsed = Marker(marker)
+        # str() is the public view of a marker: without its quoted values, only the variables,
+        # the operators and the parentheses are left.
+        words = set(re.findall(r"[a-z_]+", re.sub(r"\"[^\"]*\"|'[^']*'", "", str(parsed))))
+        unset = words - {"and", "or", "not", "in", "extra"} - env.keys()
+        if unset:
+            names = ", ".join(sorted(unset))
             raise FormulaError(
-                f"the marker {marker!r} uses {token}, which this script does not set"
+                f"the marker {marker!r} uses {names}, which this script does not set"
             )
-        return env[token], token
-
-    def atom() -> bool:
-        if peek() == "(":
-            take()
-            result = disjunction()
-            if take() != ")":
-                raise FormulaError(f"unbalanced parentheses in {marker!r}")
-            return result
-        left, left_var = value(take())
-        op = take()
-        if op == "not" and peek() == "in":
-            op += " " + take()
-        right, right_var = value(take())
-        if "extra" in (left_var, right_var):
-            return False
-        if op in ("in", "not in"):
-            return (left in right) == (op == "in")
-        versions = bool({left_var, right_var} & _VERSION_VARS)
-        return _compare(left, op, right, versions)
-
-    def conjunction() -> bool:
-        result = atom()
-        while peek() == "and":
-            take()
-            result = atom() and result
-        return result
-
-    def disjunction() -> bool:
-        result = conjunction()
-        while peek() == "or":
-            take()
-            result = conjunction() or result
-        return result
-
-    result = disjunction()
-    if pos != len(tokens):
-        raise FormulaError(f"cannot read the marker {marker!r}")
-    return result
+        return parsed.evaluate(env)
+    except (ValueError, KeyError) as exc:  # the bases of every error packaging raises here
+        raise FormulaError(f"cannot evaluate the marker {marker!r}: {exc}") from exc
 
 
 def environments(python: str) -> dict[str, dict[str, str]]:

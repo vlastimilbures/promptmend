@@ -194,6 +194,7 @@ def test_no_platform_blocks_when_every_dependency_is_shared() -> None:
         ("sys_platform in 'darwin linux'", True),
         ("sys_platform not in 'win32 cygwin'", True),
         ("platform_python_implementation != 'PyPy'", True),
+        ("sys_platform != 'platform_machine'", True),  # a value, not a variable
     ],
 )
 def test_evaluate(marker: str, expected: bool) -> None:
@@ -203,13 +204,13 @@ def test_evaluate(marker: str, expected: bool) -> None:
 @pytest.mark.parametrize(
     "marker",
     [
-        "platform_machine == 'arm64'",  # not set: never guessed
+        # Not set by the script: never the value of the machine that runs it.
+        "platform_machine == 'arm64'",
+        "sys_platform == 'darwin' or '1' < implementation_version",
         "sys_platform == 'darwin' and",
         "(sys_platform == 'darwin'",
         "sys_platform == 'darwin' )",
         "sys_platform ~= 'x'",
-        "sys_platform < 'x'",
-        "python_version >= 'abc'",
     ],
 )
 def test_evaluate_refuses_what_it_cannot_read(marker: str) -> None:

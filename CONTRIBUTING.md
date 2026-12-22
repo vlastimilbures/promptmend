@@ -199,7 +199,7 @@ Releases are cut by `.github/workflows/release.yml`, never by hand-made tags.
      -p 'promptmend-X.Y.Z.tar.gz' -D /tmp/epr-X.Y.Z
    gh attestation verify /tmp/epr-X.Y.Z/promptmend-X.Y.Z.tar.gz \
      -R vlastimilbures/promptmend
-   python3 scripts/brew_formula.py --sdist /tmp/epr-X.Y.Z/promptmend-X.Y.Z.tar.gz \
+   uv run python scripts/brew_formula.py --sdist /tmp/epr-X.Y.Z/promptmend-X.Y.Z.tar.gz \
      -o ../homebrew-tap/Formula/promptmend.rb
    ```
 
