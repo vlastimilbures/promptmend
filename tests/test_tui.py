@@ -2500,6 +2500,28 @@ def test_settings_local_only_shows_in_the_diagnostics_routes(
     assert "PROMPT_LOCAL_ONLY = true" in (saved / "config.toml").read_text("utf-8")
 
 
+def test_a_blank_key_is_not_set_in_checks_and_settings(
+    saved: Path, espanso: FakeRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_store.save_secret("OPENROUTER_API_KEY", KEY)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "  ")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "  ")
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await open_tab(app, pilot, "diagnostics")
+        routes = table_rows(app, "diagnostics", "#routes")
+        assert routes["anthropic"][4] == "not set"
+        assert routes["openrouter"][4] == "empty in the environment, over the saved key"
+        await on_row(app, pilot, "OPENROUTER_API_KEY")
+        settings = settings_tab(app)
+        assert settings.rows["OPENROUTER_API_KEY"].value == "not set"
+        assert settings.rows["ANTHROPIC_API_KEY"].value == "not set"
+        help_line = str(settings.query_one("#settings-help", Static).render())
+        assert "over the saved key: unset OPENROUTER_API_KEY there" in help_line
+
+    drive(scenario)
+
+
 def test_settings_never_show_the_persona(
     saved: Path, espanso: FakeRunner, monkeypatch: pytest.MonkeyPatch
 ) -> None:
