@@ -512,6 +512,15 @@ All notable changes to this project are documented here. The format follows
 - `promptmend espanso deploy` no longer overwrites an edit you save to a match file while it
   asks (#479): it writes nothing, says the files changed and exits 1. Run it again to see the
   new plan. `setup --non-interactive --deploy` checks the same way, as the interface already did.
+- Interface: three dialog fixes (#483). In Settings, `u` on a key asks to delete that key; when
+  it was not saved, a dialog offered another saved key instead of saying so. The Set key
+  dialog names its key and no longer has a key picker. An editor that cannot start (not
+  found, or an open quote in `$VISUAL` or `$EDITOR`) is reported; the interface froze. A blank
+  variable counts as unset. A dialog's title shows a long path, or one with `[brackets]`,
+  whole.
+- Interface: in Settings, a key pressed right after an arrow (typed fast, or over a slow link)
+  acts on the highlighted row (#501). `u` and Space could act on the row just left, and `u`
+  resets a setting without asking. A `u` typed right after `/` no longer resets one either.
 
 ## 0.27.0 - 2026-11-17
 

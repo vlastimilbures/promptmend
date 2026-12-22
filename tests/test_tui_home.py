@@ -13,7 +13,7 @@ from rich.text import Text
 from test_tui import tab_changes as _tab_changes
 from test_tui_snapshots import fixed_state, quick_of
 from textual.pilot import Pilot
-from textual.widgets import Button, Input, OptionList, Select, TabbedContent, Tabs
+from textual.widgets import Button, Input, OptionList, TabbedContent, Tabs
 
 from promptmend import deploy, doctor, update_check
 from promptmend.config import ConfigLayers, Settings
@@ -700,7 +700,7 @@ def test_the_fix_button_opens_set_key_for_the_missing_key(how: str) -> None:
         assert changes == ["settings"]
         dialog = app.screen
         assert isinstance(dialog, FormModal)
-        assert dialog.query_one("#key-name", Select).value == "OPENROUTER_API_KEY"
+        assert dialog.dialog_title == "Save OPENROUTER_API_KEY in the secrets file"
         # The Set key dialog opens in its hidden value field (#392).
         assert app.focused is dialog.query_one("#key-value", Input)
         settings = app.main.query_one("#settings-pane")

@@ -26,19 +26,17 @@ def editor_command(
     windows: bool = os.name == "nt",
     which: Callable[[str], str | None] = shutil.which,
 ) -> list[str]:
-    """$VISUAL or $EDITOR, else Notepad on Windows and vi elsewhere, as an argv. On Windows the
-    quotes around a token are dropped (`"C:\\Program Files\\…\\ed.exe" -w`), and the program
-    is looked up on PATH, so `code` finds code.cmd (PATHEXT)."""
-    chosen = environ.get("VISUAL") or environ.get("EDITOR")
-    if not chosen:
-        argv = ["notepad"] if windows else ["vi"]
-    else:
-        argv = shlex.split(chosen, posix=not windows)
-        if windows:
-            argv = [
-                token[1:-1] if len(token) > 1 and token[0] == token[-1] == '"' else token
-                for token in argv
-            ]
+    """$VISUAL or $EDITOR, else (unset or blank) Notepad on Windows and vi elsewhere, as an
+    argv; ValueError for an open quote. On Windows the quotes around a token are dropped
+    (`"C:\\Program Files\\…\\ed.exe" -w`), and the program is looked up on PATH, so `code`
+    finds code.cmd (PATHEXT)."""
+    chosen = environ.get("VISUAL", "").strip() or environ.get("EDITOR", "").strip()
+    argv = shlex.split(chosen or ("notepad" if windows else "vi"), posix=not windows)
+    if windows:
+        argv = [
+            token[1:-1] if len(token) > 1 and token[0] == token[-1] == '"' else token
+            for token in argv
+        ]
     return [which(argv[0]) or argv[0], *argv[1:]]
 
 
@@ -138,14 +136,22 @@ class ProfilesPane(Pane):
                 error=True,
             )
             return
+        problem: Exception | None = None
         try:
             with self.app.suspend():
-                code = run_editor(path)
+                # Caught in here: Textual resumes the app only when the block ends normally.
+                try:
+                    code = run_editor(path)
+                except (OSError, ValueError) as exc:
+                    problem = exc
         except SuspendNotSupported:
             self.report("This terminal cannot hand over to an editor.", error=True)
             return
-        except OSError as exc:
-            self.report(f"error: could not start the editor ({exc})", error=True)
+        if problem is not None:
+            self.report(
+                f"error: could not start the editor; check $VISUAL and $EDITOR ({problem})",
+                error=True,
+            )
             return
         self.report(f"{path.name}: the editor exited with {code}", error=code != 0)
         self.manage.reload()

@@ -172,7 +172,7 @@ ModalScreen { align: center middle; }
     width: 100; max-width: 95%; height: auto; max-height: 90%;
     border: thick $primary; background: $surface; padding: 1 2;
 }
-.dialog-title { text-style: bold; margin-bottom: 1; }
+.dialog-title { width: 100%; text-style: bold; margin-bottom: 1; }
 .preview { height: auto; max-height: 18; border: round $panel-lighten-2; margin-bottom: 1; }
 .dialog Select, .dialog Input { margin-bottom: 1; }
 /* The setup wizard: the steps on the left, one step at a time on the right. */
