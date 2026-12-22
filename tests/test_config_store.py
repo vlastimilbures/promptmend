@@ -311,7 +311,7 @@ def test_trigger_path_does_not_import_writer(saved_mode: Path, tmp_path: Path) -
 
 def test_save_settings_round_trip(saved_mode: Path) -> None:
     snapshot = config_store.read_settings()
-    assert (snapshot.digest, snapshot.values) == (None, {})
+    assert (snapshot.data, snapshot.values) == (None, {})
 
     saved = config_store.save_settings(
         snapshot,
@@ -614,7 +614,7 @@ def _save_lands_after_the_read(monkeypatch: pytest.MonkeyPatch, name: str, value
     real_load = FileSecretStore._load
     landed: list[bool] = []
 
-    def load(self: FileSecretStore) -> tuple[dict[str, str], str | None]:
+    def load(self: FileSecretStore) -> tuple[dict[str, str], bytes | None]:
         read = real_load(self)
         if not landed:
             landed.append(True)

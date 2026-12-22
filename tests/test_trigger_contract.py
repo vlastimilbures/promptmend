@@ -17,8 +17,10 @@ import pytest
 from conftest import _PRELOADING, _isolated_env, _loaded, _startup
 from typer.testing import CliRunner
 
+from promptmend import paths
 from promptmend.cli import app
 from promptmend.config import env_names
+from promptmend.config_files import SECRETS_FILE, SETTINGS_FILE
 from promptmend.providers.base import ProviderError
 from promptmend.providers.openai_compatible import OpenAICompatibleProvider
 from promptmend.smoke import PLACEHOLDER_KEY, REPLY
@@ -584,6 +586,28 @@ def test_persona_startup_budget(tmp_path: Path, typer_extensions: set[str]) -> N
     assert stdout == PLACEHOLDER
     assert _loaded(data["added"], IMPROVE_FORBIDDEN) == []
     assert len(data["added"]) <= PERSONA_CEILING, f"persona added {len(data['added'])}"
+    assert set(_loaded(data["added"], WINDOWS_EXTENSIONS)) <= typer_extensions
+
+
+# The same with saved settings: config.toml holds the persona, secrets.toml the key, and reading
+# them loads no extension module either (#506: a digest of each file loaded _hashlib).
+@pytest.mark.parametrize(
+    ("script", "expected"),
+    [(_CLOUD_RUN, REPLY.encode()), (_PERSONA_RUN, b"I am a tester.")],
+    ids=["cloud", "persona"],
+)
+def test_saved_settings_startup_budget(
+    tmp_path: Path, typer_extensions: set[str], script: str, expected: bytes
+) -> None:
+    saved = {**NO_HISTORY, **CLOUD_KEY, "PROMPTMEND_ENV": ""}
+    key = saved.pop("OPENROUTER_API_KEY")
+    config_dir = paths.user_config_dir(_isolated_env(tmp_path))
+    config_dir.mkdir(parents=True)
+    (config_dir / SETTINGS_FILE).write_text('PROMPT_PERSONA = "I am a tester."\n', "utf-8")
+    (config_dir / SECRETS_FILE).write_text(f'OPENROUTER_API_KEY = "{key}"\n', "utf-8")
+    stdout, data = _startup(script, tmp_path, saved)
+    assert stdout == expected
+    assert _loaded(data["added"], IMPROVE_FORBIDDEN) == []
     assert set(_loaded(data["added"], WINDOWS_EXTENSIONS)) <= typer_extensions
 
 
