@@ -794,7 +794,7 @@ MUST_DETECT = [
                 (f"gl{kind}-" + _BODY[:20], "gitlab_token")
                 for kind in ("oas", "dt", "rt", "rtr", "cbt", "ptt", "ft", "agent")
             ),
-            ("xapp" + "-1-A0123-" + _BODY, "slack_token"),
+            ("xapp" + "-1-A0123ABCDEF-" + _BODY, "slack_token"),
             ("xoxe" + "-1-" + _BODY, "slack_token"),
             ("xwfp" + "-" + _BODY, "slack_token"),
             ("GOCSPX" + "-" + _BODY[:28], "service_token"),
@@ -847,6 +847,8 @@ MUST_DETECT = [
     pytest.param(f"run it with DB_PASS={_FAKE}", "secret_assignment", id="env-pass"),
     pytest.param(f"smtp_pass: {_FAKE}", "secret_assignment", id="yaml-pass"),
     pytest.param(f"PASS={_FAKE} ./deploy.sh", "secret_assignment", id="bare-pass"),
+    pytest.param(f"*Password:* {_FAKE}", "secret_assignment", id="slack-bold"),
+    pytest.param(f"set `DB_PASS`: {_FAKE}", "secret_assignment", id="backticks"),
 ]
 
 # Ordinary drafts the gate must let through.
@@ -929,12 +931,18 @@ MUST_PASS = [
     # Prefixes, placeholders and names close to the token formats above (#474).
     pytest.param("Which services use GOCSPX-, ya29., whsec_ and shpat_ prefixes?", id="prefixes"),
     pytest.param("Is ghs_<app id>_eyJ... the new GitHub token format?", id="ghs-placeholder"),
-    pytest.param("Deploy the xapp-frame-py-library pod", id="xapp-name"),
+    pytest.param("kubectl logs xapp-1-frontend-7d9f8b6c5-x2k9p", id="xapp-pod"),
     pytest.param("POST https://discord.com/api/webhooks/{id}/{token}", id="discord-placeholder"),
     pytest.param("pip install pypi-attestations pypi-simple==1.8.0", id="pypi-package"),
     pytest.param("Compare perplexity/pplx-70b-online with llama-3.3-70b", id="pplx-model"),
     pytest.param("--- PASS: TestLogin2 (0.00s)", id="test-result"),
-    pytest.param("let the first pass: iteration1 warm up", id="pass-prose"),
+    pytest.param("Why does PASS=$((PASS+1)) fail in sh?", id="pass-shell-counter"),
+    pytest.param(r"Explain PASS='\033[0;32mOK\033[0m'", id="pass-escape-code"),
+    pytest.param("Results: PASS=12,FAIL=3,SKIP=1", id="pass-count"),
+    pytest.param("Define TEST_PASS = 0x0001", id="pass-constant"),
+    pytest.param("Set proxy_pass = 'http://backend1:3000' here", id="proxy-pass"),
+    pytest.param("Epoch log: forward_pass: 12.53ms, num_pass=1432,num_fail=3", id="pass-metrics"),
+    pytest.param("FAIL_TO_PASS: tests/test_x1.py::test_a", id="fail-to-pass"),
     pytest.param("**Password:** at least 12 characters", id="md-password-rule"),
     pytest.param("Explain <password>changeme</password><port>5432</port>", id="xml-no-digit"),
     pytest.param("Explain <maxToken>16384000</maxToken>", id="xml-count"),

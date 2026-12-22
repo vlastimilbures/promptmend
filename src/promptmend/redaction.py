@@ -33,15 +33,22 @@ _KEY_WORDS = (
     r"[_-]?key(?:[_-]?base)?|client[_-]?secret|secret|api[_-]?key"
     r"|(?:auth|access|refresh)[_-]?token|token)"
 )
-# Plus DB_PASS, db_pass, PASS=. A bare "PASS:" is a test result ("--- PASS: TestLogin2").
-_PW_NAMES = rf"(?:{_PW_WORDS}|(?<=_)pass|(?-i:PASS)(?=\s{{0,32}}=))"
+# Plus DB_PASS, smtp_pass and the like: other names ending in _pass are counters or steps
+# (num_pass, forward_pass, proxy_pass). A bare PASS counts before "=" only ("--- PASS: TestLogin2"
+# is a test result), and not with a count, a shell expression or an escape code as its value.
+_PW_NAMES = (
+    rf"(?:{_PW_WORDS}"
+    r"|(?:db|sql|mysql|postgres|pg|redis|mongo|rabbitmq|smtp|e?mail|ftp|ssh|ldap|wp|admin|root|sudo"
+    r"|user|auth)_pass"
+    r"|(?<!_)(?-i:PASS)(?=\s{0,32}=\s{0,32}+[\"']?+(?!\d{1,5}\b|[$\\])))"
+)
 # name: value, name = "value", "name": "value", 'name' => 'value' (PHP), name := "value" (Go),
 # define('NAME', 'value'), environ["NAME"] = "value", {\"name\":\"value\"} (JSON in a string),
-# **name:** value and **name**: value (Markdown). A comma counts only after a quote.
+# **name:** value, *name*: value and `name`: value (Markdown). A comma counts only after a quote.
 _QUOTE = r"\\{0,3}[\"']"
-_BOLD = r"(?:\*\*|__)?"
+_MARKUP = r"(?:[*`]{1,2}|__)?"
 _ASSIGN = (
-    rf"(?:{_QUOTE}\]?\s{{0,32}}(?:=>|:=|[:=,])|\]?{_BOLD}\s{{0,32}}(?:=>|:=|[:=]){_BOLD})"
+    rf"(?:{_QUOTE}\]?\s{{0,32}}(?:=>|:=|[:=,])|\]?{_MARKUP}\s{{0,32}}(?:=>|:=|[:=]){_MARKUP})"
     rf"\s{{0,32}}(?:{_QUOTE})?"
 )
 # The value must contain a digit, so prose such as "token: explanation" does not trip it.
@@ -158,11 +165,11 @@ _RULES: tuple[_Rule, ...] = (
     _Rule(
         "huggingface_token", "an access token (Hugging Face)", re.compile(r"\bhf_[A-Za-z0-9]{34}")
     ),
-    # xapp-1-...: the digit tells an app token from a hyphenated name.
+    # xapp-1-A...: the upper-case app ID tells an app token from a pod name (xapp-1-frontend-...).
     _Rule(
         "slack_token",
         "an access token (Slack)",
-        re.compile(r"\bx(?:ox[abeprs]|wfp|app-\d)-[A-Za-z0-9-]{10}"),
+        re.compile(r"\b(?:x(?:ox[abeprs]|wfp)-[A-Za-z0-9-]{10}|xapp-\d-A[A-Z0-9]{6})"),
     ),
     _Rule(
         "google_api_key",

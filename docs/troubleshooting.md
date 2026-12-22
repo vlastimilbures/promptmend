@@ -262,7 +262,7 @@ others never leave this way (see [Overriding a block](privacy.md#overriding-a-bl
 | `pem_private_key` | a private key | A `-----BEGIN … PRIVATE KEY-----` line quoted in docs | Remove it, or use a local trigger |
 | `bearer_token` | a bearer token | `Bearer` followed by a long placeholder | Remove it, or use a local trigger |
 | `url_credentials` | a password in a URL | `scheme://user:placeholder@host` examples | Remove it, or use a local trigger |
-| `secret_assignment` | a password or secret assigned to a name | `token: abc12345`-style placeholders with a digit, and a name ending in `_pass` (`render_pass = renderer2`) | Remove it, or use a local trigger |
+| `secret_assignment` | a password or secret assigned to a name | `token: abc12345`-style placeholders with a digit | Remove it, or use a local trigger |
 | `password_value` | a password written out | "the password is …" followed by any word with a digit | Remove it, or use a local trigger |
 | `basic_auth` | a Basic auth password | `Basic` followed by base64 that decodes to `user:password` | Remove it, or use a local trigger |
 | `curl_user` | a password in a curl command | `curl -u user:placeholder` | Remove it, or use a local trigger |
