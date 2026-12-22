@@ -6,7 +6,7 @@ import dataclasses
 from pathlib import Path
 from typing import Any
 
-from promptmend import assets, deploy, settings_service, setup_guide
+from promptmend import assets, deploy, doctor, settings_service, setup_guide
 from promptmend.config import Settings
 
 
@@ -405,18 +405,49 @@ def test_deploy_summary_and_done_rows(tmp_path: Path) -> None:
     assert [(r.status, r.label, r.step) for r in rows[3:]] == [
         (setup_guide.FAILED, "OPENROUTER_API_KEY", "keys"),
         (setup_guide.FAILED, "Match files", "espanso"),
+        (setup_guide.UNKNOWN, "Espanso", "espanso"),
         (setup_guide.SKIPPED, "Test", "test"),  # not run: not a failure (#393)
     ]
-    assert rows[5].text == "not run"
+    assert rows[6].text == "not run"
     rows = setup_guide.done_rows(_settings(), "both", [], None, False)
     assert (rows[3].status, rows[3].text) == (
         setup_guide.FAILED,
         "Espanso's folder was not found",
     )
-    assert (rows[4].status, rows[4].mark) == (setup_guide.FAILED, "✗")
-    assert rows[4].text.startswith("failed")
-    passed = setup_guide.done_rows(_settings(), "both", [], None, True)[4]
+    assert (rows[5].status, rows[5].mark) == (setup_guide.FAILED, "✗")
+    assert rows[5].text.startswith("failed")
+    passed = setup_guide.done_rows(_settings(), "both", [], None, True)[5]
     assert (passed.ok, passed.mark, passed.text) == (True, "✓", "passed")
+
+
+def test_espanso_row_says_whether_the_triggers_can_run() -> None:
+    def row(answers: dict[str, str | deploy.CommandFailure]) -> tuple[str, str]:
+        check, _ = doctor.espanso_check(lambda argv: answers.get(" ".join(argv)), None)
+        found = setup_guide.espanso_row(check)
+        return found.status, found.text
+
+    path, status = "espanso path config", "espanso status"
+    assert row({path: "/e", status: "espanso is running"}) == (setup_guide.OK, "running")
+    assert row({path: "/e"}) == (setup_guide.FAILED, "not running: `espanso start`")
+    assert row({}) == (
+        setup_guide.FAILED,
+        "not found: install it from https://espanso.org/install/ and start it",
+    )
+    # Not asked, or asked with no answer: never called stopped.
+    found, text = row({path: deploy.CommandFailure(found=True, timed_out=True)})
+    assert found == setup_guide.UNKNOWN
+    assert "timed out" in text
+    broken = doctor.Check("espanso", doctor.FAIL, "check failed: OSError", {"config_dir": "/e"})
+    assert setup_guide.espanso_row(broken).status == setup_guide.UNKNOWN
+    assert setup_guide.espanso_row(None).status == setup_guide.UNKNOWN
+
+
+def test_key_line_says_where_to_get_an_openrouter_key_only_when_it_is_asked_for() -> None:
+    asked = setup_guide.KeyRow("OPENROUTER_API_KEY", False, None, ("-i-",), True)
+    line = setup_guide.key_line(asked)
+    assert line.endswith("Get one at https://openrouter.ai/keys (the account needs credits)")
+    for change in ({"set": True}, {"needed": False}, {"name": "OPENAI_API_KEY"}):
+        assert "openrouter.ai" not in setup_guide.key_line(dataclasses.replace(asked, **change))
 
 
 def test_done_rows_check_the_answer_against_local_only() -> None:
@@ -525,18 +556,20 @@ def test_rail_on_done_says_what_the_checklist_says(tmp_path: Path) -> None:
         ([present], plan, False),  # match files not deployed, test failed
         ([present], installed, True),  # everything done, test passed
     ]
+    running = doctor.Check("espanso", doctor.OK, "", {"query_failed": False, "running": True})
     for keys, shown, test in cases:
-        rows = setup_guide.done_rows(_settings(), "cloud", keys, shown, test)
+        rows = setup_guide.done_rows(_settings(), "cloud", keys, shown, test, espanso=running)
         marks = dict(setup_guide.rail("done", order, rows))
         for row in rows:
-            assert marks[row.step] == row.mark, (row, marks)
+            assert marks[row.step] == setup_guide.MARKS[setup_guide.step_status(row.step, rows)]
         assert marks["done"] == "▶"
-    done = setup_guide.done_rows(_settings(), "cloud", [present], installed, True)
+    done = setup_guide.done_rows(_settings(), "cloud", [present], installed, True, espanso=running)
     assert {mark for _, mark in setup_guide.rail("done", order, done)} == {"✓", "▶"}
     rows = setup_guide.done_rows(_settings(), "cloud", [missing], None, None)
     assert [(r.label, r.mark) for r in rows[3:]] == [
         ("OPENROUTER_API_KEY", "✗"),
         ("Match files", "✗"),
+        ("Espanso", "\u2026"),
         ("Test", "\u2013"),
     ]
 

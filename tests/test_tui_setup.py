@@ -8,7 +8,8 @@ import os
 from pathlib import Path
 
 import pytest
-from test_tui import KEY, FakeRunner, drive, press, settle
+from test_tui import KEY, BlockedLoad, FakeRunner, drive, press, settle, until
+from textual import events
 from textual.containers import VerticalScroll
 from textual.pilot import Pilot
 from textual.widgets import Button, Input, OptionList, Static
@@ -110,7 +111,8 @@ def _rail(app: ManageApp) -> dict[str, str]:
 
 def _agrees(app: ManageApp) -> list[setup_guide.DoneRow]:
     """On Done, the rail says what the checklist says (#393): each row is listed with its
-    mark, and its step carries that mark on the rail (the worst of them for the keys)."""
+    mark, and its step carries that mark on the rail (the worst of them for the keys and
+    Espanso)."""
     wizard = _wizard(app)
     assert wizard.at == "done"
     rows = wizard._rows()
@@ -123,7 +125,7 @@ def _agrees(app: ManageApp) -> list[setup_guide.DoneRow]:
         assert line.startswith(f"{row.mark} {row.label}: "), (row, line)
         name = setup_guide.STEPS[row.step]
         assert rail[name] == setup_guide.MARKS[setup_guide.step_status(row.step, rows)]
-        if row.step != "keys":
+        if row.step not in ("keys", "espanso"):
             assert rail[name] == row.mark, (row, rail)
     return rows
 
@@ -1088,6 +1090,7 @@ def test_wizard_rail_marks_failed_skipped_and_not_reached(saved: Path, espanso: 
             ("Output", "✓"),
             ("OPENROUTER_API_KEY", "✗"),
             ("Match files", "✗"),
+            ("Espanso", "✓"),
             ("Test", "\u2013"),
         ]
 
@@ -1160,7 +1163,8 @@ def test_wizard_quit_is_shown_on_every_step_and_quits(saved: Path, espanso: Fake
         for step in wizard.order:
             wizard.go(step)
             await settle(pilot)
-            assert _quit_shown(app) is True, step
+            # The keys step opens in its key field, which takes the letter.
+            assert _quit_shown(app) is (step != "keys"), step
         wizard.go("output")
         await settle(pilot)
         await pilot.press("q")
@@ -1178,8 +1182,6 @@ def test_wizard_quit_is_hidden_in_a_key_field_and_refused_while_working(
         wizard.go("keys")
         await settle(pilot)
         field = wizard.query_one("#setup-key-OPENROUTER_API_KEY", Input)
-        field.focus()
-        await settle(pilot)
         # The field takes the letter, so the footer does not offer it.
         assert _quit_shown(app) is False
         await pilot.press("q")
@@ -1288,5 +1290,160 @@ def test_wizard_greys_out_back_while_working(saved: Path, espanso: FakeRunner) -
         await settle(pilot)
         assert wizard.at == "profile"
         wizard.working = False
+
+    drive(scenario, setup=_options(espanso))
+
+
+# The API keys step by keys alone (#482): it opens in the field of the key the answer needs,
+# where a paste lands and Enter goes on, saving it.
+def test_wizard_keys_step_takes_a_pasted_key_and_enter(saved: Path, espanso: FakeRunner) -> None:
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        wizard = _wizard(app)
+        await pilot.press("enter")
+        await settle(pilot)
+        await pilot.press("enter")  # cloud, the first choice
+        await settle(pilot)
+        assert wizard.at == "keys"
+        field = wizard.query_one("#setup-key-OPENROUTER_API_KEY", Input)
+        assert app.focused is field
+        assert "https://openrouter.ai/keys" in _text(app, "#setup-line-OPENROUTER_API_KEY")
+        field.post_message(events.Paste(KEY))
+        await settle(pilot)
+        assert field.value == KEY
+        assert KEY not in app.export_screenshot()
+        await pilot.press("enter")
+        await settle(pilot)
+        assert wizard.at == "profile"
+        # Set now: Back opens the step on Next.
+        await pilot.press("escape")
+        await settle(pilot)
+        assert wizard.at == "keys"
+        assert app.focused is wizard.query_one("#setup-next-step")
+        assert "openrouter.ai" not in _text(app, "#setup-line-OPENROUTER_API_KEY")
+
+    app = drive(scenario, setup=_options(espanso), size=(80, 24))
+    assert settings_service.load_layers()[0].entries["OPENROUTER_API_KEY"].value == KEY
+    assert not any(KEY in entry.command or KEY in entry.message for entry in app.session)
+
+
+@pytest.mark.parametrize(("answer", "opens_on"), [("cloud", "field"), ("local", "next")])
+def test_wizard_keys_step_never_needs_a_key_to_go_on(
+    saved: Path, espanso: FakeRunner, answer: str, opens_on: str
+) -> None:
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        wizard = _wizard(app)
+        for _ in range(2):
+            await pilot.press("enter")
+            await settle(pilot)
+        assert wizard.at == "keys"
+        name = "setup-key-OPENROUTER_API_KEY" if opens_on == "field" else "setup-next-step"
+        assert app.focused is not None
+        assert app.focused.id == name
+        await pilot.press("enter")
+        await settle(pilot)
+        assert wizard.at == "profile"
+
+    drive(scenario, setup=_options(espanso, use=answer))
+
+
+def test_wizard_keys_step_shows_where_to_get_a_key_above_the_field(
+    saved: Path, espanso: FakeRunner
+) -> None:
+    """On the smallest common terminal: focusing the field never scrolls its line away."""
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        wizard = _wizard(app)
+        wizard.go("keys")
+        await settle(pilot)
+        await pilot.wait_for_animation()
+        step = wizard.query_one("#setup-keys").region
+        for selector in ("#setup-line-OPENROUTER_API_KEY", "#setup-key-OPENROUTER_API_KEY"):
+            assert step.contains_region(wizard.query_one(selector).region), selector
+
+    drive(scenario, setup=_options(espanso), size=(80, 24))
+
+
+def test_wizard_keys_step_opens_on_next_in_legacy_mode(espanso: FakeRunner) -> None:
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        for _ in range(2):
+            await pilot.press("enter")
+            await settle(pilot)
+        assert _wizard(app).at == "keys"
+        assert app.focused is app.screen.query_one("#setup-next-step")
+
+    drive(scenario, setup=_options(espanso))
+
+
+def test_wizard_done_names_a_stopped_espanso(saved: Path, espanso: FakeRunner) -> None:
+    """Deployed files are not enough: Done says no trigger runs yet (#482), and entering the
+    Espanso step again notices that it was started."""
+    del espanso.answers["espanso status"]
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        wizard = _wizard(app)
+        wizard.go("espanso")
+        await settle(pilot)
+        await press(app, pilot, "#setup-deploy")
+        wizard.go("done")
+        await settle(pilot)
+        summary = _text(app, "#setup-summary")
+        assert "✓ Match files: deployed" in summary
+        assert "✗ Espanso: not running: `espanso start`" in summary
+        assert _text(app, "#setup-next").startswith("Get Espanso running first")
+        _agrees(app)
+        assert _rail(app)["Espanso"] == "✗"
+        espanso.answers["espanso status"] = "espanso is running"
+        wizard.go("output")
+        await settle(pilot)
+        await pilot.press("enter")
+        await settle(pilot)
+        assert wizard.at == "espanso"
+        wizard.go("done")
+        await settle(pilot)
+        assert "✓ Espanso: running" in _text(app, "#setup-summary")
+        assert _text(app, "#setup-next").startswith("Try it")
+        assert _rail(app)["Espanso"] == "✓"
+
+    drive(scenario, setup=_options(espanso))
+
+
+def test_wizard_espanso_step_reads_again_once(
+    saved: Path, espanso: FakeRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Entering the step finds an Espanso installed since; while that read runs, entering it
+    again starts no other."""
+    from promptmend import setup_flow
+
+    read_plan, blocked, installed = setup_flow.read_plan, BlockedLoad(), False
+
+    def read(espanso_dir: str | None, launcher: str | None) -> tuple[deploy.Plan, str | None]:
+        if not installed:
+            raise deploy.DeployError("no folder")
+        return read_plan(espanso_dir, launcher)
+
+    monkeypatch.setattr(setup_flow, "read_plan", read)
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        nonlocal installed
+        wizard = _wizard(app)
+        assert "https://espanso.org/install/" in _text(app, "#setup-files")
+        installed = True
+        app.loader = blocked
+        wizard.go("output")
+        await pilot.pause()
+        for _ in range(3):
+            await pilot.press("enter")
+            await until(pilot, lambda: wizard.at == "espanso")
+            await pilot.press("escape")
+            await until(pilot, lambda: wizard.at == "output")
+            await until(pilot, lambda: isinstance(app.focused, OptionList))
+        await pilot.press("enter")
+        await until(pilot, lambda: blocked.calls > 0)
+        assert wizard.at == "espanso"  # never held up by the read
+        blocked.release.set()
+        await settle(pilot)
+        assert blocked.calls == 1
+        assert "not deployed yet" in _text(app, "#setup-files")
+        assert not wizard.query_one("#setup-deploy").disabled
 
     drive(scenario, setup=_options(espanso))

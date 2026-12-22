@@ -49,6 +49,11 @@ All notable changes to this project are documented here. The format follows
   removed, the deploy record is not changed and Espanso is not restarted.
 
 ### Changed
+- Setup on a first run (#482): the API keys step opens in the field of the key you need, where
+  a paste lands and Enter goes on, and says where to get an OpenRouter key. The Espanso step
+  links Espanso's install page and reads the folder again each time you open it. Done has an
+  Espanso row and says when no trigger can run yet because Espanso is missing or not running;
+  `setup --non-interactive` lists that as left to do (exit codes unchanged).
 - Four settings have consistent names (#403): `OPENROUTER_PROVIDER` is now `OPENROUTER_ENDPOINT`,
   `OPENROUTER_PRO_PROVIDER` is `OPENROUTER_PRO_ENDPOINT`, `ANTHROPIC_EFFORT` is
   `ANTHROPIC_REASONING_EFFORT` and `ALLOW_CLOUD_OVERRIDE` is `PROMPT_GATE_OVERRIDE`; values,

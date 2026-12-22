@@ -12,7 +12,7 @@ from dataclasses import replace
 
 import typer
 
-from .. import assets, deploy, paths, settings_service, setup_flow, setup_guide, smoke
+from .. import assets, deploy, doctor, paths, settings_service, setup_flow, setup_guide, smoke
 from ..factory import PROVIDER_NAMES
 from ..parsers import OUTPUTS
 from ..redaction import safe_repr
@@ -392,6 +392,12 @@ def setup(
             launcher=launcher,
             no_restart=no_restart,
         )
+        espanso = setup_guide.espanso_row(doctor.espanso_check(deploy.run_command, None)[0])
+        line = f"{espanso.label}: {espanso.text}"
+        if espanso.status == setup_guide.FAILED:
+            steps.later(line)
+        else:
+            typer.echo(f"  {line}")
 
     steps.heading("Smoke test (a stub on 127.0.0.1; no provider is called)")
     if smoke_test:

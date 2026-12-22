@@ -72,8 +72,9 @@ def fake_run(monkeypatch: pytest.MonkeyPatch) -> FakeRunner:
 
 
 def _changes(calls: list[list[str]]) -> list[list[str]]:
-    """The commands that change something: the launcher lookup reads `uv tool dir` too."""
-    return [call for call in calls if call != ["uv", "tool", "dir"]]
+    """The commands that change something: the launcher lookup and the Espanso check only read."""
+    reads = ("uv tool dir", "espanso path config", "espanso status")
+    return [call for call in calls if " ".join(call) not in reads]
 
 
 @pytest.fixture
@@ -1828,6 +1829,34 @@ def test_setup_deploy_applies(
     assert note.startswith("--provider is deprecated and 0.30.0 removes it")
     assert "no trigger reads it" in note
     assert "--use cloud|local|both" in note
+
+
+@pytest.mark.parametrize(
+    ("answers", "line"),
+    [
+        ({"espanso path config": "/e"}, "to do: Espanso: not running: `espanso start`"),
+        ({}, "to do: Espanso: not found: install it from https://espanso.org/install/"),
+        ({"espanso path config": "/e", "espanso status": "espanso is running"}, None),
+    ],
+)
+def test_setup_names_an_espanso_that_does_not_run(
+    saved: Path,
+    espanso: Path,
+    fake_run: FakeRunner,
+    answers: dict[str, str],
+    line: str | None,
+) -> None:
+    """With the match files deployed, setup is not finished while no trigger can run (#482)."""
+    fake_run.answers |= answers
+    args = ("--non-interactive", "--use", "local", "--deploy", "--no-smoke-test")
+    result = _setup(espanso, *args)
+    assert result.exit_code == 0, result.output
+    if line is None:
+        assert "  Espanso: running\n" in result.stdout
+        assert "Setup finished. Try it:" in result.stdout
+    else:
+        assert line in result.stdout
+        assert "Setup finished with 1 thing(s) still to do" in result.stdout
 
 
 def test_setup_help_marks_provider_deprecated_and_names_use() -> None:

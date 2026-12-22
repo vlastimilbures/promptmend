@@ -582,7 +582,7 @@ def test_espanso_check_failure_keeps_the_folder(
     def broken(*_: object) -> None:
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(doctor, "_espanso_check", broken)
+    monkeypatch.setattr(doctor, "espanso_check", broken)
     report = doctor.run(clipboard=False, espanso_dir=tmp_path, runner=lambda argv: None)
     check = next(c for c in report.checks if c.id == "espanso")
     assert (check.status, check.data["config_dir"]) == ("fail", str(tmp_path))
@@ -862,13 +862,13 @@ def test_cli_path_names_the_windows_exe(tmp_path: Path, monkeypatch: pytest.Monk
 
 
 def test_espanso_not_found_and_not_running(tmp_path: Path) -> None:
-    check, target = doctor._espanso_check(_runner(), None)
+    check, target = doctor.espanso_check(_runner(), None)
     assert (check.status, check.data["found"], check.data["running"]) == ("warn", False, None)
     assert target == deploy.default_espanso_dir()
-    check, _ = doctor._espanso_check(_runner({"espanso path config": str(tmp_path)}), None)
+    check, _ = doctor.espanso_check(_runner({"espanso path config": str(tmp_path)}), None)
     assert (check.status, check.data["running"]) == ("warn", False)
     answers = {"espanso path config": str(tmp_path), "espanso status": "espanso is not running"}
-    assert doctor._espanso_check(_runner(answers), None)[0].data["running"] is False
+    assert doctor.espanso_check(_runner(answers), None)[0].data["running"] is False
 
 
 @pytest.fixture

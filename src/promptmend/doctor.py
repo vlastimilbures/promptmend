@@ -720,7 +720,8 @@ def _gate_packs_check(settings: config.Settings) -> Check:
     return Check("gate_packs", OK, "every gate pack is on", data)
 
 
-def _espanso_check(runner: deploy.Runner, espanso_dir: Path | None) -> tuple[Check, Path]:
+def espanso_check(runner: deploy.Runner, espanso_dir: Path | None) -> tuple[Check, Path]:
+    """The `espanso` check (found and running) and the config folder it goes by."""
     answer = runner(deploy.PATH_CONFIG)
     out, why = deploy.output(answer), deploy.failure(answer)
     located = Path(out.strip()) if out and out.strip() else None
@@ -1153,7 +1154,7 @@ def _run(
     ]
     started = time.perf_counter()
     try:
-        espanso, target = _espanso_check(run_command, espanso_dir)
+        espanso, target = espanso_check(run_command, espanso_dir)
     except Exception as exc:
         target = espanso_dir or deploy.default_espanso_dir()
         # The folder the deployed triggers are read from, which the interface reads too.

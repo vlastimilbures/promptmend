@@ -12,6 +12,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import assets, deploy, factory, settings_checks
 from .config import ConfigLayers, Settings, secret_names
@@ -19,6 +20,9 @@ from .prompt_builder import ADDED, PROFILES, UserProfile
 from .providers.base import is_loopback
 from .providers.registry import PROVIDERS
 from .settings_service import history_off
+
+if TYPE_CHECKING:
+    from .doctor import Check
 
 # Step id -> the name in the left rail, in order.
 STEPS = {
@@ -198,6 +202,10 @@ ESPANSO_INTRO = (
     "folder. A file you edited is kept as it is."
 )
 
+ESPANSO_URL = "https://espanso.org/install/"
+# Before Done's next step while Espanso is missing or stopped.
+ESPANSO_FIRST = "Get Espanso running first: until then no trigger does anything."
+
 # The test step and the next step when the answer is local but no trigger stays local.
 NO_LOCAL_TRIGGER = "no trigger stays on this computer with your settings"
 
@@ -233,8 +241,9 @@ class KeyRow:
 # and the rail (rail()), so the two never disagree (#393): ok, skipped or not run (a step
 # `setup --no-deploy`/`--no-smoke-test` leaves out, a test not run), or failed (what leaves a
 # trigger not working: an answer PROMPT_LOCAL_ONLY contradicts, a needed key not set, the
-# match files not found or not deployed, a test that failed). A fact not known yet (the
-# match folder still being read, or no State at all) is UNKNOWN: neither ✓ nor ✗.
+# match files not found or not deployed, Espanso missing or stopped, a test that failed). A
+# fact not known yet (the match folder still being read, or no State at all) is UNKNOWN:
+# neither ✓ nor ✗.
 OK, SKIPPED, FAILED, UNKNOWN = "ok", "skipped", "failed", "unknown"
 MARKS = {OK: "✓", SKIPPED: "\u2013", FAILED: "✗", UNKNOWN: "\u2026"}
 CURRENT = "▶"
@@ -243,8 +252,8 @@ CURRENT = "▶"
 @dataclass(frozen=True)
 class DoneRow:
     """One line of the Done checklist. ``step`` is the step it belongs to: the Triggers row
-    to "use", each needed key's to "keys", Profile and Output to theirs, Match files to
-    "espanso" and Test to "test"; Welcome and Done have none."""
+    to "use", each needed key's to "keys", Profile and Output to theirs, Match files and
+    Espanso to "espanso" and Test to "test"; Welcome and Done have none."""
 
     status: str
     label: str
@@ -571,7 +580,10 @@ def key_line(row: KeyRow) -> str:
         use = "needed by a bare `promptmend improve` (your provider)"
     else:
         use = "not needed by any active trigger"
-    return f"{row.name}: {status}; {use}"
+    line = f"{row.name}: {status}; {use}"
+    if row.name == "OPENROUTER_API_KEY" and row.needed and not row.set:
+        line += ". Get one at https://openrouter.ai/keys (the account needs credits)"
+    return line
 
 
 def use_problem(
@@ -688,6 +700,7 @@ def done_rows(
     saved: Settings | None = None,
     overrides: Mapping[str, str] | None = None,
     reading: bool = False,
+    espanso: Check | None = None,
 ) -> list[DoneRow]:
     """What is set and what is left; ``use`` is the Cloud or local step's answer and
     ``legacy`` the .env PROMPTMEND_ENV names, where a missing setting or key then goes. A step
@@ -698,7 +711,8 @@ def done_rows(
     profile_setting()) and output shown are ``saved`` (setup_flow.saved_settings()),
     with ``overrides`` naming an environment variable that changes them. Each row names its
     step (DoneRow), so the rail's marks come from these rows (rail()). ``reading``: the match
-    folder is still being read (no ``plan`` yet, and no error), so Match files is UNKNOWN."""
+    folder is still being read (no ``plan`` yet, and no error), so Match files is UNKNOWN.
+    ``espanso`` is doctor's check of that name (espanso_row())."""
     shown = saved or settings
     over = overrides or {}
     name = profile_setting(use)
@@ -721,6 +735,8 @@ def done_rows(
             )
             rows.append(DoneRow(FAILED, key.name, f"not set: {fix}", "keys"))
     rows.append(_match_row(plan, skipped, reading))
+    if "espanso" not in skipped:
+        rows.append(espanso_row(espanso))
     if "test" in skipped:
         rows.append(DoneRow(SKIPPED, "Test", "skipped (--no-smoke-test)", "test"))
     elif test is None:
@@ -751,6 +767,24 @@ def _match_row(plan: deploy.Plan | None, skipped: Sequence[str], reading: bool) 
     if plan.conflicts:
         text += f"; {len(plan.conflicts)} file(s) you changed were kept"
     return DoneRow(OK, label, text, "espanso")
+
+
+def espanso_row(check: Check | None) -> DoneRow:
+    """Whether Espanso runs, from doctor's `espanso` check (``setup --non-interactive`` prints
+    it too): UNKNOWN before that check is made, or when Espanso could not be asked."""
+
+    def row(status: str, text: str) -> DoneRow:
+        return DoneRow(status, "Espanso", text, "espanso")
+
+    if check is None:
+        return row(UNKNOWN, "not checked yet")
+    if check.data.get("found") is False:
+        return row(FAILED, f"not found: install it from {ESPANSO_URL} and start it")
+    if check.data.get("query_failed", True):  # no such key when the check itself failed
+        return row(UNKNOWN, check.message)
+    if check.data["running"]:
+        return row(OK, "running")
+    return row(FAILED, "not running: `espanso start`")
 
 
 def step_status(step: str, rows: Sequence[DoneRow]) -> str:
