@@ -148,10 +148,14 @@ No code path builds a provider that can reach another machine without the gate.
   escaped inside a string), Markdown `**Password:** …`, XML `<password>…</password>`, camelCase
   `clientSecret`/`dbPassword`, `PGPASSWORD`, `SECRET_KEY`, `PRIVATE_KEY`, `_authToken`, PHP
   `=>` and Go `:=` (the value must contain a digit), and passwords in prose (`the password is
-  …`, `mật khẩu là …`).
+  …`, `mật khẩu là …`). An assigned value that is only a placeholder (`${DB_PASSWORD_1}`,
+  `$DB_PASS_1`, `<your-key-1>`) or starts as code does (`hash_password(…`, `tokens[…`) passes,
+  so a real password of exactly that shape passes too.
 - A draft that is a single password- or token-like word, such as a vault password left on the
   clipboard.
-- An email address next to a password (`jane@example.com:…`, `login jane@… / …`).
+- An email address next to a password (`jane@example.com:…`, `login jane@… / …`). Version pins
+  (`react@18.2.0`) and git or scp addresses (`git@github.com:acme/app2.git`) are not taken for
+  email addresses, nor a path after `host:` or the next address of a list for a password.
 - Confidentiality labels written as labels: upper case (`CONFIDENTIAL`, `RESTRICTED`), alone
   on a line or opening one (`# Confidential`, `**Confidential**:`, `Restricted - …`), in
   brackets (`[restricted]`), a classification field (`Classification: Restricted`),

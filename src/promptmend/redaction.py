@@ -63,6 +63,38 @@ _ELEMENT_END = r"(?:</|[^\s<])"
 # A password in prose is not a description of one ("is base64-encoded", "is 6-digit").
 _NOT_A_DESCRIPTION = r"(?![^\s\"']{0,64}-[a-z]{3,20}\b)"
 
+# The end of a value that is read whole: closing punctuation, then a space, a quote or the end of
+# the text, or a closing XML tag.
+_VALUE_END = r"(?:</|[\\.,:;?)\]}>`|]{0,3}(?![^\s\"']))"
+# ${NAME}, $NAME and <your-key-1>. ${NAME:-default} may hold a real default, and <...> counts only
+# with words and short numbers in it, not with a pasted key.
+_PLACEHOLDER = (
+    r"(?:\$\{[A-Za-z_]\w{0,64}\}|(?-i:\$[A-Z_][A-Z0-9_]{0,64})"
+    r"|<[A-Za-z]{0,20}\d{0,3}(?:[_-][A-Za-z]{0,20}\d{0,3}){0,8}>)"
+)
+# A value that is wholly a placeholder, or that starts as code does: hash_password(pw1),
+# tokens[0]. Code only without a quote or an XML tag before it: "Winter2026(x" is a string. The
+# [=>] is the rest of a ":=" or "=>" that _ASSIGN read as one character.
+_NOT_A_REFERENCE = rf"(?![=>]?(?:{_PLACEHOLDER}{_VALUE_END}|(?<![\"'>])[A-Za-z_]\w{{0,64}}[(\[]))"
+
+# user@host, where the host ends in an alphabetic label (react@18.2.0 is a version) or is an IPv4
+# address. The host is atomic, so what follows it is checked after the whole host.
+_ADDRESS = (
+    r"\b[\w.+-]{1,64}@(?>(?:[\w-]{1,63}\.){1,10}"
+    # A TLD: letters, punycode, or a script whose vowel signs are not \w.
+    r"(?:[^\W\d_]{2,63}|xn--[\w-]{2,59}|[^\W\d_A-Za-z])(?![^\W_])"
+    r"|\d{1,3}(?:\.\d{1,3}){3}(?![\w-]|\.\d))"
+)
+# The path of a git or scp address (git@github.com:acme/app2.git, deploy@example.com:/srv/app2).
+# A relative path in mixed case needs ".git": half of all base64 passwords contain a "/".
+_REMOTE_PATH = (
+    r":(?:(?:~|\.{1,2})?/[\w./-]{0,256}|[a-z0-9._-]{1,100}/[a-z0-9./_-]{0,256}"
+    rf"|[\w.-]{{1,100}}(?:/[\w.-]{{1,100}}){{0,8}}\.git){_VALUE_END}"
+)
+# The next address of a list. Not right after ":", where it is the password and host of a URL
+# (https://jane@example.com:password@host.com).
+_NEXT_ADDRESS = rf"(?<!:)[^\w\s]{{0,2}}{_ADDRESS}(?:[,;:|/]|{_VALUE_END})"
+
 # A confidentiality label as a line holds it: "Confidential", "Highly confidential",
 # "Internal use only"; in the vn pack, Vietnamese "Mật" (secret), "Nội bộ" (internal).
 _LABEL_PREFIX = r"(?:(?:strictly|highly|company|proprietary and)\s)?"
@@ -136,7 +168,7 @@ _RULES: tuple[_Rule, ...] = (
         ),
         VN,
     ),
-    _Rule("email", "an email address", re.compile(r"\b[\w.+-]{1,64}@[\w-]{1,63}\.[\w.-]{1,253}\b")),
+    _Rule("email", "an email address", re.compile(rf"{_ADDRESS}(?!{_REMOTE_PATH})")),
     # Vendor keys contain '-'/'_' after a short prefix (sk-or-v1-, sk-ant-api03-, sk-proj-),
     # so the key bodies allow both.
     _Rule("openrouter_key", "an API key (OpenRouter)", re.compile(r"\bsk-or-v1-[0-9a-f]{32}")),
@@ -241,10 +273,11 @@ _RULES: tuple[_Rule, ...] = (
         "a password or secret assigned to a name",
         re.compile(
             _NAME_START
-            + rf"(?:{_PW_NAMES}(?:{_ASSIGN}{_NOT_A_DESCRIPTION}{_WITH_DIGIT}[^\s\"']{{6}}"
-            + rf"|>{_ELEMENT_DIGIT}[^\s<]{{6,256}}+{_ELEMENT_END})"
-            + rf"|{_KEY_WORDS}(?:{_ASSIGN}{_WITH_DIGIT}{_WITH_LETTER}[^\s\"']{{8}}"
-            + rf"|>{_ELEMENT_DIGIT}{_ELEMENT_LETTER}[^\s<]{{8,256}}+{_ELEMENT_END}))",
+            + rf"(?:{_PW_NAMES}(?:{_ASSIGN}{_NOT_A_REFERENCE}{_NOT_A_DESCRIPTION}{_WITH_DIGIT}"
+            + rf"[^\s\"']{{6}}|>{_NOT_A_REFERENCE}{_ELEMENT_DIGIT}[^\s<]{{6,256}}+{_ELEMENT_END})"
+            + rf"|{_KEY_WORDS}(?:{_ASSIGN}{_NOT_A_REFERENCE}{_WITH_DIGIT}{_WITH_LETTER}"
+            + rf"[^\s\"']{{8}}|>{_NOT_A_REFERENCE}{_ELEMENT_DIGIT}{_ELEMENT_LETTER}[^\s<]{{8,256}}+"
+            + rf"{_ELEMENT_END}))",
             re.IGNORECASE,
         ),
     ),
@@ -337,8 +370,8 @@ _RULES: tuple[_Rule, ...] = (
         "credential_pair",
         "an email address with a password",
         re.compile(
-            r"\b[\w.+-]{1,64}@[\w-]{1,63}\.[\w.-]{1,253}(?:\s{0,4}[:/,|]\s{0,4}|\s{1,4})"
-            rf"{_NOT_A_DESCRIPTION}{_WITH_DIGIT}{_WITH_LETTER}[^\s\"']{{6}}"
+            rf"{_ADDRESS}(?!{_REMOTE_PATH})[\w.-]{{0,253}}+(?:\s{{0,4}}[:/,|]\s{{0,4}}|\s{{1,4}})"
+            rf"(?!{_NEXT_ADDRESS}){_NOT_A_DESCRIPTION}{_WITH_DIGIT}{_WITH_LETTER}[^\s\"']{{6}}"
         ),
     ),
 )
@@ -658,9 +691,9 @@ def redact_message(text: str, *, secrets_only: bool = False) -> str:
 
 
 # Single tokens that are not secrets: a URL, an email, a path, a UUID, a lower-case slug
-# (owner/model), host or file name (example.com:8080, notes2026.md), a version, a date or a
-# hex hash. Case-sensitive, so a mixed-case secret that merely contains '/' or '.' (half of
-# all base64 keys) is not excused.
+# (owner/model), host or file name (example.com:8080, notes2026.md), a version, a date, a
+# hex hash or NAME=placeholder. Case-sensitive, so a mixed-case secret that merely contains '/'
+# or '.' (half of all base64 keys) is not excused.
 _NOT_A_TOKEN = re.compile(
     r"[a-z][a-z0-9+.-]{0,31}://\S{0,200}"
     r"|[\w.+-]{1,64}@[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){0,8}\.[a-z]{2,24}"
@@ -672,6 +705,7 @@ _NOT_A_TOKEN = re.compile(
     r"|v?\d{1,9}(?:\.\d{1,9}){1,3}(?:[-+][\w.-]{1,64})?"
     r"|\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})?)?"
     r"|[0-9a-f]{8,128}"
+    rf"|[\w-]{{1,64}}={_PLACEHOLDER}"
 )
 # Characters an identifier uses; anything else non-alphanumeric is a symbol.
 _IDENTIFIER_PUNCTUATION = frozenset("_-.")

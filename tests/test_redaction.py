@@ -576,6 +576,14 @@ def test_custom_pattern_matches_raw_text() -> None:
         "Bearer -" * 25_000,
         "password>1" * 20_000,
         "ya29.dp.st." * 18_000,
+        "a@" + "a." * 25_000,
+        "a@b.cd:" + "a/" * 25_000,
+        "a@b.cd:a/a " * 5_000,
+        "a2@b.cd," * 6_000,
+        "password=<" + "a1-" * 17_000,
+        "password=<a1-a1-a1-" * 2_600,
+        "password=${A" * 4_000,
+        "password=a" * 5_000,
     ],
     ids=[
         "dots",
@@ -622,6 +630,14 @@ def test_custom_pattern_matches_raw_text() -> None:
         "bearer-dashes",
         "xml-values",
         "service-prefixes",
+        "long-host",
+        "long-remote-path",
+        "remote-paths",
+        "email-list",
+        "long-bracket-placeholder",
+        "bracket-placeholders",
+        "brace-placeholders",
+        "code-values",
     ],
 )
 def test_scan_is_fast_on_adversarial_input(text: str) -> None:
@@ -849,6 +865,32 @@ MUST_DETECT = [
     pytest.param(f"PASS={_FAKE} ./deploy.sh", "secret_assignment", id="bare-pass"),
     pytest.param(f"*Password:* {_FAKE}", "secret_assignment", id="slack-bold"),
     pytest.param(f"set `DB_PASS`: {_FAKE}", "secret_assignment", id="backticks"),
+    # Close to the placeholders, code and addresses that pass (#475).
+    pytest.param(f"DB_PASSWORD=${{DB_PW:-{_FAKE}}}", "secret_assignment", id="shell-default"),
+    pytest.param(f"password=${{DB_PW_1}}{_FAKE}", "secret_assignment", id="placeholder-prefix"),
+    pytest.param("password=$ummer" + "2026", "secret_assignment", id="dollar-lower"),
+    pytest.param(f"API_KEY=<{_FAKE}>", "secret_assignment", id="key-in-brackets"),
+    pytest.param("password = 'Winter" + "2026(x'", "secret_assignment", id="quoted-parenthesis"),
+    pytest.param(
+        "<password>Winter" + "2026(x</password>", "secret_assignment", id="xml-parenthesis"
+    ),
+    pytest.param("jane@example.com hunter2x!", "credential_pair", id="email-space-password"),
+    pytest.param(f"jane@example.com. {_FAKE}", "credential_pair", id="email-dot-password"),
+    pytest.param("jane@example.com:aB3/" + _FAKE, "credential_pair", id="password-with-slash"),
+    pytest.param(f"root@10.0.0.5 {_FAKE}", "credential_pair", id="ip-password"),
+    pytest.param(f"jane@пример.рф:{_FAKE}", "credential_pair", id="idn-password"),
+    pytest.param(
+        f"jane@example.com, bob2@example.com:{_FAKE}", "credential_pair", id="list-then-password"
+    ),
+    pytest.param(
+        f"clone https://jane@example.com:{_FAKE}@git.example.com/app",
+        "credential_pair",
+        id="url-email-user",
+    ),
+    pytest.param(f"ftp://deploy:{_FAKE}@example.com", "url_credentials", id="ftp-url"),
+    pytest.param("mail _jane@example.com_ today", "email", id="email-markdown"),
+    pytest.param("mail jane@example.xn--p1ai today", "email", id="email-punycode"),
+    pytest.param("mail jane@example.भारत today", "email", id="email-devanagari"),
 ]
 
 # Ordinary drafts the gate must let through.
@@ -947,6 +989,20 @@ MUST_PASS = [
     pytest.param("Explain <password>changeme</password><port>5432</port>", id="xml-no-digit"),
     pytest.param("Explain <maxToken>16384000</maxToken>", id="xml-count"),
     pytest.param("if password>minimum2 then fail", id="password-comparison"),
+    # Version pins, git and scp addresses, placeholders and code (#475).
+    pytest.param("npm i react@18.2.0 typescript@5.4.2 fails", id="version-pins"),
+    pytest.param("Clone git@github.com:acme/app2.git and list the branches", id="git-address"),
+    pytest.param("Clone `git@git.example.com:Acme/App2.git`.", id="git-address-mixed-case"),
+    pytest.param("scp a.txt deploy@web1.example.com:/srv/App2", id="scp-address"),
+    pytest.param("git clone ssh://git@example.com:2222/acme/app2.git", id="ssh-url-port"),
+    pytest.param("password=${DB_PASSWORD_1}", id="placeholder-braces"),
+    pytest.param('Use DB_PASS="$DB_PASS_1", then deploy', id="placeholder-quoted"),
+    pytest.param('Fix {"password":"${DB_PASS_1}","port":1}', id="placeholder-json"),
+    pytest.param("Set API_KEY=<your-key-1> in .env", id="placeholder-brackets"),
+    pytest.param("Explain <password>${DB_PASS_1}</password>", id="placeholder-xml"),
+    pytest.param("password = hash_password(pw1)", id="code-call"),
+    pytest.param("Why does token:=parse_token(raw1) fail?", id="code-go"),
+    pytest.param("token = tokens[0].strip()", id="code-index"),
 ]
 
 
@@ -1029,6 +1085,9 @@ def test_curl_user_needs_the_curl_command(text: str, flagged: bool) -> None:
     "text",
     [
         "Send to jane@example.com, 2024-10-04 latest",
+        "Invite jane@example.com, bob2@example.com",
+        "Invite jane@example.com,bob2@example.com,eve3@example.com.",
+        "Connect to jane@example.com:8080",
         "jane@example.com 2FA-enabled account",
         "jane@example.com about the Q3 plan",
     ],
