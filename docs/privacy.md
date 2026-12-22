@@ -51,8 +51,8 @@ carrying:
   own profile using `{{PERSONA_RULE}}`), your `PROMPT_PERSONA` sentence, word for word;
 - **the model name and request settings**, such as the temperature and maximum tokens (for
   OpenRouter also the reasoning effort and the endpoint preference; for OpenAI the reasoning
-  effort; for Ollama its `think` setting and `num_ctx` when set; the Anthropic API version
-  header);
+  effort; for Ollama its `think` setting, `num_ctx` when set, and `truncate` and `shift`,
+  both off; the Anthropic API version header);
 - **the API key**, only as the authentication header (`Authorization: Bearer …` for
   OpenRouter and OpenAI, `x-api-key` for Anthropic; none for Ollama or LM Studio).
 
@@ -296,7 +296,8 @@ steer it. Before anything is pasted, the CLI removes:
   lines after it);
 - every character Unicode marks as default-ignorable, which renders as nothing and can carry
   hidden instructions for the next AI: zero-width spaces, bidi marks and overrides, Unicode
-  tag characters, Hangul fillers and variation selectors.
+  tag characters, Hangul fillers and variation selectors;
+- half of an emoji, left where a text was cut.
 
 Other line breaks become newlines. An emoji keeps the one presentation selector and joiner it
 needs, a keycap (`1️⃣`) keeps its selector, and the joiners Persian and Indic scripts use

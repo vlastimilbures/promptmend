@@ -57,6 +57,7 @@ def test_clean_drops_every_default_ignorable() -> None:
         "\U000e0101",  # ideographic variation selector
         "\u200d",  # a joiner between ASCII letters
         "\u200c\u200c",  # a run of joiners
+        "\udfff\ud800",  # lone surrogates, halves of cut emoji
     ],
     ids=lambda s: "+".join(f"U+{ord(c):04X}" for c in s),
 )

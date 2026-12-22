@@ -347,6 +347,14 @@ All notable changes to this project are documented here. The format follows
   pin, and Home and the Triggers tab show the triggers as the current release ships them.
 
 ### Fixed
+- Ollama no longer drops the start of a long prompt (the instructions) without a word (#476).
+  A draft that does not fit the model's context window gives `[promptmend: Ollama: the draft
+  does not fit the model's context window; raise OLLAMA_NUM_CTX]`, and a reply that fills the
+  window ends with the output-limit note. This needs Ollama 0.12.6 or later. The `default`
+  profile alone nearly fills a 4,096-token window, so with it a small window now gives this
+  marker. See "Ollama context window" in docs/configuration.md.
+- Half an emoji at the edge of a copied text is dropped instead of failing the call with
+  `'utf-8' codec can't encode character` (#476).
 - Installing or upgrading no longer pulls in Typer 0.29 and Pydantic. Typer 0.29 loads
   Pydantic on every trigger, which makes each one start slower, and it changes the help
   text. Typer is held below 0.29 (#453).

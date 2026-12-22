@@ -198,11 +198,11 @@ class Watchdog:
       stdin_marker() in place of the timed-out marker, since nothing was called and a longer
       limit would only wait longer (#407).
     - idle (the run is still reading its input or calling the provider): it writes the
-      timed-out marker, the sent-despite note first, cleaned, UTF-8 (a lone surrogate
-      replaced, as sys.stdout does), with this platform's newlines as sys.stdout writes them,
-      straight to file descriptor 1 (sys.stdout's lock may be held by the stuck main thread,
-      which has printed nothing, so nothing is left to flush). History: outcome error_marker,
-      the attempt in flight kept as a timeout.
+      timed-out marker, the sent-despite note first, cleaned, UTF-8, with this
+      platform's newlines as sys.stdout writes them, straight to file descriptor 1
+      (sys.stdout's lock may be held by the stuck main thread, which has printed nothing, so
+      nothing is left to flush). History: outcome error_marker, the attempt in
+      flight kept as a timeout.
     - delivering (the rewrite came back, its clipboard copy has not returned): CLIPBOARD_STALLED
       and the rewrite, the way a failed copy prints them; outcome clipboard_failed.
     - claimed (emit() is printing): nothing now; the run finishes on its own, and the thread
@@ -483,7 +483,7 @@ class Watchdog:
                 text = note + CLIPBOARD_STALLED + rewrite
             else:
                 text = pipeline.sent_despite_note(self._ran.built) + text
-            data = clean(text).replace("\n", os.linesep).encode("utf-8", errors="replace")
+            data = clean(text).replace("\n", os.linesep).encode()
             # From here to _hard_exit the main thread can run only while os.write's system
             # call releases the GIL, a few milliseconds: no new request can be started (the
             # observer is closed), but one already in a connect or TLS call may still write
