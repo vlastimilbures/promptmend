@@ -706,6 +706,15 @@ def test_a_picked_profile_is_passed_and_named(
     assert "--profile general --tier standard" in seen.session[-1].command
 
 
+def test_a_picked_provider_reaches_the_run(loopback_only: list[str]) -> None:
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await run(app, pilot, DRAFT, provider="anthropic", target=STUB)
+
+    assert drive(scenario).result == smoke.REPLY
+    (url,) = loopback_only
+    assert url.endswith("/v1/messages")
+
+
 def test_pro_tier_stub_run(loopback_only: list[str]) -> None:
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
         await run(app, pilot, DRAFT, tier="pro", target=STUB)
