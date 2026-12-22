@@ -21,7 +21,7 @@ import pytest
 
 from promptmend import history, history_spool
 from promptmend.config import Settings
-from promptmend.history import HistoryError, HistoryStore, load_price_table
+from promptmend.history import HistoryError, HistoryStore
 from promptmend.paths import user_data_dir
 
 SRC = Path(history.__file__).resolve().parents[1]
@@ -167,14 +167,11 @@ def test_data_dir_is_per_device(tmp_path: Path) -> None:
         assert user_data_dir({}) == Path.home() / ".local" / "share" / "promptmend"
 
 
-def test_from_settings_uses_the_data_and_config_dirs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_from_settings_uses_the_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PROMPT_HISTORY", "false")
     monkeypatch.setenv("PROMPT_HISTORY_RETENTION_DAYS", "30")
     store = HistoryStore.from_settings(Settings.load())
     assert store.path == tmp_path / "data" / "promptmend" / history.DB_NAME
-    assert store.prices_path == tmp_path / "config" / "promptmend" / history.PRICES_NAME
     assert (store.enabled, store.retention_days) == (False, 30)
 
 
@@ -1359,7 +1356,6 @@ def test_the_sidecar_marker_is_updated_atomically(store: HistoryStore, tmp_path:
 def _seed(store: HistoryStore) -> None:
     day1 = datetime(2026, 10, 1, 9, tzinfo=UTC)
     day2 = datetime(2026, 10, 2, 9, tzinfo=UTC)
-    store.prices_path = None
     assert store.record(
         _op(occurred_at_utc=day1, latency_ms=100.0),
         [
@@ -1671,96 +1667,32 @@ def test_reset_clears_a_fresh_claim_under_the_sidecar_lock(store: HistoryStore) 
     assert not lock.exists()
 
 
-# -- estimated costs (D-HIST-1) ------------------------------------------------------------
-
-PRICES = """
-version = "2026-10-01"
-unit = "USD"
-[models."claude-sonnet-5"]
-input_uncached = 3.00
-cache_read = 0.30
-cache_write = 3.75
-output = 15
-"""
+# -- estimated costs (recorded by 0.27.0 and earlier) --------------------------------------
 
 
-def test_estimates_come_only_from_a_price_table(store: HistoryStore, tmp_path: Path) -> None:
-    unknown = {"charged_amount": None, "charged_unit": None, "cost_state": "unknown"}
-    sonnet = _attempt(
-        provider="anthropic",
-        requested_model="claude-sonnet-5",
-        input_uncached=1000,
-        cache_read=2000,
-        cache_write=None,
-        output=500,
-        reasoning=400,
-        **unknown,
-    )
-    assert store.record(_op(), [sonnet])  # no table: unknown
-    store.prices_path = tmp_path / "prices.toml"
-    store.prices_path.write_text(PRICES, "utf-8")
-    store._prices_loaded = False
-    assert store.record(
-        _op(),
-        [
-            sonnet,
-            _attempt(),  # reported: never estimated
-            _attempt(requested_model="unlisted", **unknown),
-            _attempt(provider="ollama", cost_state="not_applicable", charged_amount=None),
-        ],
-    )
-    rows = _rows(store, "attempts")
-    assert (rows[0]["cost_state"], rows[0]["estimated_amount"]) == ("unknown", None)
-    estimate = rows[1]
-    # 1000 * 3 + 2000 * 0.30 + 500 * 15 per million tokens; reasoning is part of output.
-    assert Decimal(estimate["estimated_amount"]) == Decimal("0.0111")
-    assert (estimate["cost_state"], estimate["estimated_unit"]) == ("estimated", "USD")
-    assert estimate["price_table_version"] == "2026-10-01"
-    assert estimate["charged_amount"] is None
-    assert [r["estimated_amount"] for r in rows[2:]] == [None, None, None]
-    assert [r["cost_state"] for r in rows[2:]] == ["reported", "unknown", "not_applicable"]
-    row = next(r for r in store.stats("trigger"))
+def test_an_estimate_of_an_earlier_release_is_kept(store: HistoryStore) -> None:
+    estimate = {
+        "cost_state": "estimated",
+        "estimated_amount": "0.0111",
+        "estimated_unit": "USD",
+        "price_table_version": "2026-10-01",
+    }
+    attempts = [
+        _attempt(charged_amount=None, charged_unit=None, **estimate),
+        _attempt(charged_amount="0.001"),
+    ]
+    operation = {**_op(), "occurred_at_utc": "2026-10-07T13:40:59.566218Z"}
+    records = [{"operation": operation, "attempts": attempts}]
+    store.path.parent.mkdir(parents=True)
+    store.spool_path.write_text(json.dumps({"version": 1, "records": records}), "utf-8")
+    (row,) = store.stats()
     assert row.estimated == {"USD": Decimal("0.0111")}
-    assert row.reported == {"credits": _attempt()["charged_amount"]}
-
-
-def test_a_count_without_a_price_gets_no_estimate(tmp_path: Path) -> None:
-    path = tmp_path / "prices.toml"
-    path.write_text(PRICES.replace("cache_write = 3.75\n", ""), "utf-8")
-    table = load_price_table(path)
-    assert table is not None
-    assert table.estimate("claude-sonnet-5", {"input_uncached": 1, "cache_write": 1}) is None
-    assert table.estimate("claude-sonnet-5", {"output": None}) is None
-    assert table.estimate("claude-sonnet-5", {"output": 1_000_000}) == ("15", "USD", "2026-10-01")
-
-
-@pytest.mark.parametrize(
-    ("text", "error"),
-    [
-        ("version = ", "not valid TOML"),
-        ('unit = "USD"\n[models.m]\noutput = 1', "needs a version"),
-        ('version = "1"\nunit = "EUR"\n[models.m]\noutput = 1', "unit"),
-        ('version = "1"\nunit = "USD"', "models"),
-        ('version = "1"\nunit = "USD"\n[models.m]\ntokens = 1', "unknown price"),
-        ('version = "1"\nunit = "USD"\n[models.m]\noutput = -1', "0 or more"),
-        ('version = "1"\nunit = "USD"\n[models.m]\noutput = "cheap"', "0 or more"),
-        ('version = "1"\nunit = "USD"\nmodels = {m = 1}', "must be a table"),
-    ],
-)
-def test_a_malformed_price_table_is_reported(tmp_path: Path, text: str, error: str) -> None:
-    path = tmp_path / "prices.toml"
-    path.write_text(text, "utf-8")
-    with pytest.raises(ValueError, match=error):
-        load_price_table(path)
-
-
-def test_a_broken_price_table_never_stops_a_write(store: HistoryStore, tmp_path: Path) -> None:
-    assert load_price_table(tmp_path / "missing.toml") is None
-    store.prices_path = tmp_path / "prices.toml"
-    store.prices_path.write_text("version = ", "utf-8")
-    unknown = _attempt(charged_amount=None, charged_unit=None, cost_state="unknown")
-    assert store.record(_op(), [unknown])
-    assert _rows(store, "attempts")[0]["cost_state"] == "unknown"
+    assert row.reported == {"credits": Decimal("0.001")}
+    assert row.unknown_cost_attempts == 0
+    out = io.StringIO()
+    store.export(out)
+    for stored in (_rows(store, "attempts")[0], json.loads(out.getvalue())["attempts"][0]):
+        assert {name: stored[name] for name in estimate} == estimate
 
 
 def test_a_stale_sidecar_lock_is_broken_and_a_held_one_times_out(

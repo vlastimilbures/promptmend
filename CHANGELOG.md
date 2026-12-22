@@ -345,6 +345,10 @@ All notable changes to this project are documented here. The format follows
   the per-trigger details are gone until then. The `keys` check no longer names a key that
   file's triggers need, the `pro_provider` check no longer warns about its `-ip-`'s OpenRouter
   pin, and Home and the Triggers tab show the triggers as the current release ships them.
+- Cost estimates from a hand-written `prices.toml` (#481). A run whose provider reports no cost
+  (Anthropic, OpenAI) now always has an unknown cost; costs OpenRouter reports are recorded as
+  before, and estimates already in the history are still shown and exported. A leftover
+  `prices.toml` is ignored: you can delete it.
 
 ### Fixed
 - Ollama no longer drops the start of a long prompt (the instructions) without a word (#476).
