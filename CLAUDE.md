@@ -8,8 +8,9 @@ user-facing behaviour.
 
 A Python CLI (`promptmend`, PromptMend) invoked by Espanso text-expansion triggers to rewrite
 a clipboard/stdin draft into a more precise prompt via a local or cloud LLM. Espanso match
-files in `espanso/match/` call the CLI from `type: script` vars and paste back stdout. Besides the triggers (`improve`, `persona`) there are management commands
-(`src/promptmend/commands/`) and a Textual interface (`promptmend ui`, `src/promptmend/tui/`).
+files in `espanso/match/` call the CLI from `type: script` vars and paste back stdout. Besides
+the triggers (`improve`, `persona`) there are management commands (`src/promptmend/commands/`)
+and a Textual interface (`promptmend ui`, `src/promptmend/tui/`).
 
 ## Commands
 
@@ -78,8 +79,9 @@ tree, every link and anchor, README's PyPI safety and each page's skeleton (`DOC
 - A nonzero exit **or any stderr output** fails the expansion. So `improve`/`persona` keep
   stderr empty (`entry.main()`'s `quiet_trigger()` silences warnings and points fd 2 at the
   null device before importing the CLI), catch every failure and exit 0: `improve` prints a
-  `[promptmend: ...]` marker on stdout, `persona` the persona alone or its placeholder. Never
-  `ignore_error: true`: a crash must still fail visibly.
+  `[promptmend: ...]` marker on stdout, `persona` the persona alone or its placeholder (or the
+  watchdog's marker when the settings load stalls). Never `ignore_error: true`: a crash must
+  still fail visibly.
 - `improve` and `persona` print through `trigger.emit()`; only the watchdog, which ends a
   stuck run, writes its marker (through the same `clean()`) straight to fd 1. Markers are
   pasted into the focused app, so an error that quotes a value goes through
@@ -160,8 +162,8 @@ tree, every link and anchor, README's PyPI safety and each page's skeleton (`DOC
 - Adding a setting: CONTRIBUTING "Add a setting" lists the four places it goes.
 - `config.toml` and the secrets file are written only by `config_files.write_atomic()`, the
   secrets file with `private=True` (mode 600 / owner-only DACL; a failure is an error, never a
-  less private file). Deploy and the history's side files have their own atomic writes, each
-  saying why.
+  less private file). A new file uses it too, unless a comment says why not, as deploy and the
+  history's side files do.
 
 ## Trigger-path import contract
 
