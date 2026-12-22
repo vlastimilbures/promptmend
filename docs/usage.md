@@ -302,9 +302,10 @@ A file you edited is never overwritten silently. `deploy` asks whether to:
 - write ours side by side as `<file>.promptmend-new`, which Espanso does not load.
 
 With `--yes` it keeps yours unless you pass `--on-conflict ours|side`, and ends with a
-`WARNING` naming each file it kept. A file an older release's installer wrote, unedited, is
-recognised as ours and updated. `detach` likewise removes only files whose content is still
-what was written, and reports any you edited.
+`WARNING` naming each file it kept. If a match file or the manifest changes while `deploy`
+asks, it writes nothing and exits 1: run it again to see the new plan. A file an older
+release's installer wrote, unedited, is recognised as ours and updated. `detach` likewise
+removes only files whose content is still what was written, and reports any you edited.
 
 The launcher written into the matches is the install channel's stable entry point (uv's tool
 bin, Homebrew's `bin/`, WinGet's alias, or on Windows the exe the one-command install put in

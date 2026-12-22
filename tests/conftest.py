@@ -62,7 +62,7 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # ...and its real user profile directory is never read either (prompt_builder).
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("APPDATA", str(tmp_path / "config"))
-    # The usage history and price table go to per-test dirs, never the developer's real ones.
+    # The usage history goes to a per-test dir, never the developer's real one.
     for key in ("XDG_DATA_HOME", "LOCALAPPDATA"):
         monkeypatch.setenv(key, str(tmp_path / "data"))
     # The home the config dir would derive from, and the editable-install root, are per-test

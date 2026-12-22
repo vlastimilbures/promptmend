@@ -66,7 +66,6 @@ other project cannot change its endpoint or switch off the gate. Only the settin
 | `config.toml` | config folder | config folder |
 | `secrets.toml` | config folder, mode 600 | config folder, readable by your account alone |
 | `profiles/<name>.md` | config folder | config folder |
-| `prices.toml` (optional) | config folder | config folder |
 | `history.sqlite3`, `history.spool`, `history.lost`, `history.lost.*.drop` | data folder | data folder |
 | `espanso-manifest.json` | data folder | data folder |
 | `update-check.json` | data folder (the [update check](privacy.md#update-check)'s last answer) | data folder |
@@ -113,8 +112,8 @@ In legacy mode, with `PROMPTMEND_ENV` set, that `.env` stays the only settings f
 
 ## API keys
 
-Keys (`OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`) live in `secrets.toml`, never in
-`config.toml`. They are never an argument on the command line:
+Keys (`OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`) live in `secrets.toml`,
+never in `config.toml`. They are never an argument on the command line:
 
 ```bash
 promptmend secrets set OPENROUTER_API_KEY            # hidden prompt
@@ -352,15 +351,27 @@ Read from the real environment only, never from a file.
 
 ## Ollama context window
 
-Ollama may shorten a prompt longer than its context window without reporting an error. The
-`default` profile is much longer than `general`, and the window must hold the profile, the
-draft and the reply. Ollama's default window depends on its version, the model and the
-available memory.
+The context window must hold the profile, the draft and the reply. Ollama's default window
+depends on its version, the model and the available memory, and can be as small as 4,096
+tokens. The `default` profile alone takes about 4,000 tokens; `general`, which the local
+triggers use, about 300.
 
-If rewrites through `--provider ollama` ignore the template, set `OLLAMA_NUM_CTX` to a larger
-value the model supports. A larger window uses more memory, and changing it reloads the model.
-It applies to models Ollama runs on this machine; a cloud-tagged model uses its own context.
-For LM Studio, set the context length when loading the model.
+A draft that does not fit gives `[promptmend: Ollama: the draft does not fit the model's
+context window; raise OLLAMA_NUM_CTX]`. A reply that fills the window ends there, with the
+output-limit note after it. In both cases set `OLLAMA_NUM_CTX` to a larger value the model
+supports, such as `promptmend config set OLLAMA_NUM_CTX 16384`. A larger window uses more
+memory, and changing it reloads the model. It applies to models that Ollama runs itself; a
+cloud-tagged model uses its own context.
+
+PromptMend asks for this with `truncate: false` and `shift: false`:
+
+- Ollama before 0.12.6 ignores both and still drops the start of a long prompt, the
+  instructions first, without an error. Update Ollama if rewrites ignore the template.
+- Ollama 0.30.0 to 0.40.16 reloads the model when another app used it without `shift: false`
+  in between, so the first rewrite after that is slower.
+
+For LM Studio, set the context length when loading the model. Its API has no documented field
+that makes a too-long prompt fail, so PromptMend cannot tell when LM Studio shortens one.
 
 ## Renamed settings
 

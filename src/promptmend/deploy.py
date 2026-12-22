@@ -879,24 +879,43 @@ def _prune(backups: list[str], target: Path) -> list[str]:
     return ours[-KEEP_BACKUPS:]
 
 
+def _refuse_changed(the_plan: Plan) -> None:
+    """Raise unless a plan made now, for the same folder and launcher, is ``the_plan``: an
+    edit saved since the user saw it would be overwritten with no backup."""
+    try:
+        now = plan(the_plan.espanso_dir, the_plan.launcher, Manifest.load(the_plan.manifest.path))
+        same = (now.steps, now.manifest, now.orphans) == (
+            the_plan.steps,
+            the_plan.manifest,
+            the_plan.orphans,
+        )
+    except OSError:  # a target that can no longer be read
+        same = False
+    if not same:
+        raise DeployError(
+            "the match files or the deploy record changed since the preview; nothing was "
+            "written. Deploy again to see the new plan"
+        )
+
+
 def apply(the_plan: Plan, choices: Mapping[str, str] | None = None) -> Outcome:
-    """Carry out a plan. ``choices`` maps a conflicting file's name to keep, ours or side;
-    a conflict without a choice keeps the user's file."""
+    """Carry out a plan, or raise before the first write when the files or the manifest
+    changed since it was made. ``choices`` maps a conflicting file's name to keep, ours or
+    side; a conflict without a choice keeps the user's file."""
     choices = choices or {}
+    for name, choice in choices.items():
+        if choice not in CHOICES:
+            raise DeployError(f"Unknown choice {choice!r} for {name}")
+    # Also holds every write in Espanso's match/ folder: plan() makes no other target.
+    _refuse_changed(the_plan)
     outcome = Outcome()
     stamp = _stamp()
     manifest = the_plan.manifest
-    match_dir = the_plan.espanso_dir / "match"
 
     for step in the_plan.steps:
-        # Every write lands in Espanso's match/ folder; config/ is never touched.
-        if step.target.parent != match_dir:
-            raise DeployError(f"Refusing to write outside {match_dir}: {step.target}")
         backups = list(step.entry.backups) if step.entry else []
         if step.state in (MODIFIED, FOREIGN):
             choice = choices.get(step.name, KEEP)
-            if choice not in CHOICES:
-                raise DeployError(f"Unknown choice {choice!r} for {step.name}")
             if choice == KEEP:
                 outcome.add(f"kept your {step.state} {step.target}", changed=False)
                 outcome.kept.append(step.target)
@@ -927,10 +946,8 @@ def apply(the_plan: Plan, choices: Mapping[str, str] | None = None) -> Outcome:
             backups=_prune(backups, step.target),
         )
     for key in the_plan.orphans:
-        entry = manifest.entries.get(key)
-        if entry is not None and is_gone(entry):  # checked again: never forget a live file
-            del manifest.entries[key]
-            outcome.add(f"forgot {entry.target} (already gone)", changed=False)
+        entry = manifest.entries.pop(key)
+        outcome.add(f"forgot {entry.target} (already gone)", changed=False)
     manifest.save()
     return outcome
 

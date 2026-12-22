@@ -176,7 +176,8 @@ provider's dashboard for what you were charged.
 
 - Costs are summed per unit as the provider reported them. OpenRouter reports credits, which
   are never converted to USD; a BYOK call's upstream cost (USD) is kept in the history and its
-  export but not added to the totals. Estimates from `prices.toml` are shown apart.
+  export but not added to the totals. Estimates that 0.27.0 and earlier
+  recorded are shown apart.
 - An unknown cost is counted as unknown (`N attempt(s) with an unknown cost`), never as 0.
 - A call counts once the CLI rendered its output, which does not mean it was pasted (with
   clipboard output, that the rewrite was copied).

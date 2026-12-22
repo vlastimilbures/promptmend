@@ -33,15 +33,73 @@ _KEY_WORDS = (
     r"[_-]?key(?:[_-]?base)?|client[_-]?secret|secret|api[_-]?key"
     r"|(?:auth|access|refresh)[_-]?token|token)"
 )
+# Plus DB_PASS, smtp_pass and the like: other names ending in _pass are counters or steps
+# (num_pass, forward_pass, proxy_pass). A bare PASS counts before "=" only ("--- PASS: TestLogin2"
+# is a test result), and not with a count, a shell expression or an escape code as its value.
+_PW_NAMES = (
+    rf"(?:{_PW_WORDS}"
+    r"|(?:db|sql|mysql|postgres|pg|redis|mongo|rabbitmq|smtp|e?mail|ftp|ssh|ldap|wp|admin|root|sudo"
+    r"|user|auth)_pass"
+    r"|(?<!_)(?-i:PASS)(?=\s{0,32}=\s{0,32}+[\"']?+(?!\d{1,5}\b|[$\\])))"
+)
 # name: value, name = "value", "name": "value", 'name' => 'value' (PHP), name := "value" (Go),
-# define('NAME', 'value'), environ["NAME"] = "value". A comma counts only after a quote.
-_ASSIGN = r"(?:[\"']\]?\s{0,32}(?:=>|:=|[:=,])|\]?\s{0,32}(?:=>|:=|[:=]))\s{0,32}[\"']?"
+# define('NAME', 'value'), environ["NAME"] = "value", {\"name\":\"value\"} (JSON in a string),
+# **name:** value, *name*: value and `name`: value (Markdown). A comma counts only after a quote.
+_QUOTE = r"\\{0,3}[\"']"
+_MARKUP = r"(?:[*`]{1,2}|__)?"
+_ASSIGN = (
+    rf"(?:{_QUOTE}\]?\s{{0,32}}(?:=>|:=|[:=,])|\]?{_MARKUP}\s{{0,32}}(?:=>|:=|[:=]){_MARKUP})"
+    rf"\s{{0,32}}(?:{_QUOTE})?"
+)
 # The value must contain a digit, so prose such as "token: explanation" does not trip it.
 _WITH_DIGIT = r"(?=[^\s\"']{0,256}\d)"
 # A key or token also contains a letter, unlike a count or an ID (maxToken: 16384000).
 _WITH_LETTER = r"(?=[^\s\"']{0,256}[A-Za-z])"
+# <name>value</name>: the value ends at the closing tag, so its digit and letter are looked for
+# before the next "<".
+_ELEMENT_DIGIT = r"(?=[^\s<]{0,256}\d)"
+_ELEMENT_LETTER = r"(?=[^\s<]{0,256}[A-Za-z])"
+_ELEMENT_END = r"(?:</|[^\s<])"
 # A password in prose is not a description of one ("is base64-encoded", "is 6-digit").
 _NOT_A_DESCRIPTION = r"(?![^\s\"']{0,64}-[a-z]{3,20}\b)"
+
+# The end of a value that is read whole: closing punctuation, then a space, a quote or the end of
+# the text, or a closing XML tag.
+_VALUE_END = r"(?:</|[\\.,:;?)\]}>`|]{0,3}(?![^\s\"']))"
+# ${NAME}, $NAME and <your-key-1>. ${NAME:-default} may hold a real default, and <...> counts only
+# with words and short numbers in it, not with a pasted key.
+_PLACEHOLDER = (
+    r"(?:\$\{[A-Za-z_]\w{0,64}\}|(?-i:\$[A-Z_][A-Z0-9_]{0,64})"
+    r"|<[A-Za-z]{0,20}\d{0,3}(?:[_-][A-Za-z]{0,20}\d{0,3}){0,8}>)"
+)
+# A value that is wholly a placeholder, or that starts as code does: hash_password(pw1),
+# config.tokens[0]. Code only without a quote or an XML tag before it: "Winter2026(x" is a string.
+# The [=>] is the rest of a ":=" or "=>" that _ASSIGN read as one character.
+_NOT_A_REFERENCE = (
+    rf"(?![=>]?(?:{_PLACEHOLDER}{_VALUE_END}"
+    r"|(?<![\"'>])[A-Za-z_]\w{0,64}(?:\.[A-Za-z_]\w{0,64}){0,8}[(\[]))"
+)
+
+# user@host, where the host's last label starts with a letter (react@18.2.0 is a version; db.srv1
+# is a host) or the host is an IPv4 address. The host is atomic, so what follows it is checked
+# after the whole host.
+_ADDRESS = (
+    r"\b[\w.+-]{1,64}@(?>(?:[\w-]{1,63}\.){1,10}"
+    # One letter is enough in a script whose vowel signs are not \w.
+    r"(?:[^\W\d_][^\W_]{1,62}|[^\W\d_A-Za-z])(?![^\W_])"
+    r"|\d{1,3}(?:\.\d{1,3}){3})"
+)
+# The path of a git or scp address: git@github.com:acme/app2, deploy@example.com:/srv/App2,
+# ssh://git@github.com/acme/app2.git#v1.2. A relative path in mixed case needs ".git": half of all
+# base64 passwords contain a "/".
+_REMOTE_PATH = (
+    r"(?::(?:(?:~|\.{1,2})?/[\w./-]{0,256}|[a-z0-9._-]{1,100}/[a-z0-9./_-]{0,256})"
+    r"|[:/][\w.-]{1,100}(?:/[\w.-]{1,100}){0,8}\.git(?:[@#][\w./-]{1,100})?)"
+    rf"{_VALUE_END}"
+)
+# The next address of a list. Not right after ":", where it is the password and host of a URL
+# (https://jane@example.com:password@host.com).
+_NEXT_ADDRESS = rf"(?<!:){_ADDRESS}(?:[,:]|{_VALUE_END})"
 
 # A confidentiality label as a line holds it: "Confidential", "Highly confidential",
 # "Internal use only"; in the vn pack, Vietnamese "Mật" (secret), "Nội bộ" (internal).
@@ -116,7 +174,7 @@ _RULES: tuple[_Rule, ...] = (
         ),
         VN,
     ),
-    _Rule("email", "an email address", re.compile(r"\b[\w.+-]{1,64}@[\w-]{1,63}\.[\w.-]{1,253}\b")),
+    _Rule("email", "an email address", re.compile(rf"{_ADDRESS}(?!{_REMOTE_PATH})")),
     # Vendor keys contain '-'/'_' after a short prefix (sk-or-v1-, sk-ant-api03-, sk-proj-),
     # so the key bodies allow both.
     _Rule("openrouter_key", "an API key (OpenRouter)", re.compile(r"\bsk-or-v1-[0-9a-f]{32}")),
@@ -128,17 +186,63 @@ _RULES: tuple[_Rule, ...] = (
     _Rule(
         "github_token",
         "an access token (GitHub)",
-        re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22})"),
+        # The second form is an installation token that holds a JWT: ghs_<app id>_eyJ....
+        re.compile(
+            r"\b(?:gh[pousr]_[A-Za-z0-9]{36}|ghs_[A-Za-z0-9._-]{36}|github_pat_[A-Za-z0-9_]{22})"
+        ),
     ),
-    _Rule("gitlab_token", "an access token (GitLab)", re.compile(r"\bglpat-[A-Za-z0-9_-]{20}")),
+    # Every prefix GitLab documents: personal, deploy, runner, CI job, trigger, feed, mail, ...
+    _Rule(
+        "gitlab_token",
+        "an access token (GitLab)",
+        re.compile(
+            r"\bgl(?:pat|oas|dt|rt|rtr|cbt|jsrt|ptt|ft|imt|agent|wt|soat|ffct|hcat)"
+            r"-[A-Za-z0-9_-]{20}"
+        ),
+    ),
     _Rule(
         "huggingface_token", "an access token (Hugging Face)", re.compile(r"\bhf_[A-Za-z0-9]{34}")
     ),
-    _Rule("slack_token", "an access token (Slack)", re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10}")),
-    _Rule("google_api_key", "an API key (Google)", re.compile(r"\bAIza[0-9A-Za-z_-]{35}")),
+    # xapp-1-A...: the upper-case app ID tells an app token from a pod name (xapp-1-frontend-...).
+    _Rule(
+        "slack_token",
+        "an access token (Slack)",
+        re.compile(r"\b(?:x(?:ox[abeprs]|wfp)-[A-Za-z0-9-]{10}|xapp-\d-A[A-Z0-9]{6})"),
+    ),
+    _Rule(
+        "google_api_key",
+        "an API key (Google)",
+        re.compile(r"\b(?:AIza[0-9A-Za-z_-]{35}|AQ\.[0-9A-Za-z_-]{30})"),
+    ),
     _Rule("xai_key", "an API key (xAI)", re.compile(r"\bxai-[A-Za-z0-9]{20}")),
     # AKIA: long-term keys; ASIA: temporary (STS) keys.
     _Rule("aws_access_key", "an access key (AWS)", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
+    # Services with a distinctive prefix and no rule of their own.
+    _Rule(
+        "service_token",
+        "a service's token or webhook URL",
+        re.compile(
+            r"\b(?:GOCSPX-[A-Za-z0-9_-]{20}"  # Google OAuth client secret
+            r"|ya29\.[A-Za-z0-9._-]{20}"  # Google OAuth access token
+            r"|hv[bsr]\.[A-Za-z0-9_-]{24}"  # HashiCorp Vault
+            r"|whsec_[A-Za-z0-9+/]{24}"  # Stripe webhook signing secret
+            r"|shp(?:at|ca|pa|rt|ss)_[A-Za-z0-9]{32}"  # Shopify
+            r"|ATATT3[A-Za-z0-9_=-]{20}"  # Atlassian
+            r"|do[opr]_v1_[0-9a-f]{64}"  # DigitalOcean
+            r"|sntry[chmsu]_[A-Za-z0-9+/=_-]{43}"  # Sentry
+            r"|pypi-[A-Za-z0-9_-]{85}"
+            r"|ntn_[A-Za-z0-9]{40}"  # Notion
+            r"|lin_api_[A-Za-z0-9]{40}"  # Linear
+            # Doppler; a service token may name its config.
+            r"|dp\.(?:audit|ct|pt|sa|said|scim|st)\.(?:[a-z0-9_-]{2,35}\.)?[A-Za-z0-9]{40}"
+            r"|SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}"  # SendGrid
+            r"|dapi[0-9a-f]{32}"  # Databricks
+            r"|r8_[A-Za-z0-9]{37}"  # Replicate
+            r"|pplx-[A-Za-z0-9]{40}"  # Perplexity
+            r"|hooks\.slack\.com/(?:services|workflows|triggers)/[A-Za-z0-9/]{20}"
+            r"|discord(?:app)?\.com/api/(?:v\d{1,2}/)?webhooks/\d{17,20}/[A-Za-z0-9_-]{20})"
+        ),
+    ),
     # header.payload is enough: the header's run must end at its dot, so it is read whole
     # (possessive: no backtracking into it), and one longer than the bound counts as a match.
     # Past the dot, a payload that is base64url JSON too (eyJ + 7) shows it exists; the
@@ -175,8 +279,11 @@ _RULES: tuple[_Rule, ...] = (
         "a password or secret assigned to a name",
         re.compile(
             _NAME_START
-            + rf"(?:{_PW_WORDS}{_ASSIGN}{_NOT_A_DESCRIPTION}{_WITH_DIGIT}[^\s\"']{{6}}"
-            + rf"|{_KEY_WORDS}{_ASSIGN}{_WITH_DIGIT}{_WITH_LETTER}[^\s\"']{{8}})",
+            + rf"(?:{_PW_NAMES}(?:{_ASSIGN}{_NOT_A_REFERENCE}{_NOT_A_DESCRIPTION}{_WITH_DIGIT}"
+            + rf"[^\s\"']{{6}}|>{_NOT_A_REFERENCE}{_ELEMENT_DIGIT}[^\s<]{{6,256}}+{_ELEMENT_END})"
+            + rf"|{_KEY_WORDS}(?:{_ASSIGN}{_NOT_A_REFERENCE}{_WITH_DIGIT}{_WITH_LETTER}"
+            + rf"[^\s\"']{{8}}|>{_NOT_A_REFERENCE}{_ELEMENT_DIGIT}{_ELEMENT_LETTER}[^\s<]{{8,256}}+"
+            + rf"{_ELEMENT_END}))",
             re.IGNORECASE,
         ),
     ),
@@ -269,8 +376,8 @@ _RULES: tuple[_Rule, ...] = (
         "credential_pair",
         "an email address with a password",
         re.compile(
-            r"\b[\w.+-]{1,64}@[\w-]{1,63}\.[\w.-]{1,253}(?:\s{0,4}[:/,|]\s{0,4}|\s{1,4})"
-            rf"{_NOT_A_DESCRIPTION}{_WITH_DIGIT}{_WITH_LETTER}[^\s\"']{{6}}"
+            rf"{_ADDRESS}(?!{_REMOTE_PATH})[\w.-]{{0,253}}+(?:\s{{0,4}}[:/,|]\s{{0,4}}|\s{{1,4}})"
+            rf"(?!{_NEXT_ADDRESS}){_NOT_A_DESCRIPTION}{_WITH_DIGIT}{_WITH_LETTER}[^\s\"']{{6}}"
         ),
     ),
 )
@@ -590,9 +697,9 @@ def redact_message(text: str, *, secrets_only: bool = False) -> str:
 
 
 # Single tokens that are not secrets: a URL, an email, a path, a UUID, a lower-case slug
-# (owner/model), host or file name (example.com:8080, notes2026.md), a version, a date or a
-# hex hash. Case-sensitive, so a mixed-case secret that merely contains '/' or '.' (half of
-# all base64 keys) is not excused.
+# (owner/model), host or file name (example.com:8080, notes2026.md), a version, a date, a
+# hex hash or NAME=placeholder. Case-sensitive, so a mixed-case secret that merely contains '/'
+# or '.' (half of all base64 keys) is not excused.
 _NOT_A_TOKEN = re.compile(
     r"[a-z][a-z0-9+.-]{0,31}://\S{0,200}"
     r"|[\w.+-]{1,64}@[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){0,8}\.[a-z]{2,24}"
@@ -604,6 +711,7 @@ _NOT_A_TOKEN = re.compile(
     r"|v?\d{1,9}(?:\.\d{1,9}){1,3}(?:[-+][\w.-]{1,64})?"
     r"|\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})?)?"
     r"|[0-9a-f]{8,128}"
+    rf"|[\w-]{{1,64}}={_PLACEHOLDER}"
 )
 # Characters an identifier uses; anything else non-alphanumeric is a symbol.
 _IDENTIFIER_PUNCTUATION = frozenset("_-.")
