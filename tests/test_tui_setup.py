@@ -13,7 +13,7 @@ from textual import events
 from textual.containers import VerticalScroll
 from textual.pilot import Pilot
 from textual.widgets import Button, Input, OptionList, Static
-from tui_module import KEY, BlockedLoad, drive, press, settle, until
+from tui_module import KEY, BlockedLoad, drive, on_screen, press, settle, until
 
 from promptmend import (
     config_store,
@@ -91,8 +91,8 @@ def _rail(app: ManageApp) -> dict[str, str]:
 
 def _agrees(app: ManageApp) -> list[setup_guide.DoneRow]:
     """On Done, the rail says what the checklist says (#393): each row is listed with its
-    mark, and its step carries that mark on the rail (the worst of them for the keys and
-    Espanso)."""
+    mark, and its step carries that mark on the rail (the worst of them for a step that can
+    have several rows)."""
     wizard = _wizard(app)
     assert wizard.at == "done"
     rows = wizard._rows()
@@ -105,7 +105,7 @@ def _agrees(app: ManageApp) -> list[setup_guide.DoneRow]:
         assert line.startswith(f"{row.mark} {row.label}: "), (row, line)
         name = setup_guide.STEPS[row.step]
         assert rail[name] == setup_guide.MARKS[setup_guide.step_status(row.step, rows)]
-        if row.step not in ("keys", "espanso"):
+        if row.step not in ("use", "keys", "espanso"):
             assert rail[name] == row.mark, (row, rail)
     return rows
 
@@ -115,7 +115,7 @@ def _options(espanso: FakeRunner, **kw: object) -> SetupOptions:
 
 
 def test_wizard_walks_every_step_and_saves(
-    saved: Path, espanso: FakeRunner, smoke_ok: list[str]
+    saved: Path, espanso: FakeRunner, smoke_ok: list[str], ollama_models: list[str]
 ) -> None:
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
         wizard = _wizard(app)
@@ -183,6 +183,7 @@ def test_wizard_walks_every_step_and_saves(
         assert wizard.at == "done"
         summary = _text(app, "#setup-summary")
         assert "✓ Triggers: local (PROMPT_LOCAL_ONLY=true: the cloud triggers refuse)" in summary
+        assert "✓ Local model: Ollama answers (-il-)" in summary
         assert "✓ Profile: default (PROMPT_LOCAL_PROFILE, for the local triggers)" in summary
         assert "✓ Output: clipboard" in summary
         assert "OPENROUTER_API_KEY" not in summary
@@ -409,6 +410,26 @@ def test_wizard_local_saves_although_the_shell_says_true_and_says_so(
     assert [entry.command for entry in app.session] == [
         "promptmend config set PROMPT_LOCAL_ONLY true"
     ]
+
+
+def test_wizard_says_config_toml_was_created_again(
+    saved: Path, espanso: FakeRunner, tmp_path: Path
+) -> None:
+    """#527: a save behind a link without its file; the warning is carried to the next step."""
+    saved.mkdir(parents=True)
+    try:
+        (saved / "config.toml").symlink_to(tmp_path / "gone.toml")
+    except OSError:
+        pytest.skip("no symlinks here")
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await press(app, pilot, "#setup-next-step")
+        await _pick(app, pilot, "#setup-uses", "local")
+        again = "config.toml was missing and was created again"
+        assert _text(app, ".result").startswith(again)
+        assert again in app.session[-1].message
+
+    drive(scenario, setup=_options(espanso))
 
 
 def test_wizard_done_names_an_environment_variable_that_disagrees(
@@ -723,6 +744,27 @@ def test_wizard_a_list_step_that_fits_opens_on_its_question(
     drive(scenario, setup=_options(espanso), size=size)
 
 
+def test_wizard_shows_the_deploy_and_test_buttons_at_80x24(
+    saved: Path, espanso: FakeRunner
+) -> None:
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        wizard = _wizard(app)
+        wizard.go("espanso")
+        await settle(pilot)
+        assert on_screen(app, "#setup-deploy")
+        for use in setup_guide.USES:
+            wizard.go("use")
+            await _pick(app, pilot, "#setup-uses", use)
+            wizard.go("test")
+            await settle(pilot)
+            assert on_screen(app, "#setup-run-test"), use
+            # Whether a local server answers is no matter of the cloud triggers.
+            servers = wizard.query_one("#setup-servers", Static)
+            assert servers.display is (use != setup_guide.CLOUD)
+
+    drive(scenario, setup=_options(espanso), size=(80, 24))
+
+
 @pytest.mark.parametrize("size", [(80, 24), (70, 24)])
 def test_wizard_done_opens_at_the_top(
     saved: Path, espanso: FakeRunner, monkeypatch: pytest.MonkeyPatch, size: tuple[int, int]
@@ -789,27 +831,128 @@ def test_wizard_default_choice_is_removed_not_pinned(saved: Path, espanso: FakeR
     ]
 
 
-def test_wizard_shows_a_refused_save(
+def _refuse(*_: object, **__: object) -> None:
+    raise config_store.ConfigStoreError("read-only")
+
+
+def test_wizard_goes_on_after_a_refused_save(
     saved: Path, espanso: FakeRunner, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def refuse(*_: object) -> None:
-        raise config_store.ConfigStoreError("read-only")
-
-    monkeypatch.setattr(config_store, "save_settings", refuse)
+    """Every step that saves shows why it could not and goes on; Done lists what is left."""
+    monkeypatch.setattr(config_store, "save_settings", _refuse)
+    monkeypatch.setattr(config_store, "save_secret", _refuse)
 
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
         wizard = _wizard(app)
         await press(app, pilot, "#setup-next-step")
+        await _pick(app, pilot, "#setup-uses", "both")
+        assert wizard.at == "keys"
+        assert _text(app, ".result") == ""  # nothing to change, so nothing failed
+        field = wizard.query_one("#setup-key-OPENROUTER_API_KEY", Input)
+        field.value = KEY
+        await press(app, pilot, "#setup-next-step")
+        assert wizard.at == "profile"
+        assert "read-only" in _text(app, ".result")
+        assert field.value == KEY  # still there on the way back
+        await _pick(app, pilot, "#setup-profiles", "general")
+        assert wizard.at == "output"
+        why = f"read-only; PROMPT_PROFILE was not saved in {saved / 'config.toml'}"
+        assert why in _text(app, ".result")
+        await _pick(app, pilot, "#setup-outputs", "clipboard")
+        assert wizard.at == "espanso"
+        wizard.go("use")
         await _pick(app, pilot, "#setup-uses", "local")
-        # Not saved: the step stays, says why and names the command it tried.
-        assert wizard.at == "use"
-        assert wizard.use is None
-        assert "read-only" in str(wizard.query_one(".result", Static).render())
+        assert wizard.at == "keys"
+        wizard.go("done")
+        await settle(pilot)
+        rows = {row.label: (row.mark, row.text) for row in _agrees(app)}
+        assert "Settings" not in rows  # the file itself is fine
+        assert rows["Triggers"][0] == "✗"
+        assert rows["Profile"][0] == "✗"
+        assert rows["Profile"][1].startswith("not saved; in use: ")
+        assert rows["Output"] == ("✗", "not saved; in use: paste")
 
     app = drive(scenario, setup=_options(espanso))
     assert [entry.command for entry in app.session] == [
-        "promptmend config set PROMPT_LOCAL_ONLY true"
+        "promptmend secrets set OPENROUTER_API_KEY",
+        "promptmend config set PROMPT_PROFILE general",
+        "promptmend config set PROMPT_OUTPUT clipboard",
+        "promptmend config set PROMPT_LOCAL_ONLY true",
     ]
+
+
+def test_wizard_a_key_that_was_not_saved(
+    saved: Path, espanso: FakeRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A value that is no key keeps the step, to be corrected; a failed write goes on, and
+    Done does not pass the older key off as the new one."""
+    config_store.save_secret("OPENROUTER_API_KEY", KEY)
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        wizard = _wizard(app)
+        wizard.go("keys")
+        field = wizard.query_one("#setup-key-OPENROUTER_API_KEY", Input)
+        field.value = "two words"
+        await press(app, pilot, "#setup-next-step")
+        assert wizard.at == "keys"
+        assert "one line of visible characters" in _text(app, ".result")
+        field.value = f"{KEY}ab"
+        monkeypatch.setattr(config_store, "save_secret", _refuse)
+        await press(app, pilot, "#setup-next-step")
+        assert wizard.at == "profile"
+        assert "read-only" in _text(app, ".result")
+        wizard.go("done")
+        await settle(pilot)
+        row = next(row for row in _agrees(app) if row.label == "OPENROUTER_API_KEY")
+        assert (row.mark, row.text) == ("✗", "not saved; in use: set")
+
+    drive(scenario, setup=_options(espanso))
+
+
+@pytest.mark.parametrize("broken", ["link", "toml"])
+def test_wizard_done_starts_with_settings_that_cannot_be_read(
+    saved: Path, espanso: FakeRunner, tmp_path: Path, broken: str
+) -> None:
+    """A plain Next on every step: Done says that every trigger stops, with the file's path,
+    and does not offer one to try."""
+    saved.mkdir(parents=True)
+    file = saved / "config.toml"
+    if broken == "toml":
+        file.write_text("PROMPT_OUTPUT = \n", encoding="utf-8")
+    else:
+        try:
+            file.symlink_to(tmp_path / "gone.toml")
+        except OSError:
+            pytest.skip("no symlinks here")
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        wizard = _wizard(app)
+        for _ in wizard.order[1:]:
+            await press(app, pilot, "#setup-next-step")
+        assert wizard.at == "done"
+        first = _agrees(app)[0]
+        assert (first.label, first.mark) == ("Settings", "✗")
+        assert first.text.startswith(f"{file}: config.toml is ")
+        assert setup_guide.SETTINGS_FIRST in _text(app, "#setup-next")
+        assert "Try it" not in _text(app, "#setup-next")
+
+    drive(scenario, setup=_options(espanso))
+
+
+def test_wizard_done_leaves_harmless_findings_out(saved: Path, espanso: FakeRunner) -> None:
+    """An unknown name in config.toml stops no trigger."""
+    saved.mkdir(parents=True)
+    (saved / "config.toml").write_text('NO_SETTING = "x"\n', encoding="utf-8")
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        assert app.state is not None
+        assert app.state.layers.findings
+        _wizard(app).go("done")
+        await settle(pilot)
+        assert _agrees(app)[0].label == "Triggers"
+        assert "Try it" in _text(app, "#setup-next")
+
+    drive(scenario, setup=_options(espanso))
 
 
 def test_wizard_moves_on_in_legacy_env_mode(espanso: FakeRunner) -> None:
@@ -1362,6 +1505,31 @@ def test_wizard_done_names_a_stopped_espanso(saved: Path, espanso: FakeRunner) -
         assert "✓ Espanso: running" in _text(app, "#setup-summary")
         assert _text(app, "#setup-next").startswith("Try it")
         assert _rail(app)["Espanso"] == "✓"
+
+    drive(scenario, setup=_options(espanso))
+
+
+def test_wizard_done_names_a_missing_local_model(
+    saved: Path, espanso: FakeRunner, ollama_models: list[str]
+) -> None:
+    ollama_models.clear()
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        wizard = _wizard(app)
+        await press(app, pilot, "#setup-next-step")
+        await _pick(app, pilot, "#setup-uses", "local")
+        wizard.go("done")
+        await settle(pilot)
+        line = "✗ Local model: -il- needs a model that Ollama does not have: `ollama pull qwen3:8b`"
+        assert line in _text(app, "#setup-summary")
+        assert _rail(app)["Cloud or local"] == "✗"
+        _agrees(app)
+        # Pulled while setup is open: moving on to Done asks again.
+        ollama_models.append("qwen3:8b")
+        wizard.go("test")
+        await press(app, pilot, "#setup-next-step")
+        assert wizard.at == "done"
+        assert "✓ Local model: Ollama answers (-il-)" in _text(app, "#setup-summary")
 
     drive(scenario, setup=_options(espanso))
 

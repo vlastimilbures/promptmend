@@ -46,10 +46,19 @@ class _Steps:
         typer.echo(f"  {message}")
         self.todo.append(message)
 
+    def row(self, row: setup_guide.DoneRow) -> None:
+        """A row of the wizard's Done checklist: left to do when it failed."""
+        line = f"{row.label}: {row.text}"
+        if row.status == setup_guide.FAILED:
+            self.later(line)
+        else:
+            typer.echo(f"  {line}")
+
 
 def _save_choices(steps: _Steps, choices: Sequence[tuple[str, str]]) -> None:
     """Save each choice, printing its line before the next write; the first failure ends it."""
     changed = False
+    recreated = settings_service.recreate_note()
     try:
         for name, value in choices:
             if message := setup_flow.save_choice(name, value):
@@ -60,6 +69,8 @@ def _save_choices(steps: _Steps, choices: Sequence[tuple[str, str]]) -> None:
             typer.echo(f"  Saved in {created}" if created else "  Unchanged.")
     except (ValueError, ServiceError, ConfigStoreError) as exc:
         steps.fail("settings", str(exc))
+    if recreated and settings_service.recreate_note() is None:
+        common.warn(recreated)
 
 
 def _key_step(steps: _Steps, use: str, *, writable: bool) -> None:
@@ -387,12 +398,14 @@ def setup(
             launcher=launcher,
             no_restart=no_restart,
         )
-        espanso = setup_guide.espanso_row(doctor.espanso_check(deploy.run_command, None)[0])
-        line = f"{espanso.label}: {espanso.text}"
-        if espanso.status == setup_guide.FAILED:
-            steps.later(line)
-        else:
-            typer.echo(f"  {line}")
+        steps.row(setup_guide.espanso_row(doctor.espanso_check(deploy.run_command, None)[0]))
+
+    if answer != setup_guide.CLOUD:
+        triggers = assets.triggers()
+        servers = doctor.local_servers_check(layers, settings, triggers, False)
+        if model := setup_guide.model_row(answer, triggers, settings, servers):
+            steps.heading("Local triggers")
+            steps.row(model)
 
     steps.heading("Smoke test (a stub on 127.0.0.1; no provider is called)")
     if smoke_test:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import itertools
 import json
 import socket
 import threading
@@ -8,6 +9,7 @@ import urllib.request
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -16,6 +18,7 @@ from conftest import resolved_settings
 
 from promptmend.factory import make_provider
 from promptmend.gate import GatedProvider
+from promptmend.providers import base
 from promptmend.providers.anthropic import ANTHROPIC_VERSION, AnthropicProvider
 from promptmend.providers.base import (
     FILTERED_NOTE,
@@ -29,6 +32,7 @@ from promptmend.providers.base import (
 )
 from promptmend.providers.ollama import OllamaProvider
 from promptmend.providers.openai_compatible import OpenAICompatibleProvider
+from promptmend.providers.usage import AttemptList
 
 if TYPE_CHECKING:
     from conftest import FakeHttp
@@ -461,6 +465,24 @@ def test_ollama_string_error(fake_http: FakeHttp) -> None:
     )
 
 
+# A 404 that names the model gives the command that gets it, for an Ollama that runs it here.
+@pytest.mark.parametrize(
+    ("local", "error", "pulls"),
+    [
+        (True, "model 'qwen3:8b' not found", True),
+        (True, "404 page not found", False),
+        (False, "model 'qwen3:8b' not found", False),
+    ],
+)
+def test_ollama_missing_model(fake_http: FakeHttp, local: bool, error: str, pulls: bool) -> None:
+    fake_http.reply({"error": error}, status_code=404)
+    with pytest.raises(ProviderError) as caught:
+        OllamaProvider("http://x", "qwen3:8b", local=local).generate("d", "s")
+    assert caught.value.status == 404
+    wanted = "Ollama does not have the model: `ollama pull qwen3:8b`"
+    assert (str(caught.value) == wanted) is pulls
+
+
 # Each wording Ollama has for a prompt longer than the context window becomes one short marker.
 @pytest.mark.parametrize(
     ("status", "error"),
@@ -865,6 +887,51 @@ def test_loopback_provider_bypasses_proxy(
     assert len(target_seen) == 1
 
 
+# A proxy setting httpx cannot use (SOCKS, whose package is not installed, or a URL it cannot
+# read) is named, never quoted: httpx's own errors show the user name, or the start of a
+# password with a / or # in it (#528). A valid HTTPS_PROXY next to it does not help.
+@pytest.mark.parametrize(
+    ("variable", "value"),
+    [
+        ("ALL_PROXY", "socks5://jane:hunter@proxyhost:1080"),
+        ("ALL_PROXY", "socks://jane:hunter@proxyhost:1080"),
+        ("HTTP_PROXY", "http://jane:hunter#22@proxyhost:8080"),
+        ("NO_PROXY", "[::1]"),
+    ],
+)
+def test_unusable_proxy_is_named_not_quoted(
+    monkeypatch: pytest.MonkeyPatch, variable: str, value: str
+) -> None:
+    _route_through_proxy(monkeypatch, "HTTPS_PROXY", "http://127.0.0.1:9")
+    monkeypatch.setenv(variable, value)
+    with pytest.raises(ProviderError) as caught:
+        post_json("OpenRouter", "https://openrouter.example.test/api/v1", 5, json={})
+    assert str(caught.value) == (
+        "OpenRouter: the proxy settings cannot be used: HTTPS_PROXY, HTTP_PROXY, ALL_PROXY or "
+        "the system proxy must be an http:// or https:// address (no SOCKS), and NO_PROXY a "
+        "list of hosts"
+    )
+    assert caught.value.__suppress_context__  # nothing that prints the chain quotes it either
+
+
+# httpx loads some modules only here: one that is broken is not blamed on the proxy.
+def test_broken_install_is_no_proxy_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(**_options: object) -> None:
+        raise ImportError("DLL load failed while importing _ssl", name="_ssl")
+
+    monkeypatch.setattr(httpx, "Client", broken)
+    with pytest.raises(ImportError, match="DLL load failed"):
+        post_json("OpenRouter", "https://openrouter.example.test/api/v1", 5, json={})
+
+
+# A provider on this machine never reads the proxy settings, so a SOCKS proxy is no error.
+def test_loopback_provider_ignores_a_socks_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
+    with _http_server(_ollama_body("ok")) as (target, seen):
+        _route_through_proxy(monkeypatch, "ALL_PROXY", "socks5://jane:hunter@proxyhost:1080")
+        assert OllamaProvider(target, "m").generate("d", "s") == "ok"
+    assert len(seen) == 1
+
+
 # A remote endpoint still goes through the configured proxy, which corporate networks need.
 @pytest.mark.parametrize("route", ["HTTP_PROXY", "system"])
 def test_remote_provider_keeps_proxy(monkeypatch: pytest.MonkeyPatch, route: str) -> None:
@@ -1049,6 +1116,40 @@ def test_timeout_is_not_retried(fake_http: FakeHttp) -> None:
     with pytest.raises(ProviderError, match=r"^Ollama timed out after 30s$"):
         _remote().generate("d", "s")
     assert len(fake_http.requests) == 1
+
+
+# A connection that never opens names its own limit and what to check, not a setting that does
+# not change it (#528); no retry, and still a timeout in the history. When the whole time is
+# over (a limit no longer than the connect limit, or a host whose addresses each took it), the
+# timed-out marker is the right one.
+@pytest.mark.parametrize(
+    ("timeout", "elapsed", "message"),
+    [
+        (
+            30,
+            10,
+            "Ollama: no connection within 10s: check the network, VPN or proxy, and that the "
+            "server is on",
+        ),
+        (30, 31, "Ollama timed out after 30s: raise it"),
+        (10, 0, "Ollama timed out after 10s: raise it"),
+    ],
+    ids=["connect-limit", "several-addresses", "short-limit"],
+)
+def test_connect_timeout(
+    fake_http: FakeHttp, monkeypatch: pytest.MonkeyPatch, timeout: float, elapsed: int, message: str
+) -> None:
+    clock = itertools.count(step=elapsed)  # so much later at each look
+    monkeypatch.setattr(base, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+    fake_http.exc = httpx.ConnectTimeout("timed out")
+    attempts = AttemptList()
+    provider = OllamaProvider(
+        "http://x", "m", timeout=timeout, timeout_hint="raise it", observer=attempts
+    )
+    with pytest.raises(ProviderError) as caught:
+        provider.generate("d", "s")
+    assert str(caught.value) == message
+    assert [a.error_kind for a in attempts] == ["timeout"]
 
 
 # The timed-out marker ends with the hint make_provider() gives the provider.

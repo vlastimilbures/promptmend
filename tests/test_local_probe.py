@@ -32,9 +32,9 @@ def real_get(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.usefixtures("real_get")
 def test_any_answer_counts(fake_http: FakeHttp) -> None:
     fake_http.reply({"models": []})
-    assert local_probe.answers("http://localhost:11434/api/tags") is True
+    assert local_probe.ask("http://localhost:11434/api/tags")[0] is True
     fake_http.reply(None, status_code=404)
-    assert local_probe.answers("http://127.0.0.1:1234/v1/models") is True
+    assert local_probe.ask("http://127.0.0.1:1234/v1/models")[0] is True
     assert [c["url"] for c in fake_http.calls] == [
         "http://localhost:11434/api/tags",
         "http://127.0.0.1:1234/v1/models",
@@ -46,13 +46,50 @@ def test_any_answer_counts(fake_http: FakeHttp) -> None:
 @pytest.mark.usefixtures("real_get")
 def test_no_answer(fake_http: FakeHttp) -> None:
     fake_http.exc = httpx.ConnectError("refused")
-    assert local_probe.answers("http://localhost:11434/api/tags") is False
+    assert local_probe.ask("http://localhost:11434/api/tags")[0] is False
 
 
 @pytest.mark.usefixtures("real_get")
 def test_another_host_is_never_asked(fake_http: FakeHttp) -> None:
-    assert local_probe.answers("https://ollama.example.com/api/tags") is None
+    assert local_probe.ask("https://ollama.example.com/api/tags")[0] is None
     assert fake_http.calls == []
+
+
+@pytest.mark.usefixtures("real_get")
+def test_only_ollamas_list_names_models(fake_http: FakeHttp) -> None:
+    fake_http.reply({"models": [{"name": "qwen3:8b"}, {"name": "llama4:latest"}]})
+    reply = local_probe.ask("http://localhost:11434/api/tags")
+    assert reply == (True, ["qwen3:8b", "llama4:latest"])
+    unreadable: list[object] = [{"data": [{"id": "m"}]}, {"models": [{}]}, {"models": None}, []]
+    for body in unreadable:
+        fake_http.reply(body)
+        reply = local_probe.ask("http://localhost:11434/api/tags")
+        assert reply == (True, None)
+
+
+# A model that is still loading, say: something accepted the connection.
+@pytest.mark.usefixtures("real_get")
+def test_a_slow_server_is_there(fake_http: FakeHttp) -> None:
+    fake_http.exc = httpx.ReadTimeout("slow")
+    assert local_probe.ask("http://localhost:11434/api/tags") == (True, None)
+    fake_http.exc = httpx.ConnectTimeout("Windows retries a refused connect")
+    assert local_probe.ask("http://localhost:11434/api/tags") == (False, None)
+
+
+@pytest.mark.parametrize(
+    ("model", "full"),
+    [
+        ("QWEN3:8B", "qwen3:8b"),
+        (" qwen3:8b ", "qwen3:8b"),
+        ("qwen3:8b:local", "qwen3:8b"),
+        ("qwen3:8b@sha256:12", "qwen3:8b"),
+        ("registry.ollama.ai/library/qwen3", "qwen3:latest"),
+        ("me/qwen3:8b", "me/qwen3:8b"),
+        ("localhost:5000/me/mine", "localhost:5000/me/mine:latest"),
+    ],
+)
+def test_full_name(model: str, full: str) -> None:
+    assert local_probe.full_name(model) == full
 
 
 # --- Timings on the real network stack, loopback only (#365) ---------------------------------
@@ -170,9 +207,9 @@ def test_closed_port_probe_ends_within_its_timeout() -> None:
     # On Windows a localhost probe waits out its timeout twice: ::1, then 127.0.0.1.
     for host, attempts in (("localhost", 2), ("127.0.0.1", 1)):
         url = f"http://{host}:{port}"
-        probe = partial(local_probe.answers, f"{url}/api/tags")
+        probe = partial(local_probe.ask, f"{url}/api/tags")
         bound = _bound(False, attempts * _TIMEOUT_MS + _MARGIN_MS)
-        timings.run(f"probe {host} closed", probe, False, bound)
+        timings.run(f"probe {host} closed", probe, (False, None), bound)
         # A trigger's POST when Ollama is not running. post_json makes no retry of its own
         # for a loopback URL, but Windows retries the refused connect at the socket level, so
         # there it takes about 2 s per address and is not run.
@@ -187,8 +224,9 @@ def test_ipv4_only_server_answers_fast_on_127_0_0_1(ipv4_server: int) -> None:
     for host in ("127.0.0.1", "localhost"):
         url = f"http://{host}:{ipv4_server}"
         ipv4 = host == "127.0.0.1"
-        probe = partial(local_probe.answers, f"{url}/api/tags")
-        timings.run(f"probe {host}", probe, True, _bound(ipv4, _TIMEOUT_MS + _MARGIN_MS))
+        probe = partial(local_probe.ask, f"{url}/api/tags")
+        bound = _bound(ipv4, _TIMEOUT_MS + _MARGIN_MS)
+        timings.run(f"probe {host}", probe, (True, []), bound)
         # The trigger path's own POST, as a provider sends a draft to a local Ollama: on
         # Windows ``localhost`` pays for a refused ::1 first, hence the 127.0.0.1 defaults.
         post = partial(base.post_json, "Ollama", f"{url}/api/chat", 5.0, json={"model": "m"})

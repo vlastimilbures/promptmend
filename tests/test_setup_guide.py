@@ -442,6 +442,43 @@ def test_espanso_row_says_whether_the_triggers_can_run() -> None:
     assert setup_guide.espanso_row(None).status == setup_guide.UNKNOWN
 
 
+def test_model_row_says_whether_a_local_trigger_can_run() -> None:
+    triggers = assets.triggers()
+
+    def row(
+        ollama: bool | None,
+        lmstudio: bool,
+        missing: str | None = None,
+        use: str = "local",
+        **settings: str,
+    ) -> str | None:
+        servers = {
+            "ollama": {"answers": ollama, "missing_model": missing},
+            "lmstudio": {"answers": lmstudio, "missing_model": None},
+        }
+        check = doctor.Check("local_servers", doctor.INFO, "doctor's words", {"servers": servers})
+        found = setup_guide.model_row(use, triggers, _settings(**settings), check)
+        assert found is None or found.text == "doctor's words"
+        return found.status if found else None
+
+    assert row(True, False) == row(False, True, use="both") == setup_guide.OK
+    assert row(False, False) == setup_guide.FAILED
+    # A program on LM Studio's port does not hide the missing model.
+    assert row(True, True, "qwen3:8b") == setup_guide.FAILED
+    assert row(None, False) == setup_guide.UNKNOWN  # a refused URL: not asked
+    # A cloud model's Ollama is no local trigger's; after cloud there is no row.
+    assert row(True, False, ollama_model="m:cloud") == setup_guide.FAILED
+    assert row(False, False, use="cloud") is None
+    away = {"ollama_model": "m:cloud", "lmstudio_base_url": "https://lm.example.com/v1"}
+    assert row(False, False, **away) is None
+    # A check that failed, or none yet: nobody knows.
+    broken = doctor.Check("local_servers", doctor.FAIL, "check failed: OSError")
+    for check in (broken, None):
+        unknown = setup_guide.model_row("local", triggers, _settings(), check)
+        assert unknown is not None
+        assert unknown.status == setup_guide.UNKNOWN
+
+
 def test_key_line_says_where_to_get_an_openrouter_key_only_when_it_is_asked_for() -> None:
     asked = setup_guide.KeyRow("OPENROUTER_API_KEY", False, None, ("-i-",), True)
     line = setup_guide.key_line(asked)
@@ -603,3 +640,18 @@ def test_a_fact_not_known_yet_is_neither_ok_nor_failed() -> None:
         ("test", ""),
         ("done", ""),
     ]
+
+
+def test_settings_row_is_only_for_a_file() -> None:
+    """A bad variable in setup's own environment may never reach Espanso: it has no row."""
+
+    def check(source: str) -> doctor.Check:
+        found = {"source": source, "message": "PROMPT_TIMEOUT is wrong", "warning": False}
+        message = "improve would stop with: PROMPT_TIMEOUT is wrong"
+        return doctor.Check("config", doctor.FAIL, message, {"valid": False, "findings": [found]})
+
+    row = setup_guide.settings_row(check("file:/x/config.toml"))
+    assert row is not None
+    assert (row.mark, row.text) == ("✗", "/x/config.toml: PROMPT_TIMEOUT is wrong")
+    assert setup_guide.settings_row(check("env")) is None
+    assert setup_guide.settings_row(None) is None

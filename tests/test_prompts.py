@@ -108,6 +108,21 @@ def test_default_examples_open_with_persona() -> None:
     assert with_persona.count(f"<CONTEXT>\n{PERSONA} ") == 2
 
 
+def test_persona_gets_a_missing_full_stop() -> None:
+    for bare in (PERSONA.removesuffix("."), "I am a tester (EU)"):
+        for typed in (bare, f"{bare} ", f"{bare}. "):
+            assert system_prompt("default", typed) == system_prompt("default", f"{bare}.")
+    assert system_prompt("default", "  ") == system_prompt("default")
+
+
+@pytest.mark.parametrize("end", [*".!?…。！？:：।۔؟", '."', ".”", "?'", "!)", "。」", '.")'])  # noqa: RUF001
+def test_persona_with_an_end_is_used_as_it_is(end: str) -> None:
+    persona = PERSONA.removesuffix(".") + end
+    text = system_prompt("default", persona)
+    assert f'open with "{persona}" If' in text
+    assert text.count(f"\n{persona} I ") == 2
+
+
 # The tokens are filled in one pass: a persona holding a token's text is pasted as written.
 def test_persona_holding_a_token_is_not_filled_again() -> None:
     persona = "I am {{PERSONA_RULE}} and {{PERSONA_OPENING}}."

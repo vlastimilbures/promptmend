@@ -51,6 +51,13 @@ class OllamaProvider(HttpProvider):
         try:
             data = self._post("/api/chat", payload, ollama_usage)
         except ProviderError as exc:
+            # The server's reason names the model (a wrong base URL's 404 does not). Pulling it
+            # here helps only when the server is this machine's.
+            if exc.status == 404 and self.local and self.model and self.model in str(exc):
+                raise ProviderError(
+                    f"{self.label} does not have the model: `ollama pull {self.model}`",
+                    status=exc.status,
+                ) from exc
             if not _TOO_LONG.search(str(exc)):
                 raise
             hint = f"; {self.context_hint}" if self.context_hint else ""

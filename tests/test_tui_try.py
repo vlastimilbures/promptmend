@@ -17,7 +17,7 @@ import httpx
 import pytest
 from textual.pilot import Pilot
 from textual.widgets import Button, Select, Static, TabbedContent, TextArea
-from tui_module import KEY, fixed_state, quick_of
+from tui_module import KEY, fixed_state, on_screen, quick_of
 
 from promptmend import pipeline, prompt_builder, smoke, try_run
 from promptmend.config import ConfigLayers
@@ -150,6 +150,69 @@ async def run(app: ManageApp, pilot: Pilot[int], draft: str, **picks: str) -> No
         await pilot.pause()
     await pilot.click("#try-run")
     await settle(pilot)
+
+
+@pytest.mark.parametrize("target", [STUB, REAL])
+def test_the_result_scrolls_into_view_at_80x24(
+    cloud: None, monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    done = try_run.Outcome("A better prompt.", False, "", None)
+
+    def answered(*_: Any, show: Callable[[try_run.Outcome], None], **__: Any) -> try_run.Outcome:
+        show(done)
+        return done
+
+    monkeypatch.setattr(try_run, "run", answered)
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await run(app, pilot, DRAFT, target=target)
+        if target == REAL:
+            await pilot.press("y")
+            await settle(pilot)
+        assert tab(app).query_one("#try-result", TextArea).text == "A better prompt."
+        assert app.screen.focused is tab(app).query_one("#try-result")
+        assert on_screen(app, "#try-result")
+        await pilot.press("1")  # it is read-only: the keys still work
+        assert app.main.query_one(TabbedContent).active == "home"
+
+    drive(scenario, size=(80, 24))
+
+
+@pytest.mark.usefixtures("loopback_only")
+@pytest.mark.parametrize("used", ["draft", "another tab"])
+def test_a_finished_run_never_takes_the_focus_from_what_is_used(
+    monkeypatch: pytest.MonkeyPatch, used: str
+) -> None:
+    release = threading.Event()
+    real_run = try_run.run
+
+    def held(*args: Any, **kwargs: Any) -> try_run.Outcome:
+        assert release.wait(10)
+        return real_run(*args, **kwargs)
+
+    monkeypatch.setattr(try_run, "run", held)
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        pane = tab(app)
+        draft = pane.query_one("#try-draft", TextArea)
+        draft.load_text(DRAFT)
+        await pick(app, pilot, "target", STUB)
+        await pilot.click("#try-run")
+        await pilot.pause()
+        assert pane.running
+        if used == "draft":
+            draft.focus()
+        else:
+            await pilot.press("1")
+        await pilot.pause()
+        focused = app.screen.focused
+        release.set()
+        await settle(pilot)
+        assert not pane.running
+        assert app.screen.focused is focused
+        assert app.main.query_one(TabbedContent).active == ("try" if used == "draft" else "home")
+
+    drive(scenario)
 
 
 @pytest.mark.usefixtures("loopback_only")
@@ -627,6 +690,7 @@ def test_an_invalid_setting_fails_closed(
         await run(app, pilot, DRAFT, target=target)
         # No dialog: nothing to confirm when the settings do not load.
         assert not isinstance(app.screen, ConfirmModal)
+        assert app.screen.focused is tab(app).query_one("#try-result")
 
     seen = drive(scenario)
     assert seen.result.startswith("[promptmend: ")

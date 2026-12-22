@@ -164,13 +164,20 @@ DataTable { height: auto; max-height: 14; margin-bottom: 1; }
 #try-options SelectCurrent Static#label { text-wrap: nowrap; text-overflow: ellipsis; }
 #try-usage { margin-top: 1; color: $text-muted; }
 #try-result { height: 10; }
+/* A dialog taller than the window scrolls, its buttons staying at the bottom. The preview and
+   the pick list take a part of the window and scroll inside themselves. */
 ModalScreen { align: center middle; }
 .dialog {
     width: 100; max-width: 95%; height: auto; max-height: 90%;
-    border: thick $primary; background: $surface; padding: 1 2;
+    border: thick $primary; background: $surface; padding: 1 2; overflow-y: auto;
 }
-.dialog-title { width: 100%; text-style: bold; margin-bottom: 1; }
-.preview { height: auto; max-height: 18; border: round $panel-lighten-2; margin-bottom: 1; }
+.dialog > .buttons, #about-close { dock: bottom; }
+.dialog-title { text-style: bold; margin-bottom: 1; }
+.preview { height: auto; max-height: 40vh; border: round $panel-lighten-2; margin-bottom: 1; }
+FormModal .preview { max-height: 30vh; }
+PickModal .preview { border: none; }
+#pick { max-height: 30vh; }
+.dialog Label { width: 100%; }
 .dialog Select, .dialog Input { margin-bottom: 1; }
 /* The setup wizard: the steps on the left, one step at a time on the right. */
 #setup { height: 1fr; }
@@ -185,6 +192,7 @@ ModalScreen { align: center middle; }
 #setup-welcome-notes { margin-top: 1; }
 #setup-steps Input { margin-bottom: 1; }
 #setup-next { margin-top: 1; text-style: bold; }
+#setup-files, #setup-servers { margin-top: 1; }
 #setup-nav { height: auto; }
 """
 

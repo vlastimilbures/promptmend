@@ -5,7 +5,6 @@ from __future__ import annotations
 
 from datetime import timedelta
 from pathlib import Path
-from typing import Any
 
 from rich.text import Text
 from textual import on
@@ -49,7 +48,7 @@ class HistoryPane(Pane):
         )
         yield Static("", markup=False, id="disclosure")
         yield Select(
-            [(f"By {g}", g) for g in history.GROUP_BY],
+            [(usage.by_label(g), g) for g in history.GROUP_BY],
             value="trigger",
             allow_blank=False,
             id="group-by",
@@ -177,11 +176,7 @@ class HistoryPane(Pane):
             if not raw:
                 raise settings_service.ServiceError("enter the file to write")
             settings_service.refuse_key(raw, "the file")
-            path = Path(raw).expanduser()
-            fmt: Any = values["format"]
-            with path.open("x", encoding="utf-8", newline="") as out:
-                count = self._store().export(out, fmt)
-            return f"Exported {count} call(s) to {path}"
+            return usage.export_file(self._store(), Path(raw).expanduser(), fmt)
 
         fmt, raw = values["format"], values["path"].strip()
         # A path that looks like a key is never shown.

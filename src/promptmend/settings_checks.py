@@ -1,5 +1,6 @@
 """What the effective settings mean: the persona the gate's patterns match, the gate packs
-PROMPT_GATE_PACKS leaves off, and the providers the rewrite triggers run on.
+PROMPT_GATE_PACKS leaves off, an endpoint saved inside a model's name, and the providers the
+rewrite triggers run on.
 
 Doctor (doctor.py), `config validate` (commands/settings.py), setup (setup_guide.py) and the
 warnings after a save (settings_service.py) share these without importing each other. They
@@ -32,6 +33,37 @@ def rewrites(triggers: Sequence[assets.Trigger], settings: config.Settings) -> d
     for trigger, provider in trigger_providers(triggers, settings):
         found.setdefault(provider, []).append(trigger)
     return found
+
+
+# --- the OpenRouter models ------------------------------------------------------------------
+
+# Each OpenRouter model setting with the one that holds its endpoint pin.
+_MODEL_ENDPOINTS = {
+    "OPENROUTER_MODEL": "OPENROUTER_ENDPOINT",
+    "OPENROUTER_PRO_MODEL": "OPENROUTER_PRO_ENDPOINT",
+}
+
+
+def model_problem(name: str, value: str) -> str | None:
+    """The problem when ``value``, for setting ``name``, is `model@endpoint`: only --model
+    splits that form, so OpenRouter would get all of it as the model's name. Its own
+    `@preset/…` names, alone or after a model, are no endpoint."""
+    model, _, endpoint = value.partition("@")
+    if name not in _MODEL_ENDPOINTS or not model or not endpoint or endpoint.startswith("preset/"):
+        return None
+    return (
+        f"{name} takes the model alone, not model@endpoint: set {name} to the part before "
+        f"the @ and {_MODEL_ENDPOINTS[name]} to the part after it (empty for `auto`)"
+    )
+
+
+def model_problems(settings: config.Settings) -> list[str]:
+    """model_problem() for both settings as they are now."""
+    models = {
+        "OPENROUTER_MODEL": settings.openrouter_model,
+        "OPENROUTER_PRO_MODEL": settings.openrouter_pro_model,
+    }
+    return [problem for item in models.items() if (problem := model_problem(*item))]
 
 
 # --- the persona ---------------------------------------------------------------------------

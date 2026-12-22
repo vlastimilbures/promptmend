@@ -188,6 +188,12 @@ ESPANSO_URL = "https://espanso.org/install/"
 # Before Done's next step while Espanso is missing or stopped.
 ESPANSO_FIRST = "Get Espanso running first: until then no trigger does anything."
 
+# Done's closing line while the saved settings stop every trigger (settings_row()).
+SETTINGS_FIRST = (
+    "Fix the settings first: until then every trigger stops. `promptmend config validate` "
+    "checks them."
+)
+
 # The test step and the next step when the answer is local but no trigger stays local.
 NO_LOCAL_TRIGGER = "no trigger stays on this computer with your settings"
 
@@ -234,9 +240,9 @@ CURRENT = "▶"
 
 @dataclass(frozen=True)
 class DoneRow:
-    """One line of the Done checklist. ``step`` is the step it belongs to: the Triggers row
-    to "use", each needed key's to "keys", Profile and Output to theirs, Match files and
-    Espanso to "espanso" and Test to "test"; Welcome and Done have none."""
+    """One line of the Done checklist. ``step`` is the step it belongs to: Settings, Triggers
+    and Local model to "use", each needed key's to "keys", Profile and Output to theirs, Match
+    files and Espanso to "espanso" and Test to "test"; Welcome and Done have none."""
 
     status: str
     label: str
@@ -446,6 +452,26 @@ def smoke_outcome(results: Sequence[bool | None]) -> bool | None:
     return True
 
 
+def model_row(
+    use: str, triggers: Sequence[assets.Trigger], settings: Settings, servers: Check | None
+) -> DoneRow | None:
+    """Whether a local trigger can run after the answer local or both, in the words of
+    doctor's `local_servers` check (``setup --non-interactive`` prints it too). None after
+    cloud, or when no trigger stays on this computer."""
+    kept = _split(triggers, settings)[1]
+    if use == CLOUD or not kept:
+        return None
+    if servers is None:
+        return DoneRow(UNKNOWN, "Local model", "not checked yet", "use")
+    found = [servers.data.get("servers", {}).get(provider, {}) for _, provider in kept]
+    answers = [info.get("answers") for info in found]
+    if any(info.get("missing_model") for info in found) or set(answers) == {False}:
+        status = FAILED
+    else:
+        status = OK if True in answers else UNKNOWN
+    return DoneRow(status, "Local model", servers.message, "use")
+
+
 def next_step(use: str, triggers: Sequence[assets.Trigger], settings: Settings) -> str:
     """How to try it: the first trigger the answer leaves usable (the local test run's for
     local, the cloud one's, -i-, for cloud and both), and what happens by PROMPT_OUTPUT."""
@@ -636,6 +662,19 @@ def shown_choice(name: str, value: str, overrides: Mapping[str, str]) -> str:
     )
 
 
+def settings_row(check: Check | None) -> DoneRow | None:
+    """The settings file that stops every trigger, with its path, from doctor's `config` check
+    (which tells it from a finding that does no harm); None when there is none, or before that
+    check is made."""
+    if check is None or check.data.get("valid", True):
+        return None
+    for finding in check.data["findings"]:
+        source, message = finding["source"], finding["message"]
+        if source.startswith("file:") and check.message.endswith(message):
+            return DoneRow(FAILED, "Settings", f"{source.removeprefix('file:')}: {message}", "use")
+    return None
+
+
 def _use_row(settings: Settings, use: str, legacy: str | None, from_env: bool) -> DoneRow:
     """The answer, checked against PROMPT_LOCAL_ONLY (use_problem(): it may not have been
     saved, in legacy mode, or an environment variable may outrank config.toml)."""
@@ -663,6 +702,8 @@ def done_rows(
     overrides: Mapping[str, str] | None = None,
     reading: bool = False,
     espanso: Check | None = None,
+    model: DoneRow | None = None,
+    config: Check | None = None,
 ) -> list[DoneRow]:
     """What is set and what is left; ``use`` is the Cloud or local step's answer and
     ``legacy`` the .env PROMPTMEND_ENV names, where a missing setting or key then goes. A step
@@ -674,7 +715,8 @@ def done_rows(
     with ``overrides`` naming an environment variable that changes them. Each row names its
     step (DoneRow), so the rail's marks come from these rows (rail()). ``reading``: the match
     folder is still being read (no ``plan`` yet, and no error), so Match files is UNKNOWN.
-    ``espanso`` is doctor's check of that name (espanso_row())."""
+    ``espanso`` and ``config`` are doctor's checks of those names (espanso_row(),
+    settings_row()) and ``model`` the row model_row() gives."""
     shown = saved or settings
     over = overrides or {}
     name = profile_setting(use)
@@ -686,6 +728,10 @@ def done_rows(
         DoneRow(OK, "Profile", profile, "profile"),
         DoneRow(OK, "Output", shown_choice("PROMPT_OUTPUT", shown.output, over), "output"),
     ]
+    if model:
+        rows.insert(1, model)
+    if broken := settings_row(config):
+        rows.insert(0, broken)
     for key in keys:
         if not key.needed:
             continue

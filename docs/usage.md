@@ -53,7 +53,8 @@ you opt into. So `-il-` and `-ilm-` are always active, even with no Ollama or LM
 installed, and `-ic-` and `-io-` ship commented out (uncomment one once its key,
 `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, is set). A local trigger whose server does not answer
 pastes an error marker. `promptmend doctor` (`local_servers`) and the interface's Triggers tab
-(State `needs Ollama`, `needs LM Studio`) say so; they ask only a server on this machine, with one short request, never a trigger.
+(State `needs Ollama`, `needs LM Studio`) say so; they ask only a server on this machine, with one short request, never a trigger. `doctor` and
+setup also say when Ollama does not have `OLLAMA_MODEL`, with the `ollama pull` command.
 `doctor`'s `keys` check names the deployed triggers that need each missing key.
 
 For a draft that pastes an email, a thread or a document to work on, use `-ip-`. The pro
@@ -218,7 +219,9 @@ The four picks reach the CLI as `--model`, `--effort`, `--max-tokens` and `--tim
 one whole argument, on top of `--tier pro`. In `--model`, the part before `@` is the model and
 the part after it replaces the `OPENROUTER_PRO_ENDPOINT` pin for this call, so
 `google/gemini-3.5-flash-lite@google-ai-studio/flex` runs that model on Google AI Studio's
-flex endpoint.
+flex endpoint. To keep such a choice as the default, save the two parts in their own settings:
+`OPENROUTER_PRO_MODEL` and `OPENROUTER_PRO_ENDPOINT` (for `-i-`, `OPENROUTER_MODEL` and
+`OPENROUTER_ENDPOINT`), which take no `model@endpoint`.
 
 - Many reasoning models count thinking tokens against the max-tokens cap, so pair `high`
   effort with `8000` or more, or the rewrite can come back cut short.

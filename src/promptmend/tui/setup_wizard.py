@@ -20,7 +20,7 @@ the app) still quits the whole interface."""
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, ClassVar, cast
 
 from rich.text import Text
@@ -103,6 +103,8 @@ class SetupScreen(Screen[None]):
         self.keys: list[setup_guide.KeyRow] = []
         # The Cloud or local step's answer, once Next was pressed on it.
         self.use: str | None = None
+        # What could not be saved: a step (its choice) or a key's name.
+        self.unsaved: set[str] = set()
         # The setting `setup --profile` prefills (_prefill_setting()), fixed at the first fill.
         self.prefill_for: str | None = None
 
@@ -150,15 +152,18 @@ class SetupScreen(Screen[None]):
                         yield OptionList(id="setup-outputs")
                     with VerticalScroll(id="setup-espanso"):
                         yield Static(setup_guide.ESPANSO_INTRO, classes="note", markup=False)
-                        yield Static("Reading the match folder…", id="setup-files", markup=False)
+                        # Above the files, whose paths can wrap: on screen at 80x24.
                         yield Horizontal(
                             self._button("setup-deploy", "Deploy the match files"),
                             classes="buttons",
                         )
+                        yield Static("Reading the match folder…", id="setup-files", markup=False)
                     with VerticalScroll(id="setup-test"):
                         yield Static("", id="setup-test-intro", classes="note", markup=False)
+                        yield Horizontal(
+                            self._button("setup-run-test", "Run the test"), classes="buttons"
+                        )
                         yield Static("", id="setup-servers", classes="note", markup=False)
-                        yield Horizontal(self._button("setup-run-test", "Run the test"))
                     with VerticalScroll(id="setup-done"):
                         yield Static("", id="setup-summary")
                         yield Static("", id="setup-next", markup=False)
@@ -251,7 +256,7 @@ class SetupScreen(Screen[None]):
             setup_guide.output_intro(state.settings)
         )
         self._fill("#setup-outputs", setup_guide.output_choices(saved), self.options.output)
-        self._show_test_intro(state)
+        self._show_test(state)
         self._show_keys(state)
         self.query_one("#setup-keys-intro", Static).update(
             setup_guide.legacy_keys_intro(legacy) if legacy else setup_guide.KEYS_INTRO
@@ -260,15 +265,6 @@ class SetupScreen(Screen[None]):
         for name in secret_names():
             self.query_one(f"#setup-key-{name}", Input).display = not legacy
         self.query_one("#setup-save-keys", Button).display = not legacy
-        servers = state.report.check("local_servers")
-        line = servers.message if servers else ""
-        if not state.full:  # a quick State
-            line = (
-                "Checking whether a local server answers…"
-                if state.failed is None
-                else "Not checked whether a local server answers: the checks could not run."
-            )
-        self.query_one("#setup-servers", Static).update(line)
         # The Espanso step reads its own plan: once per reload (its full State), and at once
         # the first time, so a quick State never asks Espanso twice.
         if state.full or not self.plan_asked:
@@ -422,9 +418,10 @@ class SetupScreen(Screen[None]):
         if state is None:
             return None
         saved = setup_flow.saved_settings(state.settings)
-        return setup_guide.done_rows(
+        use = self.answer(state.settings)
+        rows = setup_guide.done_rows(
             state.settings,
-            self.answer(state.settings),
+            use,
             self.keys,
             self.plan,
             self.tested,
@@ -435,7 +432,17 @@ class SetupScreen(Screen[None]):
             overrides=setup_flow.env_overrides(state.layers, saved),
             reading=self.plan is None and self.plan_error is None,
             espanso=state.report.check("espanso"),
+            model=setup_guide.model_row(
+                use, state.triggers, state.settings, state.report.check("local_servers")
+            ),
+            config=state.report.check("config"),
         )
+        return [
+            replace(row, status=setup_guide.FAILED, text=f"not saved; in use: {row.text}")
+            if row.ok and not self.unsaved.isdisjoint((row.step, row.label))
+            else row
+            for row in rows
+        ]
 
     def _repaint(self) -> None:
         """After a fact changed off a move (a plan read, a test run): the rail, and the Done
@@ -490,34 +497,25 @@ class SetupScreen(Screen[None]):
         if command is not None:
             self.manage.log_action(teach.Entry(command, message, error))
 
-    def attempt(self, action: Callable[[], str | None], command: str | None = None) -> bool:
-        try:
-            message = action()
-        except Exception as exc:
-            self.report(error_message(exc), error=True, command=command)
-            return False
-        if message:
-            self.report(message, command=command)
-            self.manage.reload()
-        return True
-
     # --- Moving ---------------------------------------------------------------------------
 
     @on(Button.Pressed, "#setup-next-step")
     def action_next(self) -> None:
         if self.working:
             return
-        # Cleared before the save, not after: what a save says (an environment variable that
-        # overrides it, say) stays on screen on the step that follows.
+        # Cleared before the save, not after: what a save says (why it failed, an environment
+        # variable that overrides it) stays on screen on the step that follows. A failed write
+        # holds nobody back: Done lists what is left.
         self.report("")
-        if self.at == "use" and not self._save_use():
-            return
-        if self.at == "keys" and not self._save_keys():
-            return
-        if self.at == "profile" and not self._save_profile():
-            return
-        if self.at == "output" and not self._save_picked("PROMPT_OUTPUT", "#setup-outputs"):
-            return
+        if self.at == "use":
+            self._save_use()
+        elif self.at == "keys":
+            if not self._save_keys():  # a key that was refused, so it can be corrected here
+                return
+        elif self.at == "profile":
+            self._save_profile()
+        elif self.at == "output":
+            self._save_picked("PROMPT_OUTPUT", "#setup-outputs")
         i = self.order.index(self.at) if self.at in self.order else 0
         self._move(self.order[min(i + 1, len(self.order) - 1)])
 
@@ -533,15 +531,15 @@ class SetupScreen(Screen[None]):
         self._move(self.order[i - 1])
 
     def _move(self, step: str) -> None:
-        """Go to ``step``; the Espanso step reads everything again (its folder, and whether
-        Espanso runs, for Done), since Espanso may have been installed or started since. Not
-        while a read still runs: that one fills the step."""
+        """Go to ``step``; the Espanso step and Done read everything again, since Espanso or a
+        local model may have been installed or started since. Not while a read still runs:
+        that one fills the step."""
         self.go(step)
         reading = any(
             worker.group in ("load", "setup-plan") and not worker.is_finished
             for worker in self.app.workers
         )
-        if step == "espanso" and not reading:
+        if step in ("espanso", "done") and not reading:
             self.manage.reload()
 
     @on(Input.Submitted)
@@ -551,43 +549,43 @@ class SetupScreen(Screen[None]):
 
     # --- Steps ----------------------------------------------------------------------------
 
-    def _save_use(self) -> bool:
+    def _save_use(self) -> None:
         """The Cloud or local answer: PROMPT_LOCAL_ONLY=true for local, removed for cloud or
-        both; kept for the test and Done steps even where it cannot be saved."""
+        both; kept for the test and Done steps even where it cannot be saved (Done's Triggers
+        row then compares it with what is saved)."""
         option = self.query_one("#setup-uses", OptionList).highlighted_option
         if option is None or option.id is None:
-            return True
+            return
         # Before the save, whose reload already reads the saved answer back.
         before = self._profile_setting()
-        if not self._save_picked(setup_flow.LOCAL_ONLY, "#setup-uses", setup_flow.local_only_value):
-            return False
+        self._save_picked(setup_flow.LOCAL_ONLY, "#setup-uses", setup_flow.local_only_value)
         if option.id != self.use:
             self.tested = None  # a result for another answer's path says nothing about this one
         self.use = option.id
         if self.manage.state is not None:
-            self._show_test_intro(self.manage.state)
+            self._show_test(self.manage.state)
             self._show_keys(self.manage.state)
             # Local's Profile step sets another setting: its list starts on that one's value.
             self._show_profiles(self.manage.state, fresh=self._profile_setting() != before)
-        return True
 
-    def _save_profile(self) -> bool:
+    def _save_profile(self) -> None:
         """The Profile step: the picked profile in the answer's setting. An empty
         PROMPT_LOCAL_PROFILE stays empty when the pick is what it resolves to
         (setup_flow.profile_choice())."""
         name = self._profile_setting()
         state = self.manage.state
         if state is None:
-            return self._save_picked(name, "#setup-profiles")
+            self._save_picked(name, "#setup-profiles")
+            return
         saved = setup_flow.saved_settings(state.settings)
-        return self._save_picked(
+        self._save_picked(
             name, "#setup-profiles", lambda picked: setup_flow.profile_choice(name, picked, saved)
         )
 
-    def _save_picked(self, name: str, selector: str, value_of: Callable[[str], str] = str) -> bool:
+    def _save_picked(self, name: str, selector: str, value_of: Callable[[str], str] = str) -> None:
         option = self.query_one(selector, OptionList).highlighted_option
         if option is None or option.id is None:
-            return True
+            return
         value = value_of(option.id)
         legacy = settings_service.legacy_env()
         if legacy:
@@ -599,36 +597,52 @@ class SetupScreen(Screen[None]):
                     severity="warning",
                     markup=False,
                 )
-            return True
+            return
         command = teach.equivalent("config", *setup_flow.choice_command(name, value))
+        recreated = settings_service.recreate_note()
         try:
             message = setup_flow.save_choice(name, value)
         except Exception as exc:
-            self.report(error_message(exc), error=True, command=command)
-            return False
+            why = f"{error_message(exc)}; {name} was not saved in {paths.settings_file()}"
+            self.report(why, error=True, command=command)
+            if name != setup_flow.LOCAL_ONLY:
+                self.unsaved.add(self.at)
+            return
+        self.unsaved.discard(self.at)
         if message:
-            # Only the warning (an environment variable that overrides it) is carried onto
-            # the next step's screen; what was saved and where is in the log.
-            warning = "; ".join(settings_service.after_save(name))
+            # Only the warnings (an environment variable that overrides it, a config.toml
+            # created again) are carried onto the next step's screen; what was saved and where
+            # is in the log.
+            message = "; ".join(filter(None, [message, recreated]))
+            warning = "; ".join(filter(None, [recreated, *settings_service.after_save(name)]))
             self.report(message, command=command, shown=warning)
             self.manage.reload()
-        return True
 
     def _save_keys(self) -> bool:
-        """Save every key field typed into; an empty one keeps what is there."""
+        """Save every key field typed into; an empty one keeps what is there. False only when
+        a typed value is no key (ValueError); a failed write holds nobody back."""
         typed = [
             (name, field.value.strip())
             for name in secret_names()
             if (field := self.query_one(f"#setup-key-{name}", Input)).value.strip()
         ]
+        self.unsaved.difference_update(secret_names())
         if not typed or settings_service.legacy_env():
             return True
         command = "; ".join(teach.for_setting("set-key", name) for name, _ in typed)
-        ok = self.attempt(lambda: setup_flow.save_keys(typed), command=command)
-        if ok:
-            for name, _ in typed:
-                self.query_one(f"#setup-key-{name}", Input).value = ""
-        return ok
+        try:
+            message = setup_flow.save_keys(typed)
+        except Exception as exc:
+            self.report(error_message(exc), error=True, command=command)
+            if isinstance(exc, ValueError):
+                return False
+            self.unsaved.update(name for name, _ in typed)
+            return True
+        for name, _ in typed:
+            self.query_one(f"#setup-key-{name}", Input).value = ""
+        self.report(message, command=command)
+        self.manage.reload()
+        return True
 
     @on(Button.Pressed, "#setup-save-keys")
     def _save_keys_pressed(self) -> None:
@@ -711,10 +725,23 @@ class SetupScreen(Screen[None]):
     def _runs(self, state: State) -> list[setup_guide.SmokeRun]:
         return setup_guide.smoke_runs(self.answer(state.settings), state.triggers, state.settings)
 
-    def _show_test_intro(self, state: State) -> None:
+    def _show_test(self, state: State) -> None:
+        """The step for the answer: what the test runs, and, unless the answer is cloud, whether
+        a local server answers."""
         self.query_one("#setup-test-intro", Static).update(
             setup_guide.smoke_intro(self._runs(state))
         )
+        servers = state.report.check("local_servers")
+        line = servers.message if servers else ""
+        if not state.full:  # a quick State
+            line = (
+                "Checking whether a local server answers…"
+                if state.failed is None
+                else "Not checked whether a local server answers: the checks could not run."
+            )
+        note = self.query_one("#setup-servers", Static)
+        note.update(line)
+        note.display = self.answer(state.settings) != setup_guide.CLOUD
 
     @on(Button.Pressed, "#setup-run-test")
     def _test(self) -> None:
@@ -759,8 +786,11 @@ class SetupScreen(Screen[None]):
             summary.append(f"{row.label}: ", style="bold")
             summary.append(f"{row.text}\n")
         self.query_one("#setup-summary", Static).update(summary)
+        failed = {row.label for row in rows if row.status == setup_guide.FAILED}
         text = setup_guide.next_step(use, state.triggers, saved)
-        if any(row.label == "Espanso" and row.status == setup_guide.FAILED for row in rows):
+        if "Settings" in failed:
+            text = setup_guide.SETTINGS_FIRST
+        if "Espanso" in failed:
             text = f"{setup_guide.ESPANSO_FIRST}\n{text}"
         self.query_one("#setup-next", Static).update(text)
         if focus:

@@ -136,6 +136,13 @@ async def press(app: ManageApp, pilot: Pilot[int], selector: str) -> None:
     await settle(pilot)
 
 
+def on_screen(app: ManageApp, selector: str) -> bool:
+    """Whether the whole of a widget is in sight, not scrolled or cut away."""
+    screen = app.screen
+    shown = screen.find_widget(screen.query_one(selector))
+    return bool(shown.region) and shown.visible_region == shown.region
+
+
 def tab_changes(app: ManageApp) -> list[str]:
     """Every value TabbedContent.active takes from now on."""
     from textual.widgets import TabbedContent

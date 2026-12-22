@@ -30,6 +30,7 @@ from tui_module import (
     _with_env,
     drive,
     landed,
+    on_screen,
     press,
     ready,
     settle,
@@ -43,6 +44,7 @@ from promptmend import (
     config_store,
     deploy,
     history,
+    prompt_builder,
     settings_service,
     smoke,
     update_check,
@@ -3409,6 +3411,52 @@ def test_triggers_deploy_keeps_an_edited_file_by_default(espanso: FakeRunner) ->
     assert target.read_text("utf-8") == "matches: []  # mine\n"
 
 
+def test_the_deploy_dialogs_show_their_buttons_at_80x24(espanso: FakeRunner) -> None:
+    """However long the diffs and however many files were edited: what has to be chosen, and
+    the buttons, are in sight; a choice further down scrolls in with the focus."""
+    names = [s.name for s in _plan().steps]
+    for name in names:
+        text = "".join(f"# mine {n}\n" for n in range(40))
+        (espanso.root / "match" / name).write_text(text, encoding="utf-8")
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await pilot.press("4")
+        await press(app, pilot, "#show-diff")
+        assert on_screen(app, ".dialog-title")
+        assert on_screen(app, "#close")
+        await pilot.press("escape")
+        await press(app, pilot, "#deploy")
+        assert app.screen.focused is app.screen.query_one("#cancel")
+        for selector in (".dialog-title", "#cancel", "#submit", "#choice-0"):
+            assert on_screen(app, selector), selector
+        last = f"#choice-{len(names) - 1}"
+        app.screen.query_one(last).focus()
+        await settle(pilot)
+        assert on_screen(app, last)
+        assert on_screen(app, "#submit")
+
+    drive(scenario, size=(80, 24))
+
+
+def test_a_long_pick_list_leaves_its_buttons_on_screen() -> None:
+    """With many added profiles the list scrolls inside itself to the current one."""
+    folder = prompt_builder.user_profiles_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    for n in range(30):
+        (folder / f"mine{n:02}.md").write_text("Rewrite the draft.", encoding="utf-8")
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await pilot.press("2")
+        settings_tab(app)._pick(settings_model.BY_NAME["PROMPT_PROFILE"], "mine29")
+        await settle(pilot)
+        for selector in (".dialog-title", "#pick", "#cancel", "#use-default"):
+            assert on_screen(app, selector), selector
+        pick = app.screen.query_one("#pick", OptionList)
+        assert pick.scroll_offset.y == pick.max_scroll_y > 0
+
+    drive(scenario, size=(80, 24))
+
+
 def test_triggers_deploy_side_by_side(espanso: FakeRunner) -> None:
     target = espanso.root / "match" / "prompts-core.yml"
     target.write_text("matches: []  # mine\n", encoding="utf-8")
@@ -4014,6 +4062,33 @@ def test_cost_badges() -> None:
     assert history_pane._cost(row) == "none recorded"
 
 
+def test_history_failed_export_leaves_no_file(espanso: FakeRunner, tmp_path: Path) -> None:
+    history_path().parent.mkdir(parents=True, exist_ok=True)
+    history_path().write_bytes(b"not a database" * 1000)
+    out = tmp_path / "out.json"
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await pilot.press("5")
+        await press(app, pilot, "#export")
+        app.screen.query_one("#path", Input).value = str(out)
+        await press(app, pilot, "#submit")
+        assert pane(app, "history").last_message == "error: history database is corrupt"
+
+    drive(scenario)
+    assert not out.exists()
+
+
+def test_history_day_view_says_utc(espanso: FakeRunner) -> None:
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await pilot.press("5")
+        group_by = pane(app, "history").query_one("#group-by", Select)
+        group_by.value = "day"
+        await settle(pilot)
+        assert str(group_by.query_one("#label", Static).render()) == "By day (UTC)"
+
+    drive(scenario)
+
+
 def test_history_export_needs_a_path(espanso: FakeRunner) -> None:
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
         await pilot.press("5")
@@ -4068,6 +4143,40 @@ def test_diagnostics_on_a_broken_config(espanso: FakeRunner, tmp_path: Path) -> 
         assert "PROMPT_LOCAL_ONLY must be true or false" in str(
             diagnostics.query_one("#findings").render()
         )
+
+    drive(scenario)
+
+
+def test_config_folder_link_without_its_target(
+    monkeypatch: pytest.MonkeyPatch, espanso: FakeRunner, tmp_path: Path
+) -> None:
+    # #527: the interface opens, names the problem, and a save says which folder is missing.
+    monkeypatch.delenv("PROMPTMEND_ENV")
+    folder = config_store.config_dir()
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        folder.symlink_to(tmp_path / "gone")
+    except OSError:
+        pytest.skip("no symlinks here")
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await pilot.press("6")
+        findings = str(pane(app, "diagnostics").query_one("#findings").render())
+        assert "the config folder is a link to a missing folder" in findings
+        await open_tab(app, pilot, "settings")
+        await on_row(app, pilot, "PROMPT_HISTORY", "space")
+        message = pane(app, "settings").last_message
+        assert "the folder the link points to is missing" in message
+        assert not (tmp_path / "gone").exists()
+
+        # The folder is back without its file: the save creates it and says so, once.
+        (tmp_path / "gone").mkdir()
+        (folder / "config.toml").symlink_to(tmp_path / "gone" / "elsewhere.toml")
+        for said in (True, False):
+            await on_row(app, pilot, "PROMPT_HISTORY", "space")
+            message = pane(app, "settings").last_message
+            assert message.startswith("PROMPT_HISTORY ")
+            assert ("config.toml was missing and was created again" in message) is said
 
     drive(scenario)
 
@@ -4538,6 +4647,17 @@ def test_about_lists_version_runtime_and_folders(
         assert not isinstance(app.screen, AboutScreen)
 
     drive(scenario)
+
+
+def test_about_shows_its_title_and_close_at_80x24(espanso: FakeRunner) -> None:
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await pilot.press("a")
+        await settle(pilot)
+        assert app.screen.focused is app.screen.query_one("#about-close")
+        for selector in (".dialog-title", "#about-close"):
+            assert on_screen(app, selector), selector
+
+    drive(scenario, size=(80, 24))
 
 
 def test_about_before_the_state_is_read(espanso: FakeRunner) -> None:
