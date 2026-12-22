@@ -23,7 +23,7 @@ from ..commands import common
 from ..config import Entry
 from ..factory import PROVIDER_LABELS
 from . import teach
-from .base import Pane, button_row, manifest_digest, plan_digest
+from .base import Pane, button_row
 from .home import Resolved, trigger_profile, trigger_provider
 from .modals import Field, FormModal, TextModal
 from .state import State, current_plan
@@ -212,12 +212,7 @@ class TriggersPane(Pane):
         )
 
     def _apply(self, plan: deploy.Plan, choices: dict[str, str]) -> None:
-        """In the worker: apply the plan the person saw, unless the files changed since."""
-        if plan_digest(current_plan()) != plan_digest(plan):
-            raise deploy.DeployError(
-                "the match files or the deploy record changed since the preview; nothing was "
-                "written. Press Deploy again to see the new plan"
-            )
+        """In the worker: apply the plan the person saw."""
         outcome = deploy.apply(plan, choices)
         # The files are written: show them now, not after the restart, which can take a
         # while. _done() reloads again once Espanso answered.
@@ -284,7 +279,7 @@ class TriggersPane(Pane):
         self.app.push_screen(FormModal("Detach", fields, submit="Detach", preview=preview), done)
 
     def _detach_now(self, manifest: deploy.Manifest, root: Path, remove_all: bool) -> None:
-        if manifest_digest(deploy.Manifest.load()) != manifest_digest(manifest):
+        if deploy.Manifest.load() != manifest:
             raise deploy.DeployError(
                 "the deploy record changed since the preview; nothing was removed. Press "
                 "Detach again"

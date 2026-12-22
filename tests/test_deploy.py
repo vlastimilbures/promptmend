@@ -15,7 +15,7 @@ import stat
 import subprocess
 import sys
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
@@ -25,6 +25,7 @@ from typer.testing import CliRunner, Result
 
 from promptmend import __version__, assets, deploy
 from promptmend.cli import app
+from promptmend.commands import common
 from promptmend.match_history import KNOWN_SOURCES
 from promptmend.paths import user_data_dir
 
@@ -233,9 +234,51 @@ def test_deploy_never_touches_config(espanso: Path) -> None:
 
 def test_apply_refuses_a_target_outside_match(espanso: Path) -> None:
     the_plan = _plan(espanso)
-    the_plan.steps[0].target = espanso / "config" / "x.yml"
-    with pytest.raises(deploy.DeployError, match="Refusing to write outside"):
+    the_plan.steps[-1].target = espanso / "config" / "x.yml"
+    with pytest.raises(deploy.DeployError, match="nothing was written"):
         deploy.apply(the_plan)
+    assert _tree(espanso) == {}
+
+
+def _saved_edit(target: Path) -> None:
+    target.write_text("matches: []  # saved meanwhile\n", "utf-8")
+
+
+def _replaced_by_a_folder(target: Path) -> None:  # reading it fails on every OS
+    target.unlink()
+    target.mkdir()
+
+
+def _record_changed(target: Path) -> None:
+    manifest = deploy.Manifest.load()
+    del manifest.entries[str(target)]
+    manifest.save()
+
+
+@pytest.mark.parametrize(
+    "change", [_saved_edit, Path.unlink, _replaced_by_a_folder, _record_changed]
+)
+def test_apply_refuses_a_plan_the_disk_no_longer_matches(
+    espanso: Path, change: Callable[[Path], None]
+) -> None:
+    """The last target changes, and still nothing is written, the first one included."""
+    deploy.apply(_plan(espanso, "/old/bin/promptmend"))
+    the_plan = _plan(espanso)
+    assert {s.state for s in the_plan.steps if s.calls_cli} == {deploy.STALE}
+    change([s.target for s in the_plan.steps if s.calls_cli][-1])
+    before = _tree(espanso.parent)
+    with pytest.raises(deploy.DeployError, match="changed since the preview; nothing was written"):
+        deploy.apply(the_plan)
+    assert _tree(espanso.parent) == before
+
+
+def test_apply_refuses_a_target_that_appeared(espanso: Path) -> None:
+    the_plan = _plan(espanso)
+    _saved_edit(the_plan.steps[-1].target)
+    before = _tree(espanso)
+    with pytest.raises(deploy.DeployError, match="changed since the preview"):
+        deploy.apply(the_plan)
+    assert _tree(espanso) == before
 
 
 def _edit(espanso: Path, name: str = "prompts-llm.yml") -> Path:
@@ -448,13 +491,14 @@ def test_apply_forgets_entries_whose_file_is_gone(tmp_path: Path, espanso: Path)
     assert _plan(espanso).is_noop
 
 
-def test_apply_keeps_an_orphan_that_came_back(tmp_path: Path, espanso: Path) -> None:
+def test_apply_refuses_when_an_orphan_came_back(tmp_path: Path, espanso: Path) -> None:
     gone = _deploy_elsewhere(tmp_path, "gone")
     shutil.rmtree(gone)
     the_plan = _plan(espanso)
     assert the_plan.orphans
     _deploy_elsewhere(tmp_path, "gone")  # back before the plan is applied
-    deploy.apply(the_plan)
+    with pytest.raises(deploy.DeployError, match="changed since the preview"):
+        deploy.apply(the_plan)
     assert all(str(gone / "match" / n) in deploy.Manifest.load().entries for n in NAMES)
 
 
@@ -1160,6 +1204,19 @@ def test_cli_deploy_yes_then_noop(espanso: Path, fake_run: FakeRunner) -> None:
     result = _cli("deploy", "--yes", *_where(espanso))
     assert "Nothing to do" in result.stdout
     assert fake_run.calls == [["espanso", "restart"]]  # no second restart
+
+
+def test_cli_deploy_keeps_an_edit_saved_while_it_asks(
+    espanso: Path, fake_run: FakeRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deploy.apply(_plan(espanso, "/old/bin/promptmend"))
+    target = espanso / "match" / "prompts-llm.yml"
+    monkeypatch.setattr(common, "confirm", lambda *_, **__: _edit(espanso))
+    result = _cli("deploy", *_where(espanso))
+    assert result.exit_code == 1
+    assert "error: the match files or the deploy record changed" in result.stderr
+    assert target.read_text("utf-8").endswith("# my tweak\n")
+    assert fake_run.calls == []
 
 
 def test_cli_deploy_asks_first(espanso: Path, fake_run: FakeRunner) -> None:

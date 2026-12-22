@@ -464,6 +464,9 @@ All notable changes to this project are documented here. The format follows
   exited 1). In a management command's error text, and in the interface's, a key, token,
   password or card number (and what your `PROMPT_EXTRA_PATTERNS` match) is shown as
   `<redacted, N chars>`; an email address or a label in a path is kept.
+- `promptmend espanso deploy` no longer overwrites an edit you save to a match file while it
+  asks (#479): it writes nothing, says the files changed and exits 1. Run it again to see the
+  new plan. `setup --non-interactive --deploy` checks the same way, as the interface already did.
 
 ## 0.27.0 - 2026-11-17
 

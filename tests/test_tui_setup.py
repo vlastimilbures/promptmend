@@ -891,14 +891,21 @@ def test_wizard_names_an_unread_dotenv(saved: Path, espanso: FakeRunner) -> None
 
 
 def test_wizard_deploy_refused_when_the_plan_changed(saved: Path, espanso: FakeRunner) -> None:
+    target = espanso.root / "match" / "prompts-core.yml"
+
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
         wizard = _wizard(app)
         assert wizard.plan is not None
-        (espanso.root / "match" / "prompts-core.yml").write_text("matches: []\n", "utf-8")
-        await press(app, pilot, "#setup-deploy")
-        assert "changed since they were read" in str(wizard.query_one(".result", Static).render())
+        wizard.go("espanso")
+        await settle(pilot)
+        assert app.focused is app.screen.query_one("#setup-deploy", Button)
+        target.write_text("matches: []\n", "utf-8")
+        await pilot.press("enter")
+        await settle(pilot)
+        assert "changed since the preview" in str(wizard.query_one(".result", Static).render())
 
-    drive(scenario, setup=_options(espanso))
+    drive(scenario, setup=_options(espanso, deploy=True))
+    assert target.read_text("utf-8") == "matches: []\n"
     assert not (espanso.root / "match" / "prompts-llm.yml").exists()
 
 
