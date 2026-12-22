@@ -2107,7 +2107,8 @@ def test_settings_refuse_an_empty_key_and_legacy_mode(espanso: FakeRunner) -> No
 async def type_ahead(app: ManageApp, pilot: Pilot[int], *keys: str) -> None:
     """Send ``keys`` at once, as a slow link delivers them: no pause between two keys."""
     for key in keys:
-        app.post_message(events.Key(key, key if len(key) == 1 else None))
+        name = "slash" if key == "/" else key
+        app.post_message(events.Key(name, key if len(key) == 1 else None))
     await settle(pilot)
 
 
@@ -2163,20 +2164,16 @@ def test_settings_a_refill_between_two_keys_keeps_the_highlighted_row(
     drive(scenario)
 
 
-def test_settings_u_right_after_a_typed_filter_acts_on_a_match(
+def test_settings_a_filter_typed_without_a_pause_resets_nothing(
     saved: Path, espanso: FakeRunner
 ) -> None:
-    """#501: Down leaves the filter for the filtered list, though Input.Changed is not in."""
+    """#501: the u of `/url` reached the list, which reset the highlighted setting."""
 
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
-        await on_row(app, pilot, "OPENROUTER_MODEL", "slash")
-        settings = settings_tab(app)
-        filter_input = settings.query_one(settings_pane.FilterInput)
-        filter_input.value = "gate_local"
-        filter_input.action_leave()
-        settings.query_one(settings_pane.SettingsList).action_reset()
-        await settle(pilot)
-        assert app.session[-1].command == "promptmend config unset PROMPT_GATE_LOCAL"
+        await on_row(app, pilot, "OPENROUTER_MODEL")
+        await type_ahead(app, pilot, *"/url")
+        assert app.session == []
+        assert app.focused is settings_tab(app).query_one(settings_pane.FilterInput)
 
     drive(scenario)
 

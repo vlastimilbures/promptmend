@@ -516,7 +516,7 @@ All notable changes to this project are documented here. The format follows
   whole.
 - Interface: in Settings, a key pressed right after an arrow (typed fast, or over a slow link)
   acts on the highlighted row (#501). `u` and Space could act on the row just left, and `u`
-  resets a setting without asking.
+  resets a setting without asking. A `u` typed right after `/` no longer resets one either.
 
 ## 0.27.0 - 2026-11-17
 

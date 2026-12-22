@@ -182,7 +182,8 @@ class SettingsList(OptionList):
         self.pane.reset()
 
     def action_filter(self) -> None:
-        self.pane.query_one(FilterInput).focus()
+        # Not focus(), which only queues the change: the list would take the next key.
+        self.screen.set_focus(self.pane.query_one(FilterInput))
 
 
 class FilterInput(Input):
@@ -199,9 +200,7 @@ class FilterInput(Input):
         self.action_leave()
 
     def action_leave(self) -> None:
-        pane = self.query_ancestor(SettingsPane)
-        pane.fill()  # Input.Changed may still be on its way: the next key acts on a match
-        pane.query_one(SettingsList).focus()
+        self.query_ancestor(SettingsPane).query_one(SettingsList).focus()
 
 
 class SettingsPane(Pane):
@@ -211,7 +210,7 @@ class SettingsPane(Pane):
     through the Set key dialog and a confirmation to remove one; each change shows and logs
     its command."""
 
-    # The filter's text as last filled, and the setting rows shown, by name.
+    # The filter's text, and the setting rows shown, by name.
     filter_text = ""
     rows: dict[str, settings_model.Row]
     # The setting the ▶ is on, or FOLD: the list's highlight by name, kept across a refill.
@@ -251,7 +250,6 @@ class SettingsPane(Pane):
         """Rebuild the list from the State, the filter and the fold, keeping the cursor's
         setting (or the fold line). A setting the fold now hides puts the cursor on the fold
         line, which is where it went."""
-        self.filter_text = self.query_one(FilterInput).value
         state = self.state
         if state is None:
             return
@@ -362,22 +360,19 @@ class SettingsPane(Pane):
 
     def moved(self, name: str | None) -> None:
         """The highlight is on ``name`` now: move the ▶ and the help there."""
-        if name is None or not self._selectable(name) or name == self.cursor:
+        if name is None or name == self.cursor:
             return
         listing = self.query_one(SettingsList)
         old = self.cursor
-        if old is not None and self._selectable(old):
+        if old is not None:
             listing.replace_option_prompt(old, self.line(old, cursor=False))
         listing.replace_option_prompt(name, self.line(name, cursor=True))
         self.cursor = name
         self.show_help()
 
-    def _selectable(self, option_id: str) -> bool:
-        """Whether the cursor can be on ``option_id`` now: a shown setting or the fold."""
-        return option_id in self.rows or (option_id == FOLD and not self.filtering())
-
     @on(Input.Changed, "#settings-filter")
-    def _filtered(self) -> None:
+    def _filtered(self, event: Input.Changed) -> None:
+        self.filter_text = event.value
         self.fill()
 
     @on(Input.Submitted, "#settings-filter")
