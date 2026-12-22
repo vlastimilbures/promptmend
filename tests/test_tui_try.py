@@ -13,13 +13,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import httpx
-import pyperclip
 import pytest
-from test_tui_snapshots import fixed_state, quick_of
 from textual.pilot import Pilot
 from textual.widgets import Button, Select, Static, TabbedContent, TextArea
+from tui_module import KEY, fixed_state, quick_of
 
-from promptmend import clipboard_guard, pipeline, prompt_builder, smoke, try_run
+from promptmend import pipeline, prompt_builder, smoke, try_run
 from promptmend.config import ConfigLayers
 from promptmend.pipeline import MAX_DRAFT_CHARS
 from promptmend.tui import teach
@@ -32,8 +31,8 @@ if TYPE_CHECKING:
 
     from promptmend.tui.state import State
 
-# Built at runtime, so no key-shaped literal lands in the repo (gitleaks).
-KEY = "sk-or-v1-" + "cd34" * 16
+pytestmark = pytest.mark.usefixtures("clipboard_untouched")
+
 DRAFT = "Write a short plan for the quarterly report review."
 REPLY = {
     "id": "gen-abc123",
@@ -45,19 +44,6 @@ COMMAND = (
     "promptmend improve --provider openrouter --tier standard "
     "--source argument --text '<draft withheld>'"
 )
-
-
-@pytest.fixture(autouse=True)
-def no_clipboard(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The Try tab never reads or writes the clipboard, nor asks whether it is concealed."""
-
-    def touched(*_: Any) -> Any:
-        raise AssertionError("the Try tab touched the clipboard")
-
-    monkeypatch.setattr(pyperclip, "paste", touched)
-    monkeypatch.setattr(pyperclip, "copy", touched)
-    monkeypatch.setattr(clipboard_guard, "is_concealed", touched)
-    monkeypatch.setattr(pipeline, "is_concealed", touched)
 
 
 @pytest.fixture

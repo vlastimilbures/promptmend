@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 import typer
+from conftest import LAUNCHER, FakeRunner, _plain, odd_rows
 
 # typer vendors click (no click package): get_command() returns its classes.
 from typer._click.core import Command, Context, Parameter
@@ -44,23 +45,10 @@ if TYPE_CHECKING:
     from conftest import SeedHistory
 
 runner = CliRunner()
-LAUNCHER = "/Users/me/.local/bin/promptmend"
 # Built at runtime, so no key-shaped literal lands in the repo (gitleaks).
 KEY = "sk-or-v1-" + "ab12" * 16
 PERSONA = "I am the sentinel persona of Example Corp."
 ALLOWED_EXITS = {0, 1, 2, 3, 4}
-
-
-class FakeRunner:
-    def __init__(
-        self, answers: Mapping[str, str | deploy.CommandFailure | None] | None = None
-    ) -> None:
-        self.answers = dict(answers or {})
-        self.calls: list[list[str]] = []
-
-    def __call__(self, argv: Sequence[str]) -> str | deploy.CommandFailure | None:
-        self.calls.append(list(argv))
-        return self.answers.get(" ".join(argv))
 
 
 @pytest.fixture
@@ -74,14 +62,6 @@ def _changes(calls: list[list[str]]) -> list[list[str]]:
     """The commands that change something: the launcher lookup and the Espanso check only read."""
     reads = ("uv tool dir", "espanso path config", "espanso status")
     return [call for call in calls if " ".join(call) not in reads]
-
-
-@pytest.fixture
-def saved(monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Saved mode: no PROMPTMEND_ENV, so config.toml and the secrets file are read (in
-    conftest's per-test config dir)."""
-    monkeypatch.delenv("PROMPTMEND_ENV")
-    return paths.user_config_dir()
 
 
 @pytest.fixture
@@ -101,23 +81,8 @@ def clipboard(monkeypatch: pytest.MonkeyPatch) -> str:
     return text
 
 
-@pytest.fixture
-def espanso(tmp_path: Path) -> Path:
-    root = tmp_path / "espanso"
-    (root / "match").mkdir(parents=True)
-    return root
-
-
 def _run(*args: str, input: str | None = None) -> Result:
     return runner.invoke(app, list(args), input=input)
-
-
-def _plain(text: str) -> str:
-    """``text`` without ANSI colours, Rich's panel borders or line wrapping: Typer's help and
-    error panels are coloured and boxed under GitHub Actions (FORCE_COLOR, COLUMNS)."""
-    # Colours go without a trace (Rich may colour the two halves of `--runs` apart); borders
-    # become spaces.
-    return " ".join(re.sub(r"[│╭╮╰╯─]", " ", re.sub(r"\x1b\[[0-9;]*m", "", text)).split())
 
 
 def _tree(root: Path) -> list[Path]:
@@ -1209,37 +1174,6 @@ def test_doctor_launcher_drift_and_missing(
 # --- stats and history --------------------------------------------------------------------
 
 
-@pytest.fixture
-def record_ops(seed_history: SeedHistory) -> Callable[..., None]:
-    """record_ops(n) seeds n recorded -i- calls to OpenRouter."""
-
-    def record(n: int = 2) -> None:
-        for _ in range(n):
-            op = {
-                "id": history.new_operation_id(),
-                "origin": "espanso_managed",
-                "trigger_id": "-i-",
-                "kind": "improve",
-                "profile_id": "default",
-                "outcome": "ok",
-                "latency_ms": 1000.0,
-            }
-            attempt = {
-                "provider": "openrouter",
-                "requested_model": "google/gemini-3.5-flash-lite",
-                "endpoint": "remote",
-                "status": 200,
-                "latency_ms": 900.0,
-                "output": 30,
-                "input_uncached": 100,
-                "charged_amount": Decimal("0.0001"),
-                "charged_unit": "credits",
-            }
-            seed_history(op, [attempt])
-
-    return record
-
-
 def test_stats_text_states_the_caveats_and_the_history(
     monkeypatch: pytest.MonkeyPatch, record_ops: Callable[..., None]
 ) -> None:
@@ -1558,27 +1492,6 @@ def test_history_last_on_an_unreadable_database_is_one_error_line() -> None:
     assert result.stderr == "error: history database is corrupt\n"
 
 
-def _odd_rows() -> None:
-    """Four rows no record() writes (a database edited by another tool), newer than the rest:
-    a blob time, a far-future time, a time with a space and no fraction, a text latency."""
-    import sqlite3
-
-    rows = [
-        (b"\x00\xff", 1.0),
-        ("9999-12-31T23:59:59.999999Z", 1.0),
-        ("2099-06-02 00:00:00", 1.0),
-        ("2099-06-01T00:00:00.000000Z", "soon"),
-    ]
-    with sqlite3.connect(history.history_path()) as conn:
-        for when, latency in rows:
-            conn.execute(
-                "INSERT INTO operations VALUES (?, ?, 'direct', '-i-', 'improve', NULL, 'ok', ?,"
-                " '1.0')",
-                (history.new_operation_id(), when, latency),
-            )
-    conn.close()
-
-
 ODD_TIMES = ["?", "'9999-12-31T23:59:59.999999Z'", "'2099-06-02 00:00:00'", "2099-06-01 02:00:00"]
 
 
@@ -1586,7 +1499,7 @@ def test_history_last_shows_odd_rows_as_stand_ins(
     plus_two: None, record_ops: Callable[..., None]
 ) -> None:
     record_ops(1)
-    _odd_rows()
+    odd_rows("-i-")
     result = _run("history", "last")
     assert result.exit_code == 0, result.output
     _, *lines = result.stdout.splitlines()
@@ -1604,7 +1517,7 @@ def test_stats_skips_odd_rows_and_says_how_many(by: str, record_ops: Callable[..
     # #455: a blob time (and a text latency) made `stats` exit 1, where `history last`
     # shows stand-ins. stats skips such a row and counts it, so its totals stay honest.
     record_ops(1)
-    _odd_rows()
+    odd_rows("-i-")
     result = _run("stats", "--by", by)
     assert result.exit_code == 0, result.output
     assert result.stderr == ""
