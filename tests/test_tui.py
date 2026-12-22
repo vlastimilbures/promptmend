@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from conftest import resolved_settings
 from rich.cells import cell_len
+from textual import events
 from textual.pilot import Pilot
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, OptionList, Select, Static
@@ -2099,6 +2100,83 @@ def test_settings_refuse_an_empty_key_and_legacy_mode(espanso: FakeRunner) -> No
         await pilot.press("u")
         await settle(pilot)
         assert "PROMPTMEND_ENV is set" in pane(app, "settings").last_message
+
+    drive(scenario)
+
+
+async def type_ahead(app: ManageApp, pilot: Pilot[int], *keys: str) -> None:
+    """Send ``keys`` at once, as a slow link delivers them: no pause between two keys."""
+    for key in keys:
+        app.post_message(events.Key(key, key if len(key) == 1 else None))
+    await settle(pilot)
+
+
+@pytest.mark.parametrize(
+    ("key", "command"),
+    [
+        ("u", "config unset PROMPT_GATE_LOCAL"),
+        ("space", "config set PROMPT_GATE_LOCAL false"),
+        ("enter", "config set PROMPT_GATE_LOCAL false"),
+    ],
+)
+@pytest.mark.parametrize("query", ["", "privacy"])
+def test_settings_keys_act_on_the_highlighted_row_without_a_pause(
+    saved: Path, espanso: FakeRunner, key: str, command: str, query: str
+) -> None:
+    """#501: a key between two arrows acts on the row highlighted when it is pressed, neither
+    the one just left nor the next; with the filter on too."""
+    for name in ("PROMPT_LOCAL_ONLY", "PROMPT_GATE_LOCAL"):
+        settings_service.save_setting(name, "true")
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await open_tab(app, pilot, "settings")
+        settings = settings_tab(app)
+        settings.query_one("#settings-filter", Input).value = query
+        await on_row(app, pilot, "PROMPT_LOCAL_ONLY")
+        await type_ahead(app, pilot, "down", key, "down")
+        assert [entry.command for entry in app.session] == [f"promptmend {command}"]
+        listing = settings.query_one(settings_pane.SettingsList)
+        assert settings.cursor == "PROMPT_GATE_OVERRIDE"
+        assert listing.highlighted == listing.get_option_index("PROMPT_GATE_OVERRIDE")
+
+    drive(scenario)
+
+
+def test_settings_a_refill_between_two_keys_keeps_the_highlighted_row(
+    saved: Path, espanso: FakeRunner
+) -> None:
+    """#501: a reload's refill between Down and u put the cursor back on the row just left."""
+    settings_service.save_setting("PROMPT_GATE_LOCAL", "true")
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await on_row(app, pilot, "PROMPT_LOCAL_ONLY")
+        settings = settings_tab(app)
+        listing = settings.query_one(settings_pane.SettingsList)
+        listing.action_cursor_down()
+        settings.show(_state(app))
+        listing.action_reset()
+        await settle(pilot)
+        assert app.session[-1].command == "promptmend config unset PROMPT_GATE_LOCAL"
+        assert settings.cursor == "PROMPT_GATE_LOCAL"
+        assert listing.highlighted == listing.get_option_index("PROMPT_GATE_LOCAL")
+
+    drive(scenario)
+
+
+def test_settings_u_right_after_a_typed_filter_acts_on_a_match(
+    saved: Path, espanso: FakeRunner
+) -> None:
+    """#501: Down leaves the filter for the filtered list, though Input.Changed is not in."""
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await on_row(app, pilot, "OPENROUTER_MODEL", "slash")
+        settings = settings_tab(app)
+        filter_input = settings.query_one(settings_pane.FilterInput)
+        filter_input.value = "gate_local"
+        filter_input.action_leave()
+        settings.query_one(settings_pane.SettingsList).action_reset()
+        await settle(pilot)
+        assert app.session[-1].command == "promptmend config unset PROMPT_GATE_LOCAL"
 
     drive(scenario)
 

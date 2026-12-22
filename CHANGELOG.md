@@ -514,6 +514,9 @@ All notable changes to this project are documented here. The format follows
   found, or an open quote in `$VISUAL` or `$EDITOR`) is reported; the interface froze. A blank
   variable counts as unset. A dialog's title shows a long path, or one with `[brackets]`,
   whole.
+- Interface: in Settings, a key pressed right after an arrow (typed fast, or over a slow link)
+  acts on the highlighted row (#501). `u` and Space could act on the row just left, and `u`
+  resets a setting without asking.
 
 ## 0.27.0 - 2026-11-17
 
