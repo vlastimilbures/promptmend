@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import base64
 import binascii
-import bisect
 import re
 from collections.abc import Callable, Collection
 from typing import NamedTuple
@@ -383,16 +382,13 @@ _RULES: tuple[_Rule, ...] = (
 )
 
 
-def _luhn_prefixes(digits: str) -> tuple[list[int], list[int]]:
-    """Prefix sums of each digit's Luhn value, weighted by its position from the right of
-    `digits`; the second list is for windows whose right edge is an odd number of digits
-    in from the end, which flips every weight."""
-    sums: tuple[list[int], list[int]] = ([0], [0])
-    for t, ch in enumerate(digits):
-        for flip, prefix in enumerate(sums):
-            d = int(ch) * (2 if (len(digits) - 1 - t + flip) % 2 else 1)
-            prefix.append(prefix[-1] + (d - 9 if d > 9 else d))
-    return sums
+def _luhn(digits: str) -> bool:
+    """Whether ``digits`` pass the Luhn checksum."""
+    total = 0
+    for i, ch in enumerate(reversed(digits)):
+        d = int(ch) * (1 + i % 2)
+        total += d - 9 if d > 9 else d
+    return total % 10 == 0
 
 
 # Card brands as (first prefix, last prefix, lengths); a prefix range compares as text of
@@ -436,37 +432,27 @@ def _is_card(match: re.Match[str]) -> bool:
     most. A match holds at most 19 digits, so only a few windows are long enough. A window
     that holds an unseparated run of 13+ digits (always so for a window of one group) also
     needs a card brand's prefix and length (_CARD_BRANDS)."""
-    digits, starts, ends, lines = "", [], [], []
-    line = 0
-    for part in re.split(r"(\D+)", match.group()):
-        if part.isdigit():
-            starts.append(len(digits))
-            digits += part
-            ends.append(len(digits))
-            lines.append(line)
-        else:
-            line += part.count("\n")
-    sums = _luhn_prefixes(digits)
-    # A card's groups have 4+ digits except maybe the last (4-4-4-4, 4-6-5, 4-4-4-4-3); a window
-    # of shorter groups is a phone list or dates, where some window passes Luhn by chance.
-    # A group of 13+ digits is an unseparated run, not a card's group: a window with one needs
-    # a brand, or a timestamp and a number ("1732700000000 4521") would look grouped. A card
-    # wrapped late ("4111111111111\n111") has its brand's prefix and length and is still found.
-    next_short = [len(ends)] * (len(ends) + 1)
-    next_long = [len(ends)] * (len(ends) + 1)
-    for k in range(len(ends) - 1, -1, -1):
-        size = ends[k] - starts[k]
-        next_short[k] = k if size < 4 else next_short[k + 1]
-        next_long[k] = k if size >= 13 else next_long[k + 1]
-    for i, start in enumerate(starts):
-        first = bisect.bisect_left(ends, start + 13, i)
-        last = min(bisect.bisect_right(ends, start + 19, i), next_short[i] + 1)
-        for j in range(first, last):
-            if j >= next_long[i] and not _is_brand(digits[start : ends[j]]):
-                continue
-            prefix = sums[(len(digits) - ends[j]) % 2]
-            if lines[j] - lines[i] <= 1 and (prefix[ends[j]] - prefix[start]) % 10 == 0:
+    text = match.group()
+    groups = list(re.finditer(r"\d+", text))
+    for i, first in enumerate(groups):
+        digits, unseparated = "", False
+        for group in groups[i:]:
+            if text.count("\n", first.end(), group.start()) > 1:
+                break
+            size = len(group.group())
+            digits += group.group()
+            # A group of 13+ digits is an unseparated run, not a card's group: a window with one
+            # needs a brand, or a timestamp and a number ("1732700000000 4521") would look
+            # grouped. A card wrapped late ("4111111111111\n111") has its brand's prefix and
+            # length and is still found.
+            unseparated = unseparated or size >= 13
+            if len(digits) >= 13 and _luhn(digits) and (not unseparated or _is_brand(digits)):
                 return True
+            # A card's groups have 4+ digits except maybe the last (4-4-4-4, 4-6-5, 4-4-4-4-3);
+            # a window of shorter groups is a phone list or dates, where some window passes
+            # Luhn by chance.
+            if size < 4:
+                break
     return False
 
 

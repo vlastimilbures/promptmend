@@ -266,10 +266,7 @@ def persona(trigger_id: str | None = _TRIGGER_ID) -> None:
         except Exception:
             # Same contract as improve: never a traceback or blank expansion in Espanso.
             text = _persona_alone() or PERSONA_PLACEHOLDER
-        trigger.emit(text, watch)
-        rec.emitted()
-        trigger.flush_output(watch)
-        rec.finish()
+        trigger.finish_run(text, watch, rec)
     finally:
         watch.cancel()
 

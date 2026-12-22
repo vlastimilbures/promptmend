@@ -203,13 +203,14 @@ def test_evaluate(marker: str, expected: bool) -> None:
 @pytest.mark.parametrize(
     "marker",
     [
-        "platform_machine == 'arm64'",  # not set: never guessed
+        # Not set by the script: never the value of the machine that runs it.
+        "platform_machine == 'arm64'",
+        "'arm64' == 'platform_machine'",  # packaging looks up a quoted name too
+        "sys_platform == 'darwin' or '1' < implementation_version",
         "sys_platform == 'darwin' and",
         "(sys_platform == 'darwin'",
         "sys_platform == 'darwin' )",
         "sys_platform ~= 'x'",
-        "sys_platform < 'x'",
-        "python_version >= 'abc'",
     ],
 )
 def test_evaluate_refuses_what_it_cannot_read(marker: str) -> None:

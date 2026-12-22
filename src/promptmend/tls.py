@@ -23,7 +23,6 @@ https URL.
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
 from typing import TYPE_CHECKING, Literal
 from urllib.parse import urlsplit
 
@@ -54,10 +53,9 @@ def os_trust_store() -> ssl.SSLContext | None:
         return None
 
 
-def ca_variable(environ: Mapping[str, str] | None = None) -> str | None:
-    """The first of CA_VARIABLES set (non-empty) in ``environ`` (os.environ by default)."""
-    environ = os.environ if environ is None else environ
-    return next((name for name in CA_VARIABLES if environ.get(name)), None)
+def ca_variable() -> str | None:
+    """The first of CA_VARIABLES set (non-empty) in the environment."""
+    return next((name for name in CA_VARIABLES if os.environ.get(name)), None)
 
 
 def verify(url: str) -> ssl.SSLContext | Literal[True]:
@@ -72,18 +70,16 @@ def verify(url: str) -> ssl.SSLContext | Literal[True]:
 OS_STORE, CA_BUNDLE, CERTIFI = "os_trust_store", "ca_bundle", "certifi"
 
 
-def missing_bundle(variable: str, environ: Mapping[str, str] | None = None) -> bool:
+def missing_bundle(variable: str) -> bool:
     """Whether ``variable`` (one of CA_VARIABLES) names a path that is not there: a file for
     SSL_CERT_FILE, a folder for SSL_CERT_DIR."""
-    environ = os.environ if environ is None else environ
-    path = environ.get(variable, "")
+    path = os.environ.get(variable, "")
     return not (os.path.isfile(path) if variable == "SSL_CERT_FILE" else os.path.isdir(path))
 
 
-def bundle_is_other_kind(variable: str, environ: Mapping[str, str] | None = None) -> bool:
+def bundle_is_other_kind(variable: str) -> bool:
     """Whether ``variable`` names a folder where a file is wanted, or a file for SSL_CERT_DIR."""
-    environ = os.environ if environ is None else environ
-    path = environ.get(variable, "")
+    path = os.environ.get(variable, "")
     return os.path.isdir(path) if variable == "SSL_CERT_FILE" else os.path.isfile(path)
 
 
