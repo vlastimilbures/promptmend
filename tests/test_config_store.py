@@ -30,7 +30,7 @@ from promptmend.config_store import (
 from promptmend.prompt_builder import PERSONA_PLACEHOLDER
 
 if TYPE_CHECKING:
-    from conftest import StubProvider
+    from conftest import FakeHttp, StubProvider
 
 REPO = Path(__file__).resolve().parents[1]
 runner = CliRunner()
@@ -549,6 +549,14 @@ def test_check_setting(saved_mode: Path) -> None:
         settings_service.check_setting("OLLAMA_THINK", "1")
     with pytest.raises(ValueError, match="'NOT_A_SETTING' is not a setting"):
         settings_service.check_setting("NOT_A_SETTING", "x")
+    for name in ("OPENROUTER_MODEL", "OPENROUTER_PRO_MODEL"):
+        with pytest.raises(settings_service.ServiceError, match="takes the model alone") as pinned:
+            settings_service.check_setting(name, "google/gemini-3.8-flash@google-ai-studio")
+        assert name.replace("MODEL", "ENDPOINT") in str(pinned.value)
+        assert pinned.value.usage
+        settings_service.check_setting(name, "@preset/mine")
+        settings_service.check_setting(name, "openai/gpt-4@preset/mine")
+    settings_service.check_setting("OLLAMA_MODEL", "qwen@sha256:12")
     assert not (saved_mode / "config.toml").exists()
 
 
@@ -674,9 +682,10 @@ def test_secrets_set_shows_a_stale_save_without_a_traceback(
     assert config_store.saved_secret_names() == ("ANTHROPIC_API_KEY",)
 
 
-def _link(link: Path, target: Path | str) -> None:
+def _link(link: Path, target: Path | str, *, folder: bool = False) -> None:
+    """`folder`: Windows must be told so when the target is missing."""
     try:
-        link.symlink_to(target)
+        link.symlink_to(target, target_is_directory=folder)
     except OSError:  # Windows without the symlink privilege
         pytest.skip("cannot create symlinks here")
 
@@ -716,7 +725,7 @@ def test_saving_writes_through_a_symlink(saved_mode: Path, tmp_path: Path, relat
 # folder is refused by name, not with a raw error from the rename.
 def test_saving_through_a_bad_symlink_fails(saved_mode: Path, tmp_path: Path) -> None:
     _link(saved_mode / "secrets.toml", tmp_path / "missing" / "secrets.toml")
-    with pytest.raises(SecretStoreError, match=r"could not write secrets\.toml"):
+    with pytest.raises(SecretStoreError, match="the folder the link points to is missing"):
         config_store.save_secret("OPENROUTER_API_KEY", OPENROUTER_VALUE)
     assert not (tmp_path / "missing").exists()
 
@@ -1114,6 +1123,101 @@ def test_unreadable_config_toml_fails_closed(
             Settings.load()
     finally:
         path.chmod(0o600)
+
+
+# config.toml is a link whose target is gone (a dotfiles folder that was moved or is not
+# mounted): what it said, PROMPT_LOCAL_ONLY=true here, is unknown, so nothing is sent, although
+# a key is still there. The commands report it and work, and a save creates the target again
+# (#527). secrets.toml, the same kind of link, only means that no key is saved.
+def test_config_toml_link_without_its_target(
+    saved_mode: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_http: FakeHttp
+) -> None:
+    dotfiles = _dotfiles(saved_mode, tmp_path)
+    missing = (
+        "config.toml is a link to a missing file: put the file back, or delete the link to start "
+        "from the defaults"
+    )
+    improve = ["improve", "--source", "stdin", "--provider", "openrouter"]
+    target = _write(dotfiles / "config.toml", "PROMPT_LOCAL_ONLY = true\n")
+    monkeypatch.setenv("OPENROUTER_API_KEY", OPENROUTER_VALUE)
+    assert "PROMPT_LOCAL_ONLY" in runner.invoke(app, improve, input="a draft").stdout
+
+    target.unlink()
+    result = runner.invoke(app, improve, input="a draft")
+    assert (result.exit_code, result.stderr) == (0, "")
+    assert result.stdout.strip() == f"[promptmend: {missing}]"
+    assert fake_http.requests == []
+
+    result = runner.invoke(app, ["config", "validate"])
+    assert result.exit_code == 4
+    assert missing in " ".join(result.output.split())
+    shown = runner.invoke(app, ["config", "get", "OLLAMA_MODEL"])
+    assert (shown.exit_code, shown.stdout.strip()) == (0, Settings().ollama_model)
+
+    recreated = (
+        "warning: config.toml was missing and was created again; earlier settings, such as "
+        "PROMPT_LOCAL_ONLY, are not in it\n"
+    )
+    result = runner.invoke(app, ["config", "set", "PROMPT_LOCAL_ONLY", "true"])
+    assert (result.exit_code, result.stderr) == (0, recreated)
+    result = runner.invoke(app, ["config", "set", "PROMPT_HISTORY", "true"])
+    assert (result.exit_code, result.stderr) == (0, "")  # said once
+    assert (saved_mode / "config.toml").is_symlink()
+    assert "PROMPT_LOCAL_ONLY = true" in target.read_text("utf-8")
+    messages = [f.message for f in ConfigLayers.resolve(strict=False).findings]
+    assert messages == ["secrets.toml is not a file; it was ignored"]
+    assert Settings.load().local_only
+
+
+# The same when the config folder, or a folder above it (~/.config), is the link, as GNU Stow
+# makes it. Nothing is created where the link points, and a save says which folder is missing.
+@pytest.mark.parametrize("above", [False, True], ids=["config-folder", "above-it"])
+def test_config_folder_link_without_its_target(
+    saved_mode: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_http: FakeHttp,
+    above: bool,
+) -> None:
+    saved_mode.rmdir()
+    if above:
+        saved_mode.parent.rmdir()
+    _link(saved_mode.parent if above else saved_mode, tmp_path / "gone", folder=True)
+    monkeypatch.setenv("OPENROUTER_API_KEY", OPENROUTER_VALUE)
+    missing = (
+        "the config folder is a link to a missing folder: put the folder back, or delete the link "
+        "to start from the defaults"
+    )
+    result = runner.invoke(
+        app, ["improve", "--source", "stdin", "--provider", "openrouter"], input="a draft"
+    )
+    assert (result.exit_code, result.stderr) == (0, "")
+    assert result.stdout.strip() == f"[promptmend: {missing}]"
+    assert fake_http.requests == []
+    assert [f.message for f in ConfigLayers.resolve(strict=False).findings] == [missing]
+
+    for args, key in (
+        (["config", "set", "PROMPT_LOCAL_ONLY", "true"], None),
+        (["secrets", "set", "OPENROUTER_API_KEY", "--stdin"], OPENROUTER_VALUE),
+    ):
+        result = runner.invoke(app, args, input=key)
+        assert result.exit_code == 1
+        assert "the folder the link points to is missing" in result.stderr
+    assert not (tmp_path / "gone").exists()
+
+    (tmp_path / "gone").mkdir()  # back, and empty: nothing is saved
+    assert Settings.load().openrouter_api_key == OPENROUTER_VALUE
+
+
+# Legacy mode never looks at config.toml, whatever is there.
+def test_legacy_mode_ignores_a_link_without_its_target(
+    saved_mode: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _dotfiles(saved_mode, tmp_path)
+    env = _write(tmp_path / "named.env", "OLLAMA_MODEL=m\n")
+    monkeypatch.setenv("PROMPTMEND_ENV", str(env))
+    assert Settings.load().ollama_model == "m"
+    assert ConfigLayers.resolve(strict=False).findings == ()
 
 
 # A byte-order mark (Windows Notepad) is not a syntax error.

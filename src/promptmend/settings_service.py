@@ -110,12 +110,16 @@ def _not_a_secret(name: str, verb: str) -> None:
 
 def check_setting(name: str, value: str) -> None:
     """What `config set` and the Settings dialog check before ``value`` is saved for
-    ``name``: not a secret and not a value that looks like a key (ServiceError, usage), and
-    readable as the CLI reads it (the setting's own ValueError)."""
+    ``name``: not a secret, not a value that looks like a key and not `model@endpoint`
+    (ServiceError, usage), and readable as the CLI reads it (the setting's own ValueError)."""
+    from .settings_checks import model_problem
+
     _not_a_secret(name, "set")
     if key_like(name, value):
         raise ServiceError(KEY_LIKE, usage=True)
     config_store.toml_value(name, value)
+    if problem := model_problem(name, value):
+        raise ServiceError(problem, usage=True)
 
 
 def current_name(name: str) -> str:
@@ -237,6 +241,19 @@ def persona_warning(name: str) -> str | None:
     from .settings_checks import persona_problem
 
     return persona_problem(load_layers()[1])
+
+
+def recreate_note() -> str | None:
+    """The warning for a save that creates config.toml again behind a link whose target is
+    missing, which ends the triggers' stop (config._saved_layer()), or None. Asked before the
+    save: after it, the file is there."""
+    path = paths.settings_file()
+    if not config_files.lexists(path) or os.path.exists(path):
+        return None
+    return (
+        f"{path.name} was missing and was created again; earlier settings, such as "
+        "PROMPT_LOCAL_ONLY, are not in it"
+    )
 
 
 def after_save(name: str) -> list[str]:

@@ -130,8 +130,11 @@ def config_set(
     given, name = name, _setting(name)
     # Before the value is checked: a refusal then names the new name, and this says why.
     _renamed(given)
+    recreated = settings_service.recreate_note()
     saved = settings_service.save_setting(name, value)
     typer.echo(f"{name} saved in {saved.path}")
+    if recreated:
+        common.warn(recreated)
     _warn_after_save(name)
 
 
@@ -170,7 +173,7 @@ def config_validate() -> None:
     """Check the settings as improve reads them. Exit 4 when there is anything to fix (an
     old setting name that still works is a note)."""
     from ..prompt_builder import system_prompt
-    from ..settings_checks import gate_packs_note, persona_problem
+    from ..settings_checks import gate_packs_note, model_problems, persona_problem
 
     problems = []
     try:
@@ -185,6 +188,7 @@ def config_validate() -> None:
             system_prompt(profile, "", settings.profile_overrides)
         except ValueError as exc:
             problems.append(str(exc))
+    problems += model_problems(settings)
     if flagged := persona_problem(settings):
         problems.append(flagged)
     for problem in dict.fromkeys(problems):

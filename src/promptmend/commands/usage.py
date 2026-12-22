@@ -5,6 +5,7 @@ tab uses too, so both show the same text."""
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import re
 import sys
@@ -275,6 +276,12 @@ def _row_text(row: history.StatsRow) -> list[str]:
     ]
 
 
+def by_label(group: str) -> str:
+    """What `stats` and the History tab call a grouping: a day is a UTC day, although the
+    runs' times are shown in local time."""
+    return f"By {group} (UTC)" if group == "day" else f"By {group}"
+
+
 def unreadable_note(count: int) -> str:
     """The line `stats` and the History tab show for the operations stats left out
     (history.HistoryStore.stored_stats()); empty with none. `history last` shows such a
@@ -344,7 +351,7 @@ def stats(
     if not rows:
         typer.echo("No usage recorded yet.")
     else:
-        typer.echo(f"By {by}, most recent first:")
+        typer.echo(f"{by_label(by)}, most recent first:")
         for row in rows:
             for line in _row_text(row):
                 typer.echo(line)
@@ -396,6 +403,21 @@ def history_last(
         typer.echo(line)
 
 
+def export_file(target: history.HistoryStore, path: Path, fmt: str) -> str:
+    """Write every record to the new file ``path`` (an existing one is never replaced) and say
+    so, for the command and the History tab. A failed export removes the file it created, so
+    the next try can write it."""
+    out = path.open("x", encoding="utf-8", newline="")
+    try:
+        with out:
+            count = target.export(out, fmt)  # type: ignore[arg-type]
+    except BaseException:
+        with contextlib.suppress(OSError):
+            path.unlink()
+        raise
+    return f"Exported {count} call(s) to {path}"
+
+
 @history_app.command("export")
 @guard
 def history_export(
@@ -418,11 +440,7 @@ def history_export(
     if output is None:
         store(settings).export(sys.stdout, fmt)  # type: ignore[arg-type]
         return
-    path = Path(output).expanduser()
-    # Exclusive: an existing file is never replaced.
-    with path.open("x", encoding="utf-8", newline="") as out:
-        count = store(settings).export(out, fmt)  # type: ignore[arg-type]
-    typer.echo(f"Exported {count} call(s) to {path}")
+    typer.echo(export_file(store(settings), Path(output).expanduser(), fmt))
 
 
 @history_app.command("prune", short_help="Delete the records older than the given age.")

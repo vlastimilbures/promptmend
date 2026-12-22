@@ -60,7 +60,7 @@ key, no match file), it opens by itself, once; Home's "Setup…" opens it any ti
 | Output | Paste (the rewrite replaces the trigger) or clipboard (`PROMPT_OUTPUT`: the rewrite waits on the clipboard; see [Output](usage.md#output-paste-or-clipboard)) |
 | Espanso | See the match folder and each file in words (not deployed yet, up to date, you edited it), then deploy them; a file you edited is kept. Opening the step reads the folder again, so an Espanso installed meanwhile is found; when Espanso is not found it says where to get it |
 | Test | Run `improve` against a stub on `127.0.0.1` on the path your triggers take: `-i-`'s for cloud, the first trigger that stays on this computer for local (`-il-`'s on Ollama), both for both; no provider is called, and with no local trigger nothing runs |
-| Done | A checklist of what is set and what is left (cloud or local, the profile, the output, the keys, the match files, whether Espanso was running when setup last checked), with the command for each, and how to try a trigger your answer leaves you (`-il-` after local, `-i-` otherwise), worded by the output |
+| Done | A checklist of what is set and what is left (cloud or local, the profile, the output, the keys, the match files, whether Espanso was running when setup last checked and, after local or both, whether Ollama and its model or LM Studio were there), with the command for each, and how to try a trigger your answer leaves you (`-il-` after local, `-i-` otherwise), worded by the output. When a settings file stops every trigger (it cannot be read, say), the list starts with that file and its problem, and fixing it comes first |
 
 Setup never asks for `PROMPT_PROVIDER`: no trigger reads it. It only picks the provider of a
 bare `promptmend improve` and the Try tab (the Settings tab shows it under Advanced). On a re-run, local is marked current while `PROMPT_LOCAL_ONLY` is true;
@@ -73,7 +73,9 @@ opened by `promptmend setup` it exits (code 0, as Done's Quit), opened from Home
 to Home, where a second `q` quits the interface. While a key field has the focus `q` types
 into it, so the footer leaves it out there. While the match files deploy or the test runs,
 `q` and Escape (Back) are greyed out in the footer and refused, and the Back and Next buttons
-do nothing; nothing is queued: press again once it has finished. Each
+do nothing; nothing is queued: press again once it has finished. When the file
+for a choice or a key cannot be written, Next says why and goes on, and Done lists what was not
+saved; a value that cannot be a key (a space in it, say) keeps you on its step. Each
 change is made through the same code as its command and shows that command. With
 `PROMPTMEND_ENV` set, settings and keys stay in that file: Next moves on without saving a
 choice and says so, the API keys step only says to add each key to that file, and Done names
@@ -102,12 +104,13 @@ and on cloud otherwise. `--non-interactive` runs without the wizard and asks not
 | `2` | Settings | What the triggers run, then every setting and key in one list, the rarely changed ones behind an Advanced fold: switch, pick or edit a setting or put it back to its default, set or remove a key (see [Settings tab](#settings-tab)) |
 | `3` | Profiles | Built-in and your own profiles; pick the default profile (Set default starts at the highlighted row: one of yours only when a trigger would use it, added or replacing a built-in), edit a profile in `$VISUAL` or `$EDITOR` |
 | `4` | Triggers | Each trigger's provider, tier and profile, as the value a call runs with (a value a setting supplies has that setting's name under it, `openrouter` over `PROMPT_PRO_PROVIDER`; a value the trigger's command line names stands alone; `-if-`'s Profile is what its form's `default` choices run, and a profile picked in the form applies instead), the match files and their states (refreshed as soon as a deploy or detach has written the files; `needs Ollama` or `needs LM Studio` when a local trigger's server does not answer), the diff, deploy and detach |
-| `5` | History | Usage statistics by trigger, provider, model or day; the last 5 runs in local time (`promptmend history last -n 5`, fitted to 80 columns: the time to the minute, no provider column, the model as its last path segment (`gemini-3.5-flash-lite`) and a value too long for its column cut with `…`, as are the outcomes `validation_failed`, `clipboard_failed`, `concealed_refused` and `unexpected_error` and the error kind `invalid_header`; `history last` shows them all whole; below 80 columns the table scrolls sideways); a note counting the records the stats could not read (see [Reading stats](commands.md#reading-stats)); export, prune, reset |
+| `5` | History | Usage statistics by trigger, provider, model or day (UTC); the last 5 runs in local time (`promptmend history last -n 5`, fitted to 80 columns: the time to the minute, no provider column, the model as its last path segment (`gemini-3.5-flash-lite`) and a value too long for its column cut with `…`, as are the outcomes `validation_failed`, `clipboard_failed`, `concealed_refused` and `unexpected_error` and the error kind `invalid_header`; `history last` shows them all whole; below 80 columns the table scrolls sideways); a note counting the records the stats could not read (see [Reading stats](commands.md#reading-stats)); export, prune, reset |
 | `6` | Checks | Each provider's model, base URL, key and whether the draft leaves this machine; the settings layers and any problem in the settings files; the `doctor` checks; the Test call, `improve` on a provider you pick against a stub on `127.0.0.1` with a placeholder key |
 | `7` | Try | Rewrite a typed draft with a confirmed provider, or check the wiring with a dry run |
 
 The Checks tab was called Diagnostics in 0.27.0 and earlier. All seven tabs fit a 70-column
-terminal: below 80 columns the tabs have one space between them instead of two.
+terminal: below 80 columns the tabs have one space between them instead of two. In a window of
+80 columns and 24 rows a dialog that does not fit scrolls, its buttons always in sight.
 
 Every button's tooltip shows the command that does the same in a terminal, and every result
 starts with that command (`$ promptmend config set …`). A button no command does the same as
@@ -269,7 +272,8 @@ result before a trigger pastes one.
    if set, on Ollama or LM Studio; `PROMPT_PRO_PROFILE`, if set, on the pro tier) exactly as a
    trigger does. A long profile name is cut in the
    closed picker; its list and the Send dialog show it whole.
-3. Press Run. One run at a time.
+3. Press Run. One run at a time. When it starts, the result gets the focus and scrolls into view;
+   use anything else meanwhile and the focus stays there.
 
 - **Real provider** first asks, naming the provider, model, base URL and profile ("as
   configured" with the profile it uses); nothing is sent before you confirm. A confirmed

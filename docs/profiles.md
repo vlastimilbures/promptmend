@@ -108,6 +108,7 @@ promptmend config set PROMPT_PERSONA "I am working as a Head of Data at Example 
 ```
 
 - The `default` rewrite then opens `CONTEXT` with it, unless the draft names a different role.
+  A persona without a full stop gets one there.
 - `-p-` inserts it for you, even while another setting is invalid; only a settings file it
   cannot read gives the `[role]` placeholder.
 - Left empty, the rewrite uses only a role the draft itself states and never guesses one.

@@ -102,10 +102,11 @@ class Reports(_Mixin):
         shown = teach.WITHHELD if private else value
 
         def save() -> str:
+            recreated = settings_service.recreate_note()
             path = settings_service.save_setting(name, value).path
             saved()
-            notes = settings_service.after_save(name)
-            return "; ".join([f"{name} saved in {path}", *notes])
+            notes = [f"{name} saved in {path}", recreated, *settings_service.after_save(name)]
+            return "; ".join(filter(None, notes))
 
         self.attempt(save, command=teach.for_setting("set", name, shown))
 

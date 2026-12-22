@@ -337,6 +337,22 @@ def test_config_validate_redacts_a_value_matching_a_user_pattern(
     assert "falcon" not in result.output
 
 
+# A saved model@endpoint: a warning in doctor too, and `-i-` keeps running on a bad pro model.
+@pytest.mark.parametrize("name", ["OPENROUTER_MODEL", "OPENROUTER_PRO_MODEL"])
+def test_config_validate_reports_an_endpoint_in_a_model(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    from promptmend.config import ConfigLayers
+
+    monkeypatch.setenv(name, "openai/gpt-6-luna@auto")
+    result = _run("config", "validate")
+    assert result.exit_code == common.PROBLEMS
+    assert f"problem: {name} takes the model alone" in result.stdout
+    assert "improve would stop" not in result.stdout
+    check = doctor._config_check(ConfigLayers.resolve(strict=False), None)
+    assert (check.status, f"problem: {check.message}" in result.stdout) == ("warn", True)
+
+
 # The persona goes with every call, unscanned by the gate: validate scans it once and names
 # the findings only (#29 B).
 def test_config_validate_scans_the_persona(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -822,12 +838,19 @@ def _break(kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         return
     monkeypatch.delenv("PROMPTMEND_ENV")
     directory = paths.user_config_dir()
+    if kind == "linked-folder":
+        directory.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            directory.symlink_to(tmp_path / "gone", target_is_directory=True)
+        except OSError:  # Windows without the symlink privilege
+            pytest.skip("cannot create symlinks here")
+        return
     directory.mkdir(parents=True)
     name = "config.toml" if kind == "toml" else "secrets.toml"
     (directory / name).write_text("this = = not toml\n[[\n", "utf-8")
 
 
-@pytest.mark.parametrize("kind", ["dotenv", "toml", "secrets"])
+@pytest.mark.parametrize("kind", ["dotenv", "toml", "secrets", "linked-folder"])
 def test_every_command_runs_on_a_broken_config(
     kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, espanso: Path, clipboard: str
 ) -> None:
@@ -843,6 +866,7 @@ def test_every_command_runs_on_a_broken_config(
             )
             assert result.exit_code in ALLOWED_EXITS, (argv, result.output)
             assert "Traceback" not in result.output, argv
+    assert not (tmp_path / "gone").exists()
 
 
 # --- doctor -------------------------------------------------------------------------------
@@ -1239,6 +1263,12 @@ def test_stats_json(record_ops: Callable[..., None]) -> None:
     assert data["rows"][0]["reported"] == {"credits": "0.0002"}
 
 
+def test_stats_by_day_says_that_days_are_utc(record_ops: Callable[..., None]) -> None:
+    record_ops()
+    assert "By day (UTC), most recent first:" in _run("stats", "--by", "day").stdout
+    assert "By trigger, most recent first:" in _run("stats").stdout
+
+
 def test_stats_bad_group() -> None:
     assert _run("stats", "--by", "week").exit_code == 2
 
@@ -1258,6 +1288,21 @@ def test_history_export_prune_reset(tmp_path: Path, record_ops: Callable[..., No
     assert _run("history", "reset", "--yes").exit_code == 0
     assert json.loads(_run("history", "export").stdout)["operations"] == []
     assert _run("history", "prune", "--older-than", "soon").exit_code == 2
+
+
+def test_a_failed_export_removes_only_the_file_it_created(tmp_path: Path) -> None:
+    database = history.history_path()
+    database.parent.mkdir(parents=True, exist_ok=True)
+    database.write_bytes(b"not a database" * 1000)
+    out = tmp_path / "out.json"
+    for _ in range(2):  # the second try is not told that the file exists
+        result = _run("history", "export", "--file", str(out))
+        assert result.exit_code == 1
+        assert result.stderr == "error: history database is corrupt\n"
+        assert not out.exists()
+    out.write_text("mine", encoding="utf-8")
+    assert _run("history", "export", "--file", str(out)).exit_code == 1
+    assert out.read_text("utf-8") == "mine"
 
 
 # export's file is --file (-o) since #405; the old --output is hidden and still accepted.
@@ -1770,6 +1815,26 @@ def test_setup_non_interactive_end_to_end(saved: Path, espanso: Path, fake_run: 
     assert json.loads(_run("history", "export").stdout)["operations"] == []
 
 
+# With a choice to save or none, setup creates the file behind a config.toml link again: it
+# warns once that the earlier settings are gone (#527), and a first run without a link does not.
+@pytest.mark.parametrize("choice", [(), ("--use", "local", "--output", "clipboard")])
+def test_setup_says_config_toml_was_created_again(
+    saved: Path, espanso: Path, fake_run: FakeRunner, tmp_path: Path, choice: tuple[str, ...]
+) -> None:
+    args = ("--non-interactive", "--no-smoke-test", *choice)
+    saved.mkdir(parents=True)
+    try:
+        (saved / "config.toml").symlink_to(tmp_path / "gone.toml")
+    except OSError:  # Windows without the symlink privilege
+        pytest.skip("cannot create symlinks here")
+    warning = "warning: config.toml was missing and was created again"
+    assert _setup(espanso, *args).stderr.count(warning) == 1
+    assert (tmp_path / "gone.toml").is_file()
+
+    (saved / "config.toml").unlink()
+    assert warning not in _setup(espanso, *args).stderr
+
+
 @pytest.mark.parametrize("variable", ["  ", "another-key"])
 def test_setup_names_a_variable_over_the_key_it_saved(
     saved: Path,
@@ -1831,6 +1896,7 @@ def test_setup_does_not_list_an_espanso_it_cannot_judge(
     assert "to do: Espanso" not in result.stdout
 
 
+@pytest.mark.usefixtures("ollama_models")
 @pytest.mark.parametrize(
     ("answers", "line"),
     [
@@ -2178,6 +2244,7 @@ def test_setup_keeps_what_config_toml_holds_whatever_the_shell_says(
     )
 
 
+@pytest.mark.usefixtures("ollama_models")
 def test_setup_next_step_follows_config_toml_not_the_shell(
     saved: Path, espanso: Path, fake_run: FakeRunner, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2294,6 +2361,7 @@ def test_setup_use_local_saves_although_the_shell_says_true(
     assert "the environment variable PROMPT_LOCAL_ONLY is set and overrides" in result.stdout
 
 
+@pytest.mark.usefixtures("ollama_models")
 def test_setup_use_local_with_the_shell_saying_false_says_so(
     saved: Path,
     espanso: Path,
@@ -2349,7 +2417,7 @@ def test_setup_local_tests_a_trigger_that_stays_local(
     assert result.exit_code == 0, result.output
     assert smoke_ok == ["lmstudio"]
     assert "ok: -ilm- (lmstudio): passed" in result.stdout
-    assert "type -ilm- and wait" in result.stdout
+    assert "-ilm- needs LM Studio (no answer at LMSTUDIO_BASE_URL)" in result.stdout
 
 
 def test_setup_local_with_no_local_trigger_runs_nothing(
@@ -2368,6 +2436,7 @@ def test_setup_local_with_no_local_trigger_runs_nothing(
     assert "ok:" not in result.stdout
 
 
+@pytest.mark.usefixtures("ollama_models")
 def test_setup_next_step_follows_the_answer_and_the_output(
     saved: Path, espanso: Path, fake_run: FakeRunner, smoke_ok: list[str]
 ) -> None:
@@ -2382,6 +2451,24 @@ def test_setup_next_step_follows_the_answer_and_the_output(
     assert "type -i- and wait without typing. The rewrite then waits on the clipboard" in (
         result.stdout
     )
+
+
+def test_setup_names_a_missing_local_model(
+    saved: Path,
+    espanso: Path,
+    fake_run: FakeRunner,
+    smoke_ok: list[str],
+    ollama_models: list[str],
+) -> None:
+    ollama_models.clear()
+    args = ("--non-interactive", "--no-deploy", "--use")
+    result = _setup(espanso, *args, "local")
+    assert result.exit_code == 0, result.output
+    assert (
+        "to do: Local model: -il- needs a model that Ollama does not have: `ollama pull qwen3:8b`"
+    ) in result.stdout
+    assert "Setup finished with 1 thing(s) still to do" in result.stdout
+    assert "Local model" not in _setup(espanso, *args, "cloud").stdout
 
 
 def test_setup_local_note_says_what_is_true(

@@ -118,9 +118,17 @@ def persona_opening(persona: str) -> str:
     return f"{persona} " if persona else ""
 
 
+# A sentence's end, with any closing quotes or brackets after it.
+_SENTENCE_END = re.compile(r"""[.!?…。！？:：।۔؟]["'”’»)\]」』）]*$""")  # noqa: RUF001
+
+
 def render(template: str, persona: str = "") -> str:
     """Fill a profile's tokens in one pass, so a persona that holds a token's text is never
-    filled again. Not str.format: templates contain braces."""
+    filled again. Not str.format: templates contain braces. A persona without a full stop gets
+    one, because more text follows it on the same line."""
+    persona = persona.rstrip()
+    if persona and not _SENTENCE_END.search(persona):
+        persona += "."
     values = {PERSONA_TOKEN: persona_rule(persona), PERSONA_OPENING_TOKEN: persona_opening(persona)}
     return re.sub("|".join(map(re.escape, values)), lambda m: values[m.group()], template)
 

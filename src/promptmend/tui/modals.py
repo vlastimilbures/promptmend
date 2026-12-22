@@ -53,6 +53,8 @@ class Field:
 
 
 class _Dialog[T](ModalScreen[T]):
+    AUTO_FOCUS = ""  # each dialog names its focus; the default one scrolls the title away
+
     BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "cancel", "Cancel")]
 
     def __init__(self, title: str, preview: str, cancel_value: T) -> None:

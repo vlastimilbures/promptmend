@@ -42,8 +42,10 @@ from . import (
 from .config import ConfigLayers, secret_names
 from .espanso_windows import one_look
 from .providers.registry import PROVIDERS
+from .redaction import redact_words
 from .settings_checks import (
     gate_packs_note,
+    model_problems,
     packs_off,
     persona_findings,
     persona_problem,
@@ -382,6 +384,8 @@ def _config_check(layers: ConfigLayers, strict_error: str | None) -> Check:
     data = {"mode": mode, "files": files, "valid": strict_error is None, "findings": findings}
     if strict_error is not None:
         return Check("config", FAIL, f"improve would stop with: {strict_error}", data)
+    if problems := model_problems(layers.settings()):
+        return Check("config", WARN, "; ".join(problems), data)
     if findings:
         return Check("config", WARN, f"{len(findings)} finding(s); run `config validate`", data)
     where = ", ".join(files) or "built-in defaults"
@@ -518,14 +522,15 @@ def _missing(name: str, hidden: tuple[str, ...]) -> str:
     return factory.missing_key(name, hidden=name in hidden)
 
 
-def _local_servers_check(
+def local_servers_check(
     layers: ConfigLayers,
     settings: config.Settings,
     triggers: list[assets.Trigger],
     deployed: bool,
     plat: str = sys.platform,
 ) -> Check:
-    """Whether the Ollama and LM Studio the local triggers need answer. The triggers
+    """Whether the Ollama and LM Studio the local triggers need answer, and whether that
+    Ollama has the model (``missing_model``; not asked of a cloud model). The triggers
     stay deployed either way; this says what typing one would need. Never fails or warns:
     a ``localhost`` URL on Windows still works, so its note (#365) is only advice. A base
     URL Settings refused (#368) is named, never quoted, and not asked: repair mode has
@@ -548,20 +553,40 @@ def _local_servers_check(
     for provider, spec in wanted.items():
         names = used[provider]
         if provider not in asked:
-            servers[provider] = {"answers": None, "triggers": names}
+            servers[provider] = {"answers": None, "triggers": names, "missing_model": None}
             notes.append(
                 f"{', '.join(names)} needs {spec.label}, but {spec.url_setting} is not a "
                 "valid URL, so it is not used and not probed"
             )
             continue
-        answers = replies[provider]
-        servers[provider] = {"answers": answers, "triggers": names}
+        (answers, models), model, missing = replies[provider], spec.model(settings), None
+        if (
+            models is not None
+            and model
+            and not factory.leaves_machine(provider, settings)
+            and local_probe.full_name(model) not in map(local_probe.full_name, models)
+        ):
+            missing = redact_words(model)
+        servers[provider] = {"answers": answers, "triggers": names, "missing_model": missing}
         if answers is None:
             notes.append(f"{spec.label} ({', '.join(names)}) is not on this machine; not asked")
+        elif missing:
+            notes.append(
+                f"{', '.join(names)} needs a model that {spec.label} does not have: "
+                f"`ollama pull {missing}`"
+            )
         elif answers:
             notes.append(f"{spec.label} answers ({', '.join(names)})")
         else:
-            notes.append(f"{', '.join(names)} needs {spec.label}: no answer at {spec.url_setting}")
+            fix = (
+                f"install it from https://ollama.com and run `ollama pull {redact_words(model)}`"
+                if provider == "ollama"
+                else "install it from https://lmstudio.ai, load a model and start its server"
+            )
+            notes.append(
+                f"{', '.join(names)} needs {spec.label} (no answer at {spec.url_setting}): "
+                f"start it, or {fix}"
+            )
         if plat == "win32" and _on_localhost(spec.url(settings)):
             slow.append(spec.url_setting)
             entry = layers.entries[spec.url_setting]
@@ -644,16 +669,16 @@ def _default(name: str) -> str:
     )
 
 
-def _probe_all(urls: Mapping[str, str]) -> dict[str, bool | None]:
-    """local_probe.answers() for each URL, at the same time: each one that answers
+def _probe_all(urls: Mapping[str, str]) -> dict[str, tuple[bool | None, list[str] | None]]:
+    """local_probe.ask() for each URL, at the same time: each one that answers
     nothing waits out its own timeout, so asking in turn would add them up. Every probe runs to
     its end; a probe that raised raises here, in ``urls`` order, as asking in turn would."""
     if len(urls) < 2:
-        return {key: local_probe.answers(url) for key, url in urls.items()}
+        return {key: local_probe.ask(url) for key, url in urls.items()}
     from concurrent.futures import ThreadPoolExecutor
 
     with ThreadPoolExecutor(max_workers=len(urls), thread_name_prefix="promptmend-probe") as pool:
-        futures = {key: pool.submit(local_probe.answers, url) for key, url in urls.items()}
+        futures = {key: pool.submit(local_probe.ask, url) for key, url in urls.items()}
     return {key: future.result() for key, future in futures.items()}
 
 
@@ -1140,7 +1165,7 @@ def run(
         timed("clipboard", lambda: _clipboard_check(clipboard)),
         timed("profiles", lambda: _profiles_check(settings)),
         timed("folders", _folders_check),
-        timed("local_servers", lambda: _local_servers_check(layers, settings, triggers, deployed)),
+        timed("local_servers", lambda: local_servers_check(layers, settings, triggers, deployed)),
         timed("tls", _tls_check),
     ]
     return Report(tuple(checks))

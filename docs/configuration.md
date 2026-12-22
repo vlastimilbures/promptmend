@@ -87,7 +87,12 @@ and otherwise writes nothing.
 On Windows `XDG_CONFIG_HOME` and `XDG_DATA_HOME` are ignored. `config.toml` holds plain TOML
 with the same names (`OPENROUTER_MODEL = "…"`, `OLLAMA_THINK = true`) and a `config_version`;
 it never holds a key. A `config.toml` kept as a symlink (into a dotfiles repo, say) stays
-one: saving writes the file it points to, and so does a symlinked `secrets.toml`. Keep
+one: saving writes the file it points to, and so does a symlinked `secrets.toml`. While the
+file a `config.toml` link points to is missing, or the folder when the config folder or one
+above it is the link (the dotfiles folder was moved or is not mounted), the triggers send
+nothing and say so, since your `PROMPT_LOCAL_ONLY` and gate patterns cannot be read. Saving a
+setting creates a missing file again, with that setting alone, and warns that the earlier ones
+are not in it. A `secrets.toml` link without its file only means that no key is saved. Keep
 `secrets.toml` out of any repo you push.
 
 ## Change a setting
@@ -188,6 +193,11 @@ Cloud calls use the system proxy (macOS System Settings, Windows Internet Option
 without your shell's environment, set such variables for GUI apps (`launchctl setenv` on macOS,
 user environment variables on Windows) rather than in a shell profile.
 
+A proxy must be an `http://` or `https://` address. SOCKS (`socks5://…`) is not supported, and
+one such variable stops every cloud call with a marker, even next to a valid `HTTPS_PROXY`:
+unset it where Espanso starts. `NO_PROXY` takes hosts separated by commas; write an IPv6 address
+without brackets (`::1`).
+
 A base URL on this machine (`localhost`, `127.0.0.0/8`, `::1`) is always reached directly,
 never through a proxy. A proxy that inspects TLS sees the whole request, the key header
 included (see [Privacy](privacy.md#what-is-sent-and-to-whom)).
@@ -233,7 +243,7 @@ has no certificate of its own; the server's certificate behind it is checked as 
 | Setting | Default | Purpose |
 |---------|---------|---------|
 | `OPENROUTER_API_KEY` | — | Required for OpenRouter |
-| `OPENROUTER_MODEL` | `google/gemini-3.5-flash-lite` | Model for `-i-`, `-iok-` and the bare CLI's standard tier (see the [benchmark](benchmark.md)) |
+| `OPENROUTER_MODEL` | `google/gemini-3.5-flash-lite` | Model for `-i-`, `-iok-` and the bare CLI's standard tier (see the [benchmark](benchmark.md)). The model alone: an endpoint goes in `OPENROUTER_ENDPOINT`, and `model@endpoint` is refused |
 | `OPENROUTER_ENDPOINT` | `google-ai-studio/flex` | Pin a serving endpoint; empty = OpenRouter's own routing |
 | `OPENROUTER_REASONING_EFFORT` | `minimal` | `none`…`high`; empty omits it (models without the control) |
 | `OPENROUTER_ALLOW_FALLBACKS` | `true` | `false` makes the pin binding |
@@ -259,7 +269,7 @@ existed: OpenRouter, `openai/gpt-6-luna` on the `openai` endpoint at effort `low
 | Setting | Default | Purpose |
 |---------|---------|---------|
 | `PROMPT_PRO_PROVIDER` | `openrouter` | Which API a pro call that names no provider calls: `openrouter`, `anthropic` or `openai`; empty = `openrouter`. For `-ip-` it applies once the current match file is deployed (`promptmend doctor` warns while an older one still names OpenRouter). It sends the draft to that provider, [gated](privacy.md#the-data-protection-gate), and needs its key; `PROMPT_LOCAL_ONLY=true` refuses each of them |
-| `OPENROUTER_PRO_MODEL` | `openai/gpt-6-luna` | Model for the pro tier on OpenRouter |
+| `OPENROUTER_PRO_MODEL` | `openai/gpt-6-luna` | Model for the pro tier on OpenRouter, without an endpoint as above (`OPENROUTER_PRO_ENDPOINT`) |
 | `OPENROUTER_PRO_ENDPOINT` | `openai` | Endpoint pin for the pro tier on OpenRouter |
 | `OPENROUTER_PRO_REASONING_EFFORT` | `low` | Reasoning effort for the pro tier on OpenRouter |
 | `OPENROUTER_PRO_MAX_TOKENS` | *(empty)* | Output cap for the pro tier on OpenRouter, whose reasoning counts against it; empty = `OPENROUTER_MAX_TOKENS` |

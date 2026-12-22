@@ -298,7 +298,8 @@ After any install, run one of these in a terminal:
   or clipboard output (saved in `config.toml`), deploy the match files after seeing what
   changes (with a link to Espanso when it is not found), and run a smoke test of `improve`
   on your triggers' path against a stub on `127.0.0.1` (never a paid call, never your real
-  key). It ends with what is left to do (Espanso missing or not running, say) and how to try
+  key). It ends with what is left to do (Espanso missing or not running, or no local model
+  after local, say) and how to try
   a trigger your answer leaves you (`-il-` after local, `-i-` otherwise). `promptmend setup
   --non-interactive` prints the same steps and asks nothing.
 - `promptmend` opens the [full-screen interface](interface.md), which does the same through

@@ -136,14 +136,19 @@ def write_atomic(
     ``before_replace`` runs last before the os.replace; what it raises removes the temporary
     file and leaves ``path`` as it was (the secrets file's check for a concurrent save).
     """
-    make_private_dir(path.parent)
     # Only the folder the caller named is created: a dangling link to a missing folder fails.
+    with contextlib.suppress(FileExistsError):
+        make_private_dir(path.parent)
     path = Path(os.path.realpath(path))
     if path.is_dir():
         raise IsADirectoryError(errno.EISDIR, "it is a folder, not a file", str(path))
     import tempfile  # only when something is written
 
-    fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    except FileNotFoundError:
+        message = "the folder the link points to is missing"
+        raise FileNotFoundError(errno.ENOENT, message, str(path.parent)) from None
     temp = Path(name)
     try:
         os.close(fd)

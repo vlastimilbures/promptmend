@@ -193,7 +193,7 @@ All notable changes to this project are documented here. The format follows
   `OPENROUTER_PRO_MODEL`, `PROMPT_PRO_PROVIDER` and `OPENROUTER_API_KEY`. Output, Privacy and
   History follow, then one group per provider instead of the Keys and Models groups. Base
   URLs, token caps, efforts, temperatures, endpoint pins and the other rarely changed
-  settings (29 of the 48) sit behind an Advanced fold, the list's last line, which Enter or
+  settings (30 of the 49) sit behind an Advanced fold, the list's last line, which Enter or
   Space opens and closes; closed, the list fits two screens at 80x24 when the tab opens.
   The `/` filter still searches every setting, fold or not.
 - Interface: the Try tab starts at the real provider when it can be used (#391), so Run
@@ -236,7 +236,7 @@ All notable changes to this project are documented here. The format follows
   blocked `-ip-` or `-if-` through OpenRouter says that `-iok-` sends it once on the standard
   model; Anthropic, OpenAI and a remote Ollama or LM Studio no longer suggest
   `--allow-flagged`, which no trigger passes for them. `doctor` and `config validate` keep
-  the stable names. The gate's decisions are unchanged. docs/privacy.md
+  the stable names. Only the wording changed here, not what is blocked. docs/privacy.md
   now says that upper-case label words and phrases such as *internal only* are flagged
   anywhere, and docs/troubleshooting.md lists every finding with its known false positives,
   such as 12-digit AWS account IDs.
@@ -381,6 +381,40 @@ All notable changes to this project are documented here. The format follows
   set `PROMPTMEND_ENV` to its path to keep using it.
 
 ### Fixed
+- The interface can be used in an 80x24 window (#533), the default of macOS Terminal. A dialog
+  taller than the window scrolls and keeps its buttons in sight, and its preview or list takes a
+  part of the window; in setup, the Deploy and Run the test buttons stand above the files and
+  the note on local servers, which stays away after the answer cloud; and a run in the Try
+  tab scrolls to its result.
+- The setup wizard no longer looks finished, or gets stuck, when the saved settings cannot be
+  read (#534). Done starts with a Settings row that names the file and the problem, and says to
+  fix it first instead of offering a trigger to try. Next goes on when the
+  file cannot be written, with the reason on screen, and Done lists what was not saved.
+- `stats --by day` and the History tab's day view say that a day is a UTC day (#535), so a run
+  just after local midnight can be listed under another date than in `history last`.
+- A failed `history export --file`, or Export in the History tab, no longer leaves an empty file
+  that made the next try fail with "File exists" (#535).
+- Two connection failures say what helps (#528). A connection that does not open within 10
+  seconds usually says so and to check the network, VPN or proxy and the server, instead of
+  `timed out after 30s` and a setting that does not change it (a host with several addresses
+  can use up the whole time, and then says that). A proxy setting that cannot be used, such as
+  a SOCKS address in `ALL_PROXY`, names the variables to look at, instead of a missing Python
+  package or the base URL. The old markers could show the proxy's user name, or the start of a
+  password with a `/` or `#` in it; the value is no longer shown.
+- `OPENROUTER_MODEL` and `OPENROUTER_PRO_MODEL` no longer accept `model@endpoint` (#524), which
+  only `--model` and the `-if-` form split: saved as the default, it made every such call fail.
+  `config set` and the Settings tab refuse it and name the two settings to use;
+  `config validate` and `doctor` report one that is already saved.
+- A `PROMPT_PERSONA` without a full stop no longer runs into the next sentence of the `default`
+  system prompt and its examples (#525): the prompt adds the full stop. `-p-` still pastes the
+  persona as it is saved.
+- Setup no longer looks finished after the answer local or both while no local model can run
+  (#523). Done (a new Local model row) and `setup --non-interactive` list it as left to do when
+  neither Ollama nor LM Studio answers, or Ollama does not have `OLLAMA_MODEL`. `doctor`
+  names the missing model too (`local_servers`, with the new key `missing_model` in `--json`)
+  and says how to get a server that does not answer; a trigger's marker for Ollama's 404 gives
+  the `ollama pull` command. Exit codes stay the same. Cloud models and servers on another
+  computer are not checked.
 - With saved settings (`config.toml` or `secrets.toml`), a trigger no longer loads `hashlib`
   before the call (#506): on Windows that is a native module, which antivirus software may scan
   each time.
@@ -395,6 +429,13 @@ All notable changes to this project are documented here. The format follows
   window ends with the output-limit note. This needs Ollama 0.12.6 or later. The `default`
   profile alone nearly fills a 4,096-token window, so with it a small window now gives this
   marker. See "Ollama context window" in docs/configuration.md.
+- A `config.toml` that is a link to a missing file, or a config folder (or one above it) that
+  is a link to a missing folder, stops the triggers with a marker (#527): dotfiles that were
+  moved or are not mounted. They ran on the defaults, so a saved `PROMPT_LOCAL_ONLY=true` and
+  your own gate patterns were off without a word and a draft could go to the cloud.
+  `config validate` and `doctor` report it as a problem (exit 4). A save that creates the
+  missing file again warns that the earlier settings are not in it, and one that finds the
+  folder missing says so in plain words.
 - Half an emoji at the edge of a copied text is dropped instead of failing the call with
   `'utf-8' codec can't encode character` (#476).
 - The usage history keeps a run whose model name looks like a secret (`WizardLM2:8x22b`,

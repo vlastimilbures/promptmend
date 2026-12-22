@@ -100,7 +100,7 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # test puts the real GET back (test_local_probe.REAL_GET) and answers it with fake_http.
     from promptmend import local_probe
 
-    def no_server(url: str) -> None:
+    def no_server(url: str) -> httpx.Response:
         raise httpx.ConnectError("tests never reach a local model server")
 
     monkeypatch.setattr(local_probe, "_get", no_server)
@@ -118,6 +118,23 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         doctor, "_path_shadow_check", functools.partial(doctor._path_shadow_check, environ={})
     )
+
+
+@pytest.fixture
+def ollama_models(isolated_env: None, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """An Ollama that answers with this list of models, which the test may change; no LM
+    Studio."""
+    from promptmend import local_probe
+
+    models = ["qwen3:8b"]
+
+    def get(url: str) -> httpx.Response:
+        if not url.endswith("/api/tags"):
+            raise httpx.ConnectError("refused")
+        return httpx.Response(200, json={"models": [{"name": name} for name in models]})
+
+    monkeypatch.setattr(local_probe, "_get", get)
+    return models
 
 
 # Every background thread a test can leave behind: the update checks (#315) and the interface's

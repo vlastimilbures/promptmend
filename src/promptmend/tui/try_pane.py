@@ -175,6 +175,7 @@ class TryPane(Pane):
         except Exception as exc:
             refused = try_run.Outcome(sanitize.clean(pipeline.marker(exc)), True, "", None)
             self._finish(refused, None)
+            self.screen.set_focus(self.query_one("#try-result", TextArea))
             return
         if target == STUB:
             self._start(draft, provider, profile, cfg, None)
@@ -261,6 +262,8 @@ class TryPane(Pane):
             return
         self.running = True
         self.query_one("#try-run", Button).disabled = True
+        # Now, not at the end: the focus scrolls to it, and whatever is used meanwhile keeps it.
+        self.screen.set_focus(self.query_one("#try-result", TextArea))
         doing = (
             f"{try_run.DRY_RUN} against the stub on 127.0.0.1…"
             if command is None

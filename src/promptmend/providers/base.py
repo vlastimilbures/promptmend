@@ -397,8 +397,21 @@ def _exchange(call: _Call, budget: float, outcome: _Outcome) -> dict[str, object
     )
     content = bytearray()
     try:
+        # httpx reads the proxy settings here, and only for a URL that is not loopback. Its
+        # errors quote parts of the proxy URL, which can hold a password.
+        client = httpx.Client(timeout=limits, transport=transport, verify=trust)
+    except (ImportError, ValueError, httpx.InvalidURL) as exc:
+        if isinstance(exc, ImportError) and exc.name:
+            raise  # a module that does not load: a broken install, not httpx's SOCKS error
+        outcome.error_kind = ERROR_INVALID_URL
+        raise ProviderError(
+            f"{label}: the proxy settings cannot be used: HTTPS_PROXY, HTTP_PROXY, ALL_PROXY or "
+            "the system proxy must be an http:// or https:// address (no SOCKS), and NO_PROXY a "
+            "list of hosts"
+        ) from None
+    try:
         with (
-            httpx.Client(timeout=limits, transport=transport, verify=trust) as client,
+            client,
             client.stream("POST", url, json=call.json, headers=call.headers) as response,
         ):
             outcome.status = response.status_code
@@ -409,6 +422,15 @@ def _exchange(call: _Call, budget: float, outcome: _Outcome) -> dict[str, object
                     raise timed_out
     except httpx.TimeoutException as exc:
         outcome.error_kind = ERROR_TIMEOUT
+        # A host with several addresses gets the connect limit for each, so the whole time can
+        # be over here too.
+        in_time = budget > CONNECT_TIMEOUT_MAX and time.monotonic() < stop_at
+        if isinstance(exc, httpx.ConnectTimeout) and in_time:
+            raise ProviderError(
+                f"{label}: no connection within {CONNECT_TIMEOUT_MAX:g}s: check the network, VPN "
+                "or proxy, and that the server is on",
+                transient=True,
+            ) from exc
         raise timed_out from exc
     except httpx.InvalidURL as exc:
         outcome.error_kind = ERROR_INVALID_URL

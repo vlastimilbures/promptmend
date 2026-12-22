@@ -582,7 +582,7 @@ def _servers(monkeypatch: pytest.MonkeyPatch, answering: set[str]) -> doctor.Che
     monkeypatch.setattr(local_probe, "_get", get)
     layers = ConfigLayers.resolve(strict=False)
     settings = layers.settings()
-    check = doctor._local_servers_check(layers, settings, assets.triggers(), True)
+    check = doctor.local_servers_check(layers, settings, assets.triggers(), True)
     # Asked at the same time (#315), so in either order.
     assert sorted(asked) == ["http://127.0.0.1:11434/api/tags", "http://127.0.0.1:1234/v1/models"]
     return check
@@ -592,12 +592,41 @@ def test_local_servers_say_what_a_local_trigger_needs(monkeypatch: pytest.Monkey
     check = _servers(monkeypatch, set())
     assert check.status == "info"
     assert check.message == (
-        "-il- needs Ollama: no answer at OLLAMA_BASE_URL; "
-        "-ilm- needs LM Studio: no answer at LMSTUDIO_BASE_URL"
+        "-il- needs Ollama (no answer at OLLAMA_BASE_URL): start it, or install it from "
+        "https://ollama.com and run `ollama pull qwen3:8b`; "
+        "-ilm- needs LM Studio (no answer at LMSTUDIO_BASE_URL): start it, or install it from "
+        "https://lmstudio.ai, load a model and start its server"
     )
-    assert check.data["servers"]["ollama"] == {"answers": False, "triggers": ["-il-"]}
+    assert check.data["servers"]["ollama"] == {
+        "answers": False,
+        "triggers": ["-il-"],
+        "missing_model": None,
+    }
     check = _servers(monkeypatch, {"11434", "1234"})
     assert check.message == "Ollama answers (-il-); LM Studio answers (-ilm-)"
+
+
+def test_local_servers_name_a_model_ollama_does_not_have(
+    monkeypatch: pytest.MonkeyPatch, ollama_models: list[str]
+) -> None:
+    def check() -> doctor.Check:
+        layers = ConfigLayers.resolve(strict=False)
+        return doctor.local_servers_check(layers, layers.settings(), assets.triggers(), True)
+
+    assert check().message.startswith("Ollama answers (-il-); ")
+    ollama_models.clear()
+    missing = check()
+    assert missing.status == "info"
+    assert missing.message.startswith(
+        "-il- needs a model that Ollama does not have: `ollama pull qwen3:8b`; "
+    )
+    assert missing.data["servers"]["ollama"] == {
+        "answers": True,
+        "triggers": ["-il-"],
+        "missing_model": "qwen3:8b",
+    }
+    monkeypatch.setenv("OLLAMA_MODEL", "gpt-oss:120b-cloud")  # runs on ollama.com
+    assert check().data["servers"]["ollama"]["missing_model"] is None
 
 
 def test_local_servers_are_asked_at_the_same_time(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -615,7 +644,7 @@ def test_local_servers_are_asked_at_the_same_time(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(local_probe, "_get", get)
     layers = ConfigLayers.resolve(strict=False)
     settings = layers.settings()
-    check = doctor._local_servers_check(layers, settings, assets.triggers(), True)
+    check = doctor.local_servers_check(layers, settings, assets.triggers(), True)
     assert check.message == "Ollama answers (-il-); LM Studio answers (-ilm-)"
 
 
@@ -625,18 +654,18 @@ def test_a_probe_that_raises_never_stops_the_other(monkeypatch: pytest.MonkeyPat
 
     asked: list[str] = []
 
-    def answers(url: str) -> bool:
+    def ask(url: str) -> tuple[bool, None]:
         asked.append(url)
         if "11434" in url:
             raise RuntimeError("probe bug")
-        return True
+        return True, None
 
-    monkeypatch.setattr(local_probe, "answers", answers)
+    monkeypatch.setattr(local_probe, "ask", ask)
     layers = ConfigLayers.resolve(strict=False)
     settings = layers.settings()
     check = doctor._safely(
         "local_servers",
-        lambda: doctor._local_servers_check(layers, settings, assets.triggers(), True),
+        lambda: doctor.local_servers_check(layers, settings, assets.triggers(), True),
     )
     assert (check.status, check.message) == ("fail", "check failed: RuntimeError: probe bug")
     assert len(asked) == 2
@@ -702,10 +731,10 @@ def test_local_servers_never_ask_another_host(monkeypatch: pytest.MonkeyPatch) -
     layers = ConfigLayers.resolve(strict=False)
     settings = layers.settings()
     only = [t for t in assets.triggers() if t.trigger == "-il-"]
-    check = doctor._local_servers_check(layers, settings, only, True)
+    check = doctor.local_servers_check(layers, settings, only, True)
     assert check.message == "Ollama (-il-) is not on this machine; not asked"
     assert check.data["servers"]["ollama"]["answers"] is None
-    none = doctor._local_servers_check(layers, settings, [], False)
+    none = doctor.local_servers_check(layers, settings, [], False)
     assert none.message == "no trigger uses Ollama or LM Studio"
 
 
@@ -719,7 +748,7 @@ def test_local_servers_on_localhost_on_windows(monkeypatch: pytest.MonkeyPatch) 
 
     def check(plat: str = "win32") -> doctor.Check:
         layers = ConfigLayers.resolve(strict=False)
-        return doctor._local_servers_check(layers, layers.settings(), triggers, True, plat)
+        return doctor.local_servers_check(layers, layers.settings(), triggers, True, plat)
 
     quiet = check()
     assert quiet.message == "Ollama answers (-il-); LM Studio answers (-ilm-)"
@@ -758,7 +787,7 @@ def test_localhost_note_says_where_to_change_it(
 
     def message() -> str:
         layers = ConfigLayers.resolve(strict=False)
-        return doctor._local_servers_check(layers, layers.settings(), only, True, "win32").message
+        return doctor.local_servers_check(layers, layers.settings(), only, True, "win32").message
 
     legacy = Path(os.environ["PROMPTMEND_ENV"])
     legacy.write_text("OLLAMA_BASE_URL=http://localhost:11434\n", "utf-8")
@@ -1880,14 +1909,18 @@ def test_local_servers_on_a_malformed_url(monkeypatch: pytest.MonkeyPatch, plat:
         ollama_base_url="http://user:hunter2@[::1",
         lmstudio_base_url="http://localhost:99999/v1",
     )
-    check = doctor._local_servers_check(layers, settings, assets.triggers(), True, plat)
+    check = doctor.local_servers_check(layers, settings, assets.triggers(), True, plat)
     assert check.status == doctor.INFO
     assert check.message == (
         "-il- needs Ollama, but OLLAMA_BASE_URL is not a valid URL, so it is not used and "
         "not probed; -ilm- needs LM Studio, but LMSTUDIO_BASE_URL is not a valid URL, so it is "
         "not used and not probed"
     )
-    assert check.data["servers"]["ollama"] == {"answers": None, "triggers": ["-il-"]}
+    assert check.data["servers"]["ollama"] == {
+        "answers": None,
+        "triggers": ["-il-"],
+        "missing_model": None,
+    }
     assert check.data["slow_localhost"] == []
     assert asked == []
 
@@ -1904,7 +1937,7 @@ def test_local_servers_on_a_refused_url(monkeypatch: pytest.MonkeyPatch) -> None
     settings = layers.settings()
     assert settings.ollama_base_url == "http://127.0.0.1:11434"
     only = [t for t in assets.triggers() if t.trigger == "-il-"]
-    check = doctor._local_servers_check(layers, settings, only, True, "win32")
+    check = doctor.local_servers_check(layers, settings, only, True, "win32")
     assert check.message == (
         "-il- needs Ollama, but OLLAMA_BASE_URL is not a valid URL, so it is not used and "
         "not probed"

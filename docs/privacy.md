@@ -48,7 +48,8 @@ carrying:
 
 - **the draft**, after the gate and the clean-up of invisible characters;
 - **the system prompt**: the profile's instructions and, with the `default` profile (or your
-  own profile using `{{PERSONA_RULE}}`), your `PROMPT_PERSONA` sentence, word for word;
+  own profile using `{{PERSONA_RULE}}`), your `PROMPT_PERSONA` sentence, word for word
+  (with a full stop added when it has none);
 - **the model name and request settings**, such as the temperature and maximum tokens (for
   OpenRouter also the reasoning effort and the endpoint preference; for OpenAI the reasoning
   effort; for Ollama its `think` setting, `num_ctx` when set, and `truncate` and `shift`,
