@@ -61,8 +61,8 @@ from promptmend.tui import (
     triggers_pane,
     try_pane,
 )
-from promptmend.tui.app import HIGH_CONTRAST, TABS, ManageApp
-from promptmend.tui.home import pill
+from promptmend.tui.app import HIGH_CONTRAST, ManageApp
+from promptmend.tui.home import TAB_LABELS, pill
 from promptmend.tui.modals import ConfirmModal, EditModal, Field, FormModal, PickModal, TextModal
 from promptmend.tui.state import FULL, QUICK, State, gather, quick
 
@@ -327,7 +327,7 @@ def test_the_version_row_fills_in_on_every_screen(
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
         first = _state(app)  # settle() returned: no worker waits for the check
         assert first.update.state == update_check.CHECKING
-        await open_tab(app, pilot, *(t for t in TABS if t != "try"))
+        await open_tab(app, pilot, *(t for t in TAB_LABELS if t != "try"))
         home = app.main.query_one("#home-pane", home_pane.HomePane)
         assert "· checking" in _rendered(home, "#home-rows")
         await pilot.press("a")
@@ -518,7 +518,7 @@ def test_home_paints_the_quick_state_and_actions_wait_for_the_full_one(
         triggers.query_one("#deploy", Button).press()
         await pilot.pause()
         assert app.screen is app.main
-        for call in (triggers._deploy, triggers.ask_detach, triggers._diff):
+        for call in (triggers.preview_deploy, triggers.ask_detach, triggers._diff):
             call()
             await pilot.pause()
             assert app.screen is app.main
@@ -1230,7 +1230,7 @@ def test_digits_switch_tabs_and_t_toggles_contrast(espanso: FakeRunner) -> None:
 
 
 # The digit of each tab, as its label shows it.
-DIGITS = {tab: str(n) for n, tab in enumerate(TABS, start=1)}
+DIGITS = {tab: str(n) for n, tab in enumerate(TAB_LABELS, start=1)}
 # What has the focus as a tab opens: its list on Home and Settings, the tab bar elsewhere.
 ARRIVAL = {"home": "#home-rows", "settings": "#settings-list"}
 
@@ -1278,21 +1278,21 @@ MAX_STEPS = 20
 # covered too) is left by a digit, every other tab's digit is pressed once, and the tab's own
 # digit brings the tour back. A widget that takes text keeps the digit as text. No animation:
 # the tab bar's underline was a third of the time.
-@pytest.mark.parametrize("tab", list(TABS))
+@pytest.mark.parametrize("tab", list(TAB_LABELS))
 def test_a_digit_changes_the_tab_once_wherever_the_focus_is(
     espanso: FakeRunner, record_ops: Callable[..., None], tab: str
 ) -> None:
     from textual.widgets import TabPane
 
     record_ops()  # History's table, picker and buttons shown
-    others = [t for t in TABS if t != tab]
+    others = [t for t in TAB_LABELS if t != tab]
     digits = list(others)  # the other tabs whose digit is still to be pressed here
     left: set[int] = set()  # the widgets already left, by id()
     seen: list[tuple[str, str, list[str]]] = []
 
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
         app.animation_level = "none"
-        await open_tab(app, pilot, *TABS)
+        await open_tab(app, pilot, *TAB_LABELS)
         changes = tab_changes(app)
         await pilot.click(f"#--content-tab-{tab}")
         await settle(pilot)
@@ -1350,7 +1350,7 @@ def test_a_click_a_reload_or_the_arrows_change_the_tab_once(espanso: FakeRunner)
 
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
         app.animation_level = "none"
-        await open_tab(app, pilot, *TABS)
+        await open_tab(app, pilot, *TAB_LABELS)
         changes = tab_changes(app)
 
         async def on_a_button(tab: str) -> None:
@@ -1416,7 +1416,7 @@ def test_every_tab_and_quit_fit_70_columns(espanso: FakeRunner) -> None:
         seen["narrow"] = app.main.has_class("-narrow")
         quit_by_tab = {}
         home_list = []
-        for n, tab in enumerate(TABS, start=1):
+        for n, tab in enumerate(TAB_LABELS, start=1):
             # Each tab opened from Home's rows, which have the focus there (#395).
             await pilot.press("1")
             await settle(pilot)
@@ -1455,12 +1455,12 @@ def test_every_tab_and_quit_fit_70_columns(espanso: FakeRunner) -> None:
         seen["a"] = type(app.screen).__name__ == "AboutScreen"
 
     drive(scenario, size=(width, 24))
-    assert seen.pop("labels") == [label for label, _ in TABS.values()]
-    assert seen.pop("inside") == [True] * len(TABS)
+    assert seen.pop("labels") == list(TAB_LABELS.values())
+    assert seen.pop("inside") == [True] * len(TAB_LABELS)
     assert seen.pop("quit") == {
-        key: True for tab in TABS for key in (f"home list, before {tab}", tab)
+        key: True for tab in TAB_LABELS for key in (f"home list, before {tab}", tab)
     }
-    assert seen.pop("home list") == [True] * len(TABS)
+    assert seen.pop("home list") == [True] * len(TAB_LABELS)
     assert seen.pop("draft footer") == [("Leave", True)]
     assert seen == {
         "narrow": True,
@@ -1483,7 +1483,7 @@ def test_the_tab_spacing_narrows_only_below_80_columns(espanso: FakeRunner) -> N
             widths[width] = [t.region.width for t in app.main.query(ContentTab)]
 
         drive(scenario, size=(width, 24))
-    labels = [len(label) for label, _ in TABS.values()]
+    labels = [len(label) for label in TAB_LABELS.values()]
     assert widths[80] == [n + 2 for n in labels]
     assert widths[79] == widths[70] == [n + 1 for n in labels]
 
@@ -1543,7 +1543,7 @@ def test_only_home_is_built_until_a_tab_opens(espanso: FakeRunner) -> None:
     built: list[list[str]] = []
 
     def now(app: ManageApp) -> list[str]:
-        return [tab for tab in TABS if app.main.built(tab) is not None]
+        return [tab for tab in TAB_LABELS if app.main.built(tab) is not None]
 
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
         from textual.widgets import TabbedContent, Tabs
@@ -4633,7 +4633,7 @@ def test_every_button_has_its_command_as_tooltip(espanso: FakeRunner) -> None:
     seen: dict[str, object] = {}
 
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
-        await open_tab(app, pilot, *TABS)
+        await open_tab(app, pilot, *TAB_LABELS)
         for screen in (app.main, app.screen):
             for button in screen.query(Button):
                 seen[button.id or ""] = button.tooltip

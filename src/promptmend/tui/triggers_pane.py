@@ -150,9 +150,6 @@ class TriggersPane(Pane):
         )
 
     @on(Button.Pressed, "#deploy")
-    def _deploy(self) -> None:
-        self.preview_deploy()
-
     def preview_deploy(self) -> None:
         """Read the plan in a worker, then preview it in a dialog (Deploy, and
         Home's button for a deploy)."""
@@ -236,9 +233,6 @@ class TriggersPane(Pane):
         self.manage.reload()
 
     @on(Button.Pressed, "#detach")
-    def _ask_detach_start(self) -> None:
-        self.ask_detach()
-
     def ask_detach(self) -> None:
         """Read the deploy record in a worker, then ask (`espanso detach`)."""
         if self.claim():

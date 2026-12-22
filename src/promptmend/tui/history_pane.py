@@ -190,9 +190,6 @@ class HistoryPane(Pane):
         self.attempt(export, reload=False, command=teach.equivalent(*argv))
 
     @on(Button.Pressed, "#prune")
-    def _prune(self) -> None:
-        self.prune()
-
     def prune(self) -> None:
         """Ask how old (the retention filled in), then confirm (`history prune`)."""
         if self.waits():
@@ -236,9 +233,6 @@ class HistoryPane(Pane):
         )
 
     @on(Button.Pressed, "#reset")
-    def _reset(self) -> None:
-        self.reset()
-
     def reset(self) -> None:
         """Confirm, then delete every usage record (`history reset`)."""
         if self.waits():

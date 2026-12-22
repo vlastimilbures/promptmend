@@ -225,33 +225,21 @@ class HomePane(Pane):
         elif row.detail == HOW_TO_UPDATE:
             self.manage.action_about()
 
-    @on(Button.Pressed, "#home-deploy")
-    async def _fix_deploy(self) -> None:
-        """The Triggers tab's deploy preview, as its own Deploy button opens it."""
+    @on(Button.Pressed, "#home-deploy, #home-set-key, #home-open")
+    async def _fix(self, event: Button.Pressed) -> None:
+        """Open the headline's fix on its tab: the deploy preview, as the Triggers tab's own
+        Deploy button opens it, or the Set key dialog, as Enter on that key. A press of a
+        button that is no longer the fix does nothing."""
         step = fix(list(self.rows))
-        if step is None or step.action != DEPLOY:
+        if step is None or event.button.id != FIX_BUTTONS[step.action]:
             return
         main = self.manage.main
-        pane = await main.build("triggers")
-        await main.action_show("triggers")
-        cast("TriggersPane", pane).preview_deploy()
-
-    @on(Button.Pressed, "#home-set-key")
-    async def _fix_key(self) -> None:
-        """The Settings tab's Set key dialog for the missing key, as Enter on that key."""
-        step = fix(list(self.rows))
-        if step is None or step.action != SET_KEY:
-            return
-        main = self.manage.main
-        pane = await main.build("settings")
-        await main.action_show("settings")
-        cast("SettingsPane", pane).set_key(step.key)
-
-    @on(Button.Pressed, "#home-open")
-    async def _fix_open(self) -> None:
-        step = fix(list(self.rows))
-        if step is not None and step.action == OPEN:
-            await self.manage.main.action_show(step.tab)
+        await main.action_show(step.tab)
+        pane = main.built(step.tab)
+        if step.action == DEPLOY:
+            cast("TriggersPane", pane).preview_deploy()
+        elif step.action == SET_KEY:
+            cast("SettingsPane", pane).set_key(step.key)
 
     def show_session(self, entries: Sequence[teach.Entry]) -> None:
         self.query_one("#home-session", Static).update(session_text(entries))

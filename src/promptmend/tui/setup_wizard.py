@@ -28,6 +28,7 @@ from textual import on, work
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.reactive import reactive
 from textual.screen import Screen
 from textual.widgets import (
     Button,
@@ -92,6 +93,9 @@ class SetupScreen(Screen[None]):
         Binding("escape", "back", "Back"),
         Binding("q", "quit_setup", "Quit setup"),
     ]
+    # A deploy or the test is running: Back, Next and Quit setup are refused until it ends
+    # (nothing is queued), Back and Quit setup greyed out in the footer.
+    working = reactive(False, bindings=True, init=False)
 
     def __init__(self, options: SetupOptions | None = None) -> None:
         super().__init__()
@@ -102,7 +106,6 @@ class SetupScreen(Screen[None]):
         self.plan_error: str | None = None
         self.plan_asked = False
         self.tested: bool | None = None
-        self._working = False
         self.keys: list[setup_guide.KeyRow] = []
         # The Cloud or local step's answer, once Next was pressed on it.
         self.use: str | None = None
@@ -197,17 +200,6 @@ class SetupScreen(Screen[None]):
     @staticmethod
     def _button(id_: str, label: str) -> Button:
         return Button(label, id=id_, tooltip=teach.tooltip(id_))
-
-    @property
-    def working(self) -> bool:
-        """A deploy or the test is running: Back, Next and Quit setup are refused until it
-        ends (nothing is queued)."""
-        return self._working
-
-    @working.setter
-    def working(self, value: bool) -> None:
-        self._working = value
-        self.refresh_bindings()  # Back and Quit setup grey out while it runs
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
         """Quit setup is hidden while a key field has the focus (the field takes `q`); it and
