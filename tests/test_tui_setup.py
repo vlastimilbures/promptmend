@@ -909,15 +909,22 @@ def test_wizard_a_key_that_was_not_saved(
     drive(scenario, setup=_options(espanso))
 
 
-@pytest.mark.parametrize("broken", ["link", "toml"])
+@pytest.mark.parametrize("broken", ["link", "toml", "env"])
 def test_wizard_done_starts_with_settings_that_cannot_be_read(
-    saved: Path, espanso: FakeRunner, tmp_path: Path, broken: str
+    saved: Path,
+    espanso: FakeRunner,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    broken: str,
 ) -> None:
     """A plain Next on every step: Done says that every trigger stops, with the file's path,
     and does not offer one to try."""
     saved.mkdir(parents=True)
-    file = saved / "config.toml"
-    if broken == "toml":
+    file, problem = saved / "config.toml", "config.toml is "
+    if broken == "env":
+        file, problem = tmp_path / "gone.env", "the file PROMPTMEND_ENV names is missing"
+        monkeypatch.setenv("PROMPTMEND_ENV", str(file))
+    elif broken == "toml":
         file.write_text("PROMPT_OUTPUT = \n", encoding="utf-8")
     else:
         try:
@@ -932,7 +939,7 @@ def test_wizard_done_starts_with_settings_that_cannot_be_read(
         assert wizard.at == "done"
         first = _agrees(app)[0]
         assert (first.label, first.mark) == ("Settings", "✗")
-        assert first.text.startswith(f"{file}: config.toml is ")
+        assert first.text.startswith(f"{file}: {problem}")
         assert setup_guide.SETTINGS_FIRST in _text(app, "#setup-next")
         assert "Try it" not in _text(app, "#setup-next")
 

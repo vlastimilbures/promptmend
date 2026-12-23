@@ -44,6 +44,14 @@ HistoryRows = Callable[[str], list[dict[str, Any]]]
 SeedHistory = Callable[..., "HistoryStore"]
 
 
+def _env_file(folder: Path) -> str:
+    """The .env in ``folder`` for PROMPTMEND_ENV, empty unless a test wrote it: a missing one
+    stops the triggers."""
+    path = folder / ".env"
+    path.touch()
+    return str(path)
+
+
 @pytest.fixture(autouse=True)
 def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Prevent the real .env / shell environment from leaking into tests.
@@ -62,7 +70,7 @@ def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     # Point the loader at a per-test file (PROMPTMEND_ENV, legacy mode): unsetting it leaves
     # legacy mode.
-    monkeypatch.setenv("PROMPTMEND_ENV", str(tmp_path / ".env"))
+    monkeypatch.setenv("PROMPTMEND_ENV", _env_file(tmp_path))
     # ...and its real user profile directory is never read either (prompt_builder).
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("APPDATA", str(tmp_path / "config"))
@@ -713,7 +721,7 @@ def _isolated_env(tmp: Path) -> dict[str, str]:
     env = {
         key: value for key, value in os.environ.items() if key not in {*env_names(), *_PRELOADING}
     }
-    env["PROMPTMEND_ENV"] = str(tmp / ".env")
+    env["PROMPTMEND_ENV"] = _env_file(tmp)
     for name in ("XDG_CONFIG_HOME", "APPDATA", "XDG_DATA_HOME", "LOCALAPPDATA"):
         env[name] = str(tmp / name.lower())
     for name in ("HOME", "USERPROFILE"):

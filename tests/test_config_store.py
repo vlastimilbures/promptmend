@@ -20,7 +20,7 @@ from typer.testing import CliRunner
 
 from promptmend import config, config_files, config_store, paths, winacl
 from promptmend.cli import app
-from promptmend.config import ConfigLayers, Settings, env_names, secret_names
+from promptmend.config import ConfigLayers, Finding, Settings, env_names, secret_names
 from promptmend.config_files import FileSecretStore, SecretStoreError
 from promptmend.config_store import (
     ConfigStoreError,
@@ -1207,6 +1207,76 @@ def test_config_folder_link_without_its_target(
 
     (tmp_path / "gone").mkdir()  # back, and empty: nothing is saved
     assert Settings.load().openrouter_api_key == OPENROUTER_VALUE
+
+
+# The same for the file PROMPTMEND_ENV names (#529): moved, its folder not mounted, or a link
+# to it whose target is gone. Both ways out in the marker work.
+@pytest.mark.parametrize("where", ["file", "folder", "link"])
+def test_missing_env_file_stops_the_triggers(
+    saved_mode: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_http: FakeHttp,
+    where: str,
+) -> None:
+    named = tmp_path / ("gone/my.env" if where == "folder" else "my.env")
+    if where == "link":
+        _link(named, tmp_path / "gone.env")
+    monkeypatch.setenv("PROMPTMEND_ENV", str(named))
+    monkeypatch.setenv("OPENROUTER_API_KEY", OPENROUTER_VALUE)
+    missing = (
+        "the file PROMPTMEND_ENV names is missing: put it back, or remove PROMPTMEND_ENV to use "
+        "the saved settings (the defaults if there are none)"
+    )
+
+    def improve() -> str:
+        args = ["improve", "--source", "stdin", "--provider", "openrouter"]
+        result = runner.invoke(app, args, input="a draft")
+        assert (result.exit_code, result.stderr) == (0, "")
+        return result.stdout.strip()
+
+    assert improve() == f"[promptmend: {missing}]"
+    assert fake_http.requests == []
+    assert runner.invoke(app, ["persona"]).stdout.strip() == PERSONA_PLACEHOLDER
+
+    assert ConfigLayers.resolve(strict=False).findings == (Finding(f"file:{named}", missing),)
+    result = runner.invoke(app, ["config", "validate"])
+    assert result.exit_code == 4
+    assert f"problem: {named}: {missing}" in result.stdout
+    assert "valid." not in result.stdout
+    assert f"{named}: {missing}" in runner.invoke(app, ["config", "show"]).stderr
+
+    _write(saved_mode / "config.toml", "PROMPT_LOCAL_ONLY = true\n")
+    monkeypatch.delenv("PROMPTMEND_ENV")
+    assert "PROMPT_LOCAL_ONLY" in improve()
+    (saved_mode / "config.toml").unlink()
+    assert Settings.load() == Settings(openrouter_api_key=OPENROUTER_VALUE)
+
+    monkeypatch.setenv("PROMPTMEND_ENV", str(named))
+    (tmp_path / "gone").mkdir()
+    _write(named, "PROMPT_LOCAL_ONLY=true\n")
+    assert "PROMPT_LOCAL_ONLY" in improve()
+    assert fake_http.requests == []
+
+
+# A folder there, or a file without access, is not missing: it is skipped with a finding.
+@pytest.mark.parametrize("error", [None, PermissionError(13, "denied")], ids=["folder", "denied"])
+def test_unreadable_env_file_is_not_called_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: PermissionError | None
+) -> None:
+    named = tmp_path / "my.env"
+    monkeypatch.setenv("PROMPTMEND_ENV", str(named))
+    if error is None:
+        named.mkdir()
+    else:
+
+        def denied(path: Path) -> bytes:
+            raise error
+
+        monkeypatch.setattr(Path, "read_bytes", denied)
+    assert Settings.load() == Settings()
+    (finding,) = ConfigLayers.resolve(strict=False).findings
+    assert finding.message == ".env cannot be read; it was skipped"
 
 
 # Legacy mode never looks at config.toml, whatever is there.

@@ -1075,8 +1075,7 @@ def test_repair_mode_reports_lines_without_equals(tmp_path: Path) -> None:
 
 
 # The PROMPTMEND_ENV file that is not UTF-8 is a finding in repair mode, which falls back to
-# the defaults (strict mode refuses it, see test_strict_mode_refuses_undecodable_env); a
-# missing file is no finding.
+# the defaults (strict mode refuses it, see test_strict_mode_refuses_undecodable_env).
 def test_repair_mode_reports_undecodable_env_file(tmp_path: Path) -> None:
     (tmp_path / ".env").write_bytes(b"OLLAMA_MODEL=\xff\xfe\n")
     layers = ConfigLayers.resolve(strict=False)
@@ -1087,9 +1086,6 @@ def test_repair_mode_reports_undecodable_env_file(tmp_path: Path) -> None:
         ),
     )
     assert layers.entries["OLLAMA_MODEL"].source == "default"
-
-    (tmp_path / ".env").unlink()
-    assert ConfigLayers.resolve(strict=False).findings == ()
 
 
 # A .env saved with a UTF-8 byte order mark (Windows Notepad) keeps its first key (#32).

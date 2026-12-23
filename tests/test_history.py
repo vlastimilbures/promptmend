@@ -766,7 +766,8 @@ def test_only_our_own_ids_reach_a_file_name(
 ) -> None:
     monkeypatch.setattr(HistoryStore, "_write", _timeout)
     assert store.record(_op(id=op_id)) is False
-    assert [path for path in tmp_path.rglob("*") if path.is_file()] == store._drop_files()
+    written = {path for path in tmp_path.rglob("*") if path.is_file()}
+    assert written == {tmp_path / ".env", *store._drop_files()}  # .env: conftest's
     assert _lost(store) == 1
 
 
