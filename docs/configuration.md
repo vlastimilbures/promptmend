@@ -86,15 +86,15 @@ and otherwise writes nothing.
 
 On Windows `XDG_CONFIG_HOME` and `XDG_DATA_HOME` are ignored. `config.toml` holds plain TOML
 with the same names (`OPENROUTER_MODEL = "…"`, `OLLAMA_THINK = true`) and a `config_version`;
-it never holds a key. A `config.toml` kept as a symlink (into a dotfiles repo, say) stays
-one: saving writes the file it points to, and so does a symlinked `secrets.toml`. While the
-file a `config.toml` link points to is missing, or the folder when the config folder or one
-above it is the link (the dotfiles folder was moved or is not mounted), the triggers send
-nothing and say so, since your `PROMPT_LOCAL_ONLY` and gate patterns cannot be read. Saving a
-setting creates a missing file again, with that setting alone, and warns that the earlier ones
-are not in it. The triggers also stop when your account has no access to the config folder or to
-one above it, even if nothing is saved there. A `secrets.toml` link without its file only means that no key is saved. Keep
-`secrets.toml` out of any repo you push.
+it never holds a key. A `config.toml` kept as a symlink (into a dotfiles repo, say) stays one:
+saving writes the file it points to, and so does a symlinked `secrets.toml`. While the file a
+`config.toml` link points to is missing, or the folder when the config folder or one above it
+is the link (the dotfiles folder was moved or is not mounted), the triggers send nothing and
+say so, since your `PROMPT_LOCAL_ONLY` and gate patterns cannot be read. Saving a setting
+creates a missing file again, with that setting alone, and warns that the earlier ones are not
+in it. The triggers also stop when your account has no access to the config folder or to one
+above it, even if nothing is saved there. A `secrets.toml` link without its file only means
+that no key is saved. Keep `secrets.toml` out of any repo you push.
 
 ## Change a setting
 
