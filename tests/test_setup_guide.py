@@ -210,6 +210,21 @@ def test_next_step_names_a_trigger_the_answer_leaves_usable() -> None:
     assert setup_guide.next_step("local", triggers, nothing).startswith("Nothing to try yet: ")
 
 
+def test_persona_hint_only_while_the_chosen_profile_would_use_one() -> None:
+    hint = (
+        "Optional: your role can open every rewrite: "
+        '`promptmend config set PROMPT_PERSONA "I am working as …"`.'
+    )
+    plain = _settings()  # default for the cloud triggers, general (no persona) for the local
+    assert setup_guide.persona_hint("cloud", plain, None) == hint
+    assert setup_guide.persona_hint("both", plain, None) == hint
+    assert setup_guide.persona_hint("local", plain, None) is None
+    assert setup_guide.persona_hint("local", _settings(local_profile="default"), None) == hint
+    assert setup_guide.persona_hint("cloud", _settings(profile="general"), None) is None
+    assert setup_guide.persona_hint("cloud", _settings(persona="I am a tester."), None) is None
+    assert setup_guide.persona_hint("cloud", plain, "/x/.env") is None
+
+
 def test_use_problem_names_an_environment_variable() -> None:
     assert setup_guide.use_problem(_settings(local_only=True), "local") is None
     assert setup_guide.use_problem(_settings(), "cloud") is None

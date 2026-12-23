@@ -790,6 +790,8 @@ class SetupScreen(Screen[None]):
         text = setup_guide.next_step(use, state.triggers, saved)
         if "Settings" in failed:
             text = setup_guide.SETTINGS_FIRST
+        elif hint := setup_guide.persona_hint(use, saved, settings_service.legacy_env()):
+            text = f"{text}\n{hint}"
         if "Espanso" in failed:
             text = f"{setup_guide.ESPANSO_FIRST}\n{text}"
         self.query_one("#setup-next", Static).update(text)

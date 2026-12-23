@@ -48,6 +48,10 @@ All notable changes to this project are documented here. The format follows
   names and UTC times. The History tab shows the last 5 runs under its stats table (the time
   without the year, `(none)` for a direct call), and docs/troubleshooting.md ("The trigger
   stays and nothing happens") points there.
+- Setup ends with one optional sentence on the persona (#526), the command that lets your role
+  open every rewrite, in the wizard and in `setup --non-interactive`. It shows only while
+  `PROMPT_PERSONA` is empty and the chosen profile uses it, and not with `PROMPTMEND_ENV` set,
+  where setup cannot save.
 - `promptmend espanso detach --dry-run` (#405), as `deploy --dry-run`: it lists what a
   detach would remove, keep or forget, with the same decisions, then stops. No file is
   removed, the deploy record is not changed and Espanso is not restarted.

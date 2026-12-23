@@ -4,7 +4,7 @@ rewrite triggers run on.
 
 Doctor (doctor.py), `config validate` (commands/settings.py), setup (setup_guide.py) and the
 warnings after a save (settings_service.py) share these without importing each other. They
-take a Settings (and the triggers), print nothing and import no Typer; persona_used() reads
+take a Settings (and the triggers), print nothing and import no Typer; uses_persona() reads
 the profile templates (prompt_builder.template(), the user's own profile files included).
 Never on the trigger path (tests/test_trigger_contract.py)."""
 
@@ -88,21 +88,23 @@ def _persona_stays_local(settings: config.Settings) -> bool:
     return settings.local_only and not settings.gate_local
 
 
+def uses_persona(profile: str, overrides: tuple[str, ...]) -> bool:
+    """Whether the template of ``profile`` (built-in or opted-in user file) holds
+    {{PERSONA_RULE}}. A profile that cannot load sends nothing (improve stops; the profiles
+    check reports it)."""
+    from .prompt_builder import PERSONA_TOKEN, template
+
+    try:
+        return PERSONA_TOKEN in template(profile, overrides)
+    except ValueError:
+        return False
+
+
 def persona_used(settings: config.Settings) -> bool:
     """Whether PROMPT_PROFILE, PROMPT_PRO_PROFILE or PROMPT_LOCAL_PROFILE sends the persona
     (Settings.configured_profiles(); the local one too, since an Ollama cloud model or a
-    remote server sends it on): its template (built-in or opted-in user file) holds
-    {{PERSONA_RULE}}. A profile that cannot load sends nothing (improve stops; the profiles
-    check reports it). No shipped trigger names a --profile of its own."""
-    from .prompt_builder import PERSONA_TOKEN, template
-
-    for name in settings.configured_profiles():
-        try:
-            if PERSONA_TOKEN in template(name, settings.profile_overrides):
-                return True
-        except ValueError:
-            continue
-    return False
+    remote server sends it on). No shipped trigger names a --profile of its own."""
+    return any(uses_persona(p, settings.profile_overrides) for p in settings.configured_profiles())
 
 
 def persona_problem(settings: config.Settings) -> str | None:

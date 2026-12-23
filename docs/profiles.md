@@ -107,6 +107,7 @@ Set `PROMPT_PERSONA` to a first-person sentence:
 promptmend config set PROMPT_PERSONA "I am working as a Head of Data at Example Corp."
 ```
 
+- Setup ends with a reminder of this command while none is set and the profile you chose uses it.
 - The `default` rewrite then opens `CONTEXT` with it, unless the draft names a different role.
   A persona without a full stop gets one there.
 - `-p-` inserts it for you, even while another setting is invalid; only a settings file it
