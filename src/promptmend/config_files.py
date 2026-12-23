@@ -70,15 +70,20 @@ def lexists(path: Path) -> bool:
 
 def load_toml(path: Path) -> tuple[dict[str, Any], bytes] | None:
     """The parsed table of a TOML file and its bytes, or None when there is no such file. A
-    folder at ``path``, or a parent that is a file or cannot be read, counts as no file, so an
-    odd config dir never switches saved mode on. Raises ConfigFileError when a regular file
-    exists but cannot be read or parsed."""
+    folder at ``path``, or a parent that is a file, counts as no file, so an odd config dir
+    never switches saved mode on. Raises ConfigFileError when the file cannot be read or
+    parsed; so does a folder above it without access, since the file may well be there."""
     try:
         data = path.read_bytes()
-    except OSError:
-        if not is_file(path):
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError as exc:
+        if os.path.isdir(path):
             return None
-        raise ConfigFileError(f"{path.name} cannot be read") from None
+        raise ConfigFileError(
+            f"{path.name} cannot be read ({exc.strerror}): check the access to it and to the "
+            "folders above it"
+        ) from None
     import tomllib  # only once a saved file exists (about 2 ms on top of the CLI imports)
 
     try:

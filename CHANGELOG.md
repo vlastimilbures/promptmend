@@ -448,6 +448,12 @@ All notable changes to this project are documented here. The format follows
   `config validate` and `doctor` report it as a problem (exit 4). A save that creates the
   missing file again warns that the earlier settings are not in it, and one that finds the
   folder missing says so in plain words.
+- A config folder, or one above it, that your account cannot open stops the triggers with a
+  marker (#529). It counted as "nothing saved", so a `PROMPT_LOCAL_ONLY=true` in its
+  `config.toml` was off without a word and a draft could go to the cloud. The marker for a
+  `config.toml` or `secrets.toml` that cannot be read now gives the reason and what to check;
+  `config validate` and `doctor` report it as a problem (exit 4). If you keep every setting in
+  the environment and have no access to that folder, correct the access.
 - Half an emoji at the edge of a copied text is dropped instead of failing the call with
   `'utf-8' codec can't encode character` (#476).
 - The usage history keeps a run whose model name looks like a secret (`WizardLM2:8x22b`,

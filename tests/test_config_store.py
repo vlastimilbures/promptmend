@@ -1099,15 +1099,37 @@ def test_saved_file_that_is_a_folder(
     assert _check_same(baseline) == [f"{name} is not a file; it was ignored"]
 
 
-# An unreadable config dir (mode 000) cannot even be checked: as if absent, never a crash.
+# A config folder without access, or a folder above it, may hold PROMPT_LOCAL_ONLY=true: the
+# triggers send nothing, the commands report it and work, and a save says why it fails.
 @pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="POSIX permissions")
-def test_unreadable_config_dir(saved_mode: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    baseline = _baseline(monkeypatch)
-    saved_mode.chmod(0)
+@pytest.mark.parametrize("above", [False, True], ids=["config-folder", "above-it"])
+def test_config_folder_without_access_stops_the_triggers(
+    saved_mode: Path, monkeypatch: pytest.MonkeyPatch, fake_http: FakeHttp, above: bool
+) -> None:
+    _write(saved_mode / "config.toml", "PROMPT_LOCAL_ONLY = true\n")
+    monkeypatch.setenv("OPENROUTER_API_KEY", OPENROUTER_VALUE)
+    denied = (
+        "cannot be read (Permission denied): check the access to it and to the folders above it"
+    )
+    folder = saved_mode.parent if above else saved_mode
+    folder.chmod(0)
     try:
-        _check_same(baseline)
+        args = ["improve", "--source", "stdin", "--provider", "openrouter"]
+        result = runner.invoke(app, args, input="a draft")
+        assert (result.exit_code, result.stderr) == (0, "")
+        assert result.stdout.strip() == f"[promptmend: config.toml {denied}]"
+        assert fake_http.requests == []
+
+        messages = [f.message for f in ConfigLayers.resolve(strict=False).findings]
+        assert messages == [f"config.toml {denied}", f"secrets.toml {denied}"]
+        result = runner.invoke(app, ["config", "validate"])
+        assert result.exit_code == 4
+        assert f"problem: {saved_mode / 'config.toml'}: config.toml {denied}" in result.stdout
+        result = runner.invoke(app, ["config", "set", "PROMPT_HISTORY", "true"])
+        assert (result.exit_code, result.stderr) == (1, f"error: config.toml {denied}\n")
     finally:
-        saved_mode.chmod(0o700)
+        folder.chmod(0o700)
+    assert Settings.load().local_only
 
 
 # A config.toml that is a real file but cannot be read still fails closed.
