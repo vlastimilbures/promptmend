@@ -2244,6 +2244,20 @@ def test_setup_keeps_what_config_toml_holds_whatever_the_shell_says(
     )
 
 
+def test_setup_ends_with_the_persona_while_none_is_set(saved: Path, espanso: Path) -> None:
+    args = ("--non-interactive", "--use", "cloud", "--no-deploy", "--no-smoke-test")
+    hint = "  Optional: your role can open every rewrite: "
+    for key in (None, KEY):  # with a key still to do, then finished
+        if key:
+            config_store.save_secret("OPENROUTER_API_KEY", key)
+        result = _setup(espanso, *args)
+        assert result.exit_code == 0, result.output
+        assert ("Setup finished. Try it:" in result.stdout) is bool(key)
+        assert result.stdout.splitlines()[-2].startswith(hint)
+    config_store.save_settings(config_store.read_settings(), {"PROMPT_PERSONA": "I am a tester."})
+    assert hint not in _setup(espanso, *args).stdout
+
+
 @pytest.mark.usefixtures("ollama_models")
 def test_setup_next_step_follows_config_toml_not_the_shell(
     saved: Path, espanso: Path, fake_run: FakeRunner, monkeypatch: pytest.MonkeyPatch

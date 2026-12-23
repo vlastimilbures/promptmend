@@ -759,8 +759,7 @@ class ConfigLayers:
         mode (``improve``, ``persona``) raises the first problem as a ValueError. Repair mode
         records each as a Finding instead and falls back to the next lower layer, so
         management commands still run on a broken config. Repair mode also notes what strict
-        mode skips silently: a .env that exists but cannot be read, and a line without `=`
-        (by number, never its text).
+        mode skips silently: a line of the .env without `=` (by number, never its text).
 
         With ``only`` (a setting name), strict mode raises only the problems that can change
         that setting: an unreadable settings file, or its own value. Another setting's bad

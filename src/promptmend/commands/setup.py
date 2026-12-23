@@ -418,11 +418,13 @@ def setup(
         typer.echo(f"  to do: {item}")
     if steps.failed:
         common.fail(f"setup did not finish: {', '.join(steps.failed)} failed (see above)")
+    settings = setup_flow.saved_settings(settings_service.load_layers()[1])
     if steps.todo:
         typer.echo(f"  Setup finished with {len(steps.todo)} thing(s) still to do (above).")
     else:
-        settings = setup_flow.saved_settings(settings_service.load_layers()[1])
         typer.echo(
             f"  Setup finished. {setup_guide.next_step(answer, assets.triggers(), settings)}"
         )
+    if hint := setup_guide.persona_hint(answer, settings, legacy):
+        typer.echo(f"  {hint}")
     typer.echo("  `promptmend doctor` checks everything again.")

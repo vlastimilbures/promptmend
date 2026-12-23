@@ -791,6 +791,9 @@ def test_open_stdin_gets_the_stdin_marker(
     release = threading.Event()
     exits = Exits(then=release)
     monkeypatch.setattr(trigger, "_hard_exit", exits)
+    # Time for history_rows' generous write budget, which the watchdog's thread waits for.
+    monkeypatch.setattr(trigger, "_WATCHDOG_HISTORY", 5.0)
+    monkeypatch.setattr(trigger, "WATCHDOG_MARGIN", 5.1)
     built: list[str] = []
     monkeypatch.setattr(pipeline, "make_provider", lambda name, *a, **k: built.append(name))
     # CliRunner puts its own stdin in place for the run, and its own back after it: the open

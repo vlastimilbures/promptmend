@@ -1336,6 +1336,21 @@ def test_a_failing_config_comes_first_on_a_fresh_machine(
     assert "Fix first: config: improve would stop with" in found.line
 
 
+def test_a_missing_env_file_fails_the_config_check(
+    espanso: Path, no_clipboard: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    named = tmp_path / "gone.env"
+    monkeypatch.setenv("PROMPTMEND_ENV", str(named))
+    report = doctor.run(espanso_dir=espanso, launcher=LAUNCHER, runner=_runner())
+    check = report.check("config")
+    assert check is not None
+    assert check.status == doctor.FAIL
+    assert "variable PROMPTMEND_ENV is missing" in check.message
+    assert (check.data["mode"], check.data["valid"]) == ("legacy", False)
+    assert [f["source"] for f in check.data["findings"]] == [f"file:{named}"]
+    assert doctor.verdict(report).first == "config"
+
+
 def test_a_clean_report_says_so() -> None:
     found = _verdict(("version", doctor.INFO, "promptmend 1.0.0"))
     assert found == doctor.Verdict(0, 0, None, False, "No problems found.")

@@ -48,11 +48,23 @@ All notable changes to this project are documented here. The format follows
   names and UTC times. The History tab shows the last 5 runs under its stats table (the time
   without the year, `(none)` for a direct call), and docs/troubleshooting.md ("The trigger
   stays and nothing happens") points there.
+- Setup ends with one optional sentence on the persona (#526), the command that lets your role
+  open every rewrite, in the wizard and in `setup --non-interactive`. It shows only while
+  `PROMPT_PERSONA` is empty and the chosen profile uses it, and not with `PROMPTMEND_ENV` set,
+  where setup cannot save.
 - `promptmend espanso detach --dry-run` (#405), as `deploy --dry-run`: it lists what a
   detach would remove, keep or forget, with the same decisions, then stops. No file is
   removed, the deploy record is not changed and Espanso is not restarted.
 
 ### Changed
+- A file named by `PROMPTMEND_ENV` that is missing or cannot be read (no access, or a folder at
+  that path) stops the triggers with a marker (#529), and nothing is sent. They ran on the
+  defaults, so a `PROMPT_LOCAL_ONLY=true` and gate patterns in that
+  file were off without a word and a draft could go to the cloud. The marker gives both ways
+  out: correct the file, or remove `PROMPTMEND_ENV` to use the saved settings (the defaults if
+  there are none). `config validate` and `doctor` report it as a problem (exit 4). Who has to
+  act: if you set `PROMPTMEND_ENV` to a file that was never there and keep every setting in
+  the environment, remove the variable (or create the file, empty) before you upgrade.
 - Usage history: a record whose write did not finish in time now waits in a file of its own,
   `history.spool.<id>.json`, instead of the one `history.spool` (#487), and each lost write is
   counted in an empty `history.lost.<id>.<n>.drop` file instead of in `history.lost`. There is
@@ -436,6 +448,12 @@ All notable changes to this project are documented here. The format follows
   `config validate` and `doctor` report it as a problem (exit 4). A save that creates the
   missing file again warns that the earlier settings are not in it, and one that finds the
   folder missing says so in plain words.
+- A config folder, or one above it, that your account cannot open stops the triggers with a
+  marker (#529). It counted as "nothing saved", so a `PROMPT_LOCAL_ONLY=true` in its
+  `config.toml` was off without a word and a draft could go to the cloud. The marker for a
+  `config.toml` or `secrets.toml` that cannot be read now gives the reason and what to check;
+  `config validate` and `doctor` report it as a problem (exit 4). If you keep every setting in
+  the environment and have no access to that folder, correct the access.
 - Half an emoji at the edge of a copied text is dropped instead of failing the call with
   `'utf-8' codec can't encode character` (#476).
 - The usage history keeps a run whose model name looks like a secret (`WizardLM2:8x22b`,

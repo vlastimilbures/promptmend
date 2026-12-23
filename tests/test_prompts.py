@@ -152,7 +152,7 @@ def test_no_hardcoded_persona_in_shipped_files() -> None:
     shipped += list((root / "espanso").rglob("*.yml"))
     for path in shipped:
         for sentence in re.findall(r"I am working as [^.\n]*", path.read_text(encoding="utf-8")):
-            allowed = sentence.endswith("[role] in [company]") or "Example Corp" in sentence
+            allowed = "I am working as [role]" in sentence or "Example Corp" in sentence
             assert allowed, (path, sentence)
 
 

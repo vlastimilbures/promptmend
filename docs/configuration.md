@@ -86,14 +86,15 @@ and otherwise writes nothing.
 
 On Windows `XDG_CONFIG_HOME` and `XDG_DATA_HOME` are ignored. `config.toml` holds plain TOML
 with the same names (`OPENROUTER_MODEL = "…"`, `OLLAMA_THINK = true`) and a `config_version`;
-it never holds a key. A `config.toml` kept as a symlink (into a dotfiles repo, say) stays
-one: saving writes the file it points to, and so does a symlinked `secrets.toml`. While the
-file a `config.toml` link points to is missing, or the folder when the config folder or one
-above it is the link (the dotfiles folder was moved or is not mounted), the triggers send
-nothing and say so, since your `PROMPT_LOCAL_ONLY` and gate patterns cannot be read. Saving a
-setting creates a missing file again, with that setting alone, and warns that the earlier ones
-are not in it. A `secrets.toml` link without its file only means that no key is saved. Keep
-`secrets.toml` out of any repo you push.
+it never holds a key. A `config.toml` kept as a symlink (into a dotfiles repo, say) stays one:
+saving writes the file it points to, and so does a symlinked `secrets.toml`. While the file a
+`config.toml` link points to is missing, or the folder when the config folder or one above it
+is the link (the dotfiles folder was moved or is not mounted), the triggers send nothing and
+say so, since your `PROMPT_LOCAL_ONLY` and gate patterns cannot be read. Saving a setting
+creates a missing file again, with that setting alone, and warns that the earlier ones are not
+in it. The triggers also stop when your account has no access to the config folder or to one
+above it, even if nothing is saved there. A `secrets.toml` link without its file only means
+that no key is saved. Keep `secrets.toml` out of any repo you push.
 
 ## Change a setting
 
@@ -161,6 +162,17 @@ message (#275). If you still have one:
 - Save its settings again with `promptmend config set NAME VALUE` for each one and
   `promptmend secrets set NAME` for each API key, then remove the file.
 - Or keep using it as it is: set `PROMPTMEND_ENV` to its path.
+
+While the file `PROMPTMEND_ENV` names is missing (moved, on a drive that is not mounted, a typing
+mistake in the path) or cannot be read (no access, or the path is a folder), the triggers send
+nothing and say so, since your `PROMPT_LOCAL_ONLY` and gate patterns cannot be read. Correct the
+file or the path. Or remove the variable where Espanso gets it (on macOS
+`launchctl unsetenv PROMPTMEND_ENV` and whatever sets it at login, on Windows your user
+environment variables, on Linux whatever sets it for your session, such as a file in
+`~/.config/environment.d/`, then log in again) and restart Espanso, from a new terminal if you
+use one, since an open one keeps the old value: the triggers then use `config.toml` and
+`secrets.toml`, or the defaults where nothing is saved, so set `PROMPT_LOCAL_ONLY` again if you
+use it. An empty `PROMPTMEND_ENV` counts as not set.
 
 The repository's `.env.example` sets only the key and the persona and shows every other
 setting commented out with its default, so later default changes still reach you.
@@ -355,7 +367,7 @@ Read from the real environment only, never from a file.
 
 | Setting | Default | Purpose |
 |---------|---------|---------|
-| `PROMPTMEND_ENV` | *(unset)* | Path of the `.env` to load, alone: no `config.toml` or `secrets.toml`. Set it for GUI apps, since Espanso does not inherit your shell |
+| `PROMPTMEND_ENV` | *(unset)* | Path of the `.env` to load, alone: no `config.toml` or `secrets.toml`. The triggers stop while that file is missing or cannot be read. Set it for GUI apps, since Espanso does not inherit your shell |
 
 ## Ollama context window
 

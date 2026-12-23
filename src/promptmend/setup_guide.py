@@ -491,6 +491,24 @@ def next_step(use: str, triggers: Sequence[assets.Trigger], settings: Settings) 
     )
 
 
+def persona_hint(use: str, settings: Settings, legacy: str | None) -> str | None:
+    """The last sentence of setup, in both flows, while no persona is set and the profile
+    chosen for the answer ``use`` would open a rewrite with it; None else, and in ``legacy``
+    mode, where `config set` refuses. It asks for a role only: the persona goes to every
+    provider, and the gate does not scan it."""
+    profile = profile_value(settings, profile_setting(use))
+    if (
+        legacy
+        or settings.persona
+        or not settings_checks.uses_persona(profile, settings.profile_overrides)
+    ):
+        return None
+    return (
+        "Optional: your role can open every rewrite: "
+        '`promptmend config set PROMPT_PERSONA "I am working as [role]"`.'
+    )
+
+
 def output_intro(settings: Settings) -> str:
     """The Output step's trade-off (docs/usage.md "Output: paste or clipboard"), with the
     timeouts the settings give."""

@@ -909,15 +909,22 @@ def test_wizard_a_key_that_was_not_saved(
     drive(scenario, setup=_options(espanso))
 
 
-@pytest.mark.parametrize("broken", ["link", "toml"])
+@pytest.mark.parametrize("broken", ["link", "toml", "env"])
 def test_wizard_done_starts_with_settings_that_cannot_be_read(
-    saved: Path, espanso: FakeRunner, tmp_path: Path, broken: str
+    saved: Path,
+    espanso: FakeRunner,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    broken: str,
 ) -> None:
     """A plain Next on every step: Done says that every trigger stops, with the file's path,
     and does not offer one to try."""
     saved.mkdir(parents=True)
-    file = saved / "config.toml"
-    if broken == "toml":
+    file, problem = saved / "config.toml", "config.toml is "
+    if broken == "env":
+        file, problem = tmp_path / "gone.env", "the settings file named by"
+        monkeypatch.setenv("PROMPTMEND_ENV", str(file))
+    elif broken == "toml":
         file.write_text("PROMPT_OUTPUT = \n", encoding="utf-8")
     else:
         try:
@@ -932,11 +939,32 @@ def test_wizard_done_starts_with_settings_that_cannot_be_read(
         assert wizard.at == "done"
         first = _agrees(app)[0]
         assert (first.label, first.mark) == ("Settings", "✗")
-        assert first.text.startswith(f"{file}: config.toml is ")
+        assert first.text.startswith(f"{file}: {problem}")
         assert setup_guide.SETTINGS_FIRST in _text(app, "#setup-next")
         assert "Try it" not in _text(app, "#setup-next")
 
     drive(scenario, setup=_options(espanso))
+
+
+def test_wizard_done_ends_with_the_persona_while_none_is_set(
+    saved: Path, espanso: FakeRunner
+) -> None:
+    """In sight below the next step after a scroll to the end at 80x24."""
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        wizard = _wizard(app)
+        wizard.go("done")
+        await settle(pilot)
+        text = _text(app, "#setup-next")
+        assert text.endswith('`promptmend config set PROMPT_PERSONA "I am working as [role]"`.')
+        assert "Try it" in text
+        step = wizard.query_one("#setup-done", VerticalScroll)
+        step.scroll_end(animate=False)
+        await settle(pilot)
+        closing = wizard.query_one("#setup-next", Static)
+        assert step.region.contains_region(closing.region)
+
+    drive(scenario, setup=_options(espanso), size=(80, 24))
 
 
 def test_wizard_done_leaves_harmless_findings_out(saved: Path, espanso: FakeRunner) -> None:

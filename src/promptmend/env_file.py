@@ -3,11 +3,11 @@ what it skipped or cut, reported through the caller's callbacks (config.ConfigLa
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Callable
 from pathlib import Path
 
-from . import config_files
 from .paths import ENV_FILE_VAR
 
 
@@ -70,20 +70,28 @@ def _read_env_file(
     fail: Callable[..., None],
 ) -> dict[str, str] | None:
     """The pairs of the .env PROMPTMEND_ENV names, or None when it cannot be read. A file
-    that exists but cannot be read is noted, as is a line without `=` (by line number or
-    setting name, never content), and a persona cut at ` #`. A file that is not UTF-8 text
-    goes to ``fail``: its settings are lost, which strict mode must not hide. So does
-    PROMPT_EXTRA_PATTERNS cut at ` #`: a gate missing part of its patterns fails closed, and
-    repair mode drops the cut value (the next layer's applies)."""
+    that is missing (or a link to a missing one), cannot be read or is not UTF-8 text goes to
+    ``fail``: the settings in it, such as PROMPT_LOCAL_ONLY, are lost, which strict mode must
+    not hide. So does PROMPT_EXTRA_PATTERNS cut at ` #`: a gate missing part of its patterns
+    fails closed, and repair mode drops the cut value (the next layer's applies). A line
+    without `=` (by number, never content) and a persona cut at ` #` are only noted."""
     source = f"file:{path}"
     try:
         raw_text = _env_text(path.read_bytes())
     except UnicodeDecodeError:
         fail(source, f"the .env named by {ENV_FILE_VAR} is not UTF-8 text; save it as UTF-8")
         return None
-    except OSError:
-        if config_files.lexists(path):
-            note(source, ".env cannot be read; it was skipped")
+    except OSError as exc:
+        # No access (to the file, or to its folder) does not mean that it is missing.
+        if isinstance(exc, PermissionError) or os.path.exists(path):
+            problem = f"cannot be read ({exc.strerror}): correct that"
+        else:
+            problem = "is missing: put it back"
+        fail(
+            source,
+            f"the settings file named by the environment variable {ENV_FILE_VAR} {problem}, or "
+            "remove the variable to use the saved settings (or the defaults)",
+        )
         return None
     pairs, skipped, cut = _parse_env_text(raw_text)
     for number in skipped:
