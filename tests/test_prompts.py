@@ -144,7 +144,7 @@ def test_general_profile_ignores_persona() -> None:
 
 
 # No real persona is hard-coded in shipped prompts or Espanso matches: an "I am working
-# as ..." sentence must be a placeholder to fill in or the fictional Example Corp example.
+# as ..." sentence must be the fill-in placeholder or the fictional Example Corp example.
 # A real one belongs in PROMPT_PERSONA.
 def test_no_hardcoded_persona_in_shipped_files() -> None:
     root = Path(__file__).resolve().parents[1]
@@ -152,8 +152,7 @@ def test_no_hardcoded_persona_in_shipped_files() -> None:
     shipped += list((root / "espanso").rglob("*.yml"))
     for path in shipped:
         for sentence in re.findall(r"I am working as [^.\n]*", path.read_text(encoding="utf-8")):
-            blank = sentence.endswith("[role] in [company]") or "working as …" in sentence
-            allowed = blank or "Example Corp" in sentence
+            allowed = "I am working as [role]" in sentence or "Example Corp" in sentence
             assert allowed, (path, sentence)
 
 

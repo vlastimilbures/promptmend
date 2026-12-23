@@ -956,7 +956,7 @@ def test_wizard_done_ends_with_the_persona_while_none_is_set(
         wizard.go("done")
         await settle(pilot)
         text = _text(app, "#setup-next")
-        assert text.endswith('`promptmend config set PROMPT_PERSONA "I am working as …"`.')
+        assert text.endswith('`promptmend config set PROMPT_PERSONA "I am working as [role]"`.')
         assert "Try it" in text
         step = wizard.query_one("#setup-done", VerticalScroll)
         step.scroll_end(animate=False)

@@ -213,7 +213,7 @@ def test_next_step_names_a_trigger_the_answer_leaves_usable() -> None:
 def test_persona_hint_only_while_the_chosen_profile_would_use_one() -> None:
     hint = (
         "Optional: your role can open every rewrite: "
-        '`promptmend config set PROMPT_PERSONA "I am working as …"`.'
+        '`promptmend config set PROMPT_PERSONA "I am working as [role]"`.'
     )
     plain = _settings()  # default for the cloud triggers, general (no persona) for the local
     assert setup_guide.persona_hint("cloud", plain, None) == hint

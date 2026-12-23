@@ -505,7 +505,7 @@ def persona_hint(use: str, settings: Settings, legacy: str | None) -> str | None
         return None
     return (
         "Optional: your role can open every rewrite: "
-        '`promptmend config set PROMPT_PERSONA "I am working as …"`.'
+        '`promptmend config set PROMPT_PERSONA "I am working as [role]"`.'
     )
 
 
