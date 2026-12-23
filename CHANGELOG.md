@@ -57,10 +57,11 @@ All notable changes to this project are documented here. The format follows
   removed, the deploy record is not changed and Espanso is not restarted.
 
 ### Changed
-- A missing file named by `PROMPTMEND_ENV` stops the triggers with a marker (#529), and nothing
-  is sent. They ran on the defaults, so a `PROMPT_LOCAL_ONLY=true` and gate patterns in that
+- A file named by `PROMPTMEND_ENV` that is missing or cannot be read (no access, or a folder at
+  that path) stops the triggers with a marker (#529), and nothing is sent. They ran on the
+  defaults, so a `PROMPT_LOCAL_ONLY=true` and gate patterns in that
   file were off without a word and a draft could go to the cloud. The marker gives both ways
-  out: put the file back, or remove `PROMPTMEND_ENV` to use the saved settings (the defaults if
+  out: correct the file, or remove `PROMPTMEND_ENV` to use the saved settings (the defaults if
   there are none). `config validate` and `doctor` report it as a problem (exit 4). Who has to
   act: if you set `PROMPTMEND_ENV` to a file that was never there and keep every setting in
   the environment, remove the variable (or create the file, empty) before you upgrade.

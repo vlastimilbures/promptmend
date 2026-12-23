@@ -70,12 +70,11 @@ def _read_env_file(
     fail: Callable[..., None],
 ) -> dict[str, str] | None:
     """The pairs of the .env PROMPTMEND_ENV names, or None when it cannot be read. A file
-    that exists but cannot be read is noted, as is a line without `=` (by line number or
-    setting name, never content), and a persona cut at ` #`. A missing file (or a link to
-    one) and one that is not UTF-8 text go to ``fail``: the settings in it, such as
-    PROMPT_LOCAL_ONLY, are lost, which strict mode must not hide. So does
-    PROMPT_EXTRA_PATTERNS cut at ` #`: a gate missing part of its patterns fails closed, and
-    repair mode drops the cut value (the next layer's applies)."""
+    that is missing (or a link to a missing one), cannot be read or is not UTF-8 text goes to
+    ``fail``: the settings in it, such as PROMPT_LOCAL_ONLY, are lost, which strict mode must
+    not hide. So does PROMPT_EXTRA_PATTERNS cut at ` #`: a gate missing part of its patterns
+    fails closed, and repair mode drops the cut value (the next layer's applies). A line
+    without `=` (by number, never content) and a persona cut at ` #` are only noted."""
     source = f"file:{path}"
     try:
         raw_text = _env_text(path.read_bytes())
@@ -85,13 +84,14 @@ def _read_env_file(
     except OSError as exc:
         # No access (to the file, or to its folder) does not mean that it is missing.
         if isinstance(exc, PermissionError) or os.path.exists(path):
-            note(source, ".env cannot be read; it was skipped")
+            problem = f"cannot be read ({exc.strerror}): correct that"
         else:
-            fail(
-                source,
-                f"the file {ENV_FILE_VAR} names is missing: put it back, or remove {ENV_FILE_VAR} "
-                "to use the saved settings (the defaults if there are none)",
-            )
+            problem = "is missing: put it back"
+        fail(
+            source,
+            f"the settings file named by the environment variable {ENV_FILE_VAR} {problem}, or "
+            "remove the variable to use the saved settings (or the defaults)",
+        )
         return None
     pairs, skipped, cut = _parse_env_text(raw_text)
     for number in skipped:

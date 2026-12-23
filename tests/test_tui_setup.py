@@ -922,7 +922,7 @@ def test_wizard_done_starts_with_settings_that_cannot_be_read(
     saved.mkdir(parents=True)
     file, problem = saved / "config.toml", "config.toml is "
     if broken == "env":
-        file, problem = tmp_path / "gone.env", "the file PROMPTMEND_ENV names is missing"
+        file, problem = tmp_path / "gone.env", "the settings file named by"
         monkeypatch.setenv("PROMPTMEND_ENV", str(file))
     elif broken == "toml":
         file.write_text("PROMPT_OUTPUT = \n", encoding="utf-8")

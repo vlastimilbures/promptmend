@@ -163,9 +163,13 @@ message (#275). If you still have one:
 - Or keep using it as it is: set `PROMPTMEND_ENV` to its path.
 
 While the file `PROMPTMEND_ENV` names is missing (moved, on a drive that is not mounted, a typing
-mistake in the path), the triggers send nothing and say so, since your `PROMPT_LOCAL_ONLY` and
-gate patterns cannot be read. Put the file back or correct the path. Or remove the variable
-where Espanso gets it and restart Espanso: the triggers then use `config.toml` and
+mistake in the path) or cannot be read (no access, or the path is a folder), the triggers send
+nothing and say so, since your `PROMPT_LOCAL_ONLY` and gate patterns cannot be read. Correct the
+file or the path. Or remove the variable where Espanso gets it (on macOS
+`launchctl unsetenv PROMPTMEND_ENV` and whatever sets it at login, on Windows your user
+environment variables, on Linux whatever sets it for your session, such as a file in
+`~/.config/environment.d/`, then log in again) and restart Espanso, from a new terminal if you
+use one, since an open one keeps the old value: the triggers then use `config.toml` and
 `secrets.toml`, or the defaults where nothing is saved, so set `PROMPT_LOCAL_ONLY` again if you
 use it. An empty `PROMPTMEND_ENV` counts as not set.
 
@@ -362,7 +366,7 @@ Read from the real environment only, never from a file.
 
 | Setting | Default | Purpose |
 |---------|---------|---------|
-| `PROMPTMEND_ENV` | *(unset)* | Path of the `.env` to load, alone: no `config.toml` or `secrets.toml`. The triggers stop while that file is missing. Set it for GUI apps, since Espanso does not inherit your shell |
+| `PROMPTMEND_ENV` | *(unset)* | Path of the `.env` to load, alone: no `config.toml` or `secrets.toml`. The triggers stop while that file is missing or cannot be read. Set it for GUI apps, since Espanso does not inherit your shell |
 
 ## Ollama context window
 

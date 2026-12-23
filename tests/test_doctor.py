@@ -1345,7 +1345,7 @@ def test_a_missing_env_file_fails_the_config_check(
     check = report.check("config")
     assert check is not None
     assert check.status == doctor.FAIL
-    assert "the file PROMPTMEND_ENV names is missing" in check.message
+    assert "variable PROMPTMEND_ENV is missing" in check.message
     assert (check.data["mode"], check.data["valid"]) == ("legacy", False)
     assert [f["source"] for f in check.data["findings"]] == [f"file:{named}"]
     assert doctor.verdict(report).first == "config"

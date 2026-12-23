@@ -1225,8 +1225,8 @@ def test_missing_env_file_stops_the_triggers(
     monkeypatch.setenv("PROMPTMEND_ENV", str(named))
     monkeypatch.setenv("OPENROUTER_API_KEY", OPENROUTER_VALUE)
     missing = (
-        "the file PROMPTMEND_ENV names is missing: put it back, or remove PROMPTMEND_ENV to use "
-        "the saved settings (the defaults if there are none)"
+        "the settings file named by the environment variable PROMPTMEND_ENV is missing: put it "
+        "back, or remove the variable to use the saved settings (or the defaults)"
     )
 
     def improve() -> str:
@@ -1259,13 +1259,17 @@ def test_missing_env_file_stops_the_triggers(
     assert fake_http.requests == []
 
 
-# A folder there, or a file without access, is not missing: it is skipped with a finding.
+# A folder there, or a file without access, stops them too, and is not called missing.
 @pytest.mark.parametrize("error", [None, PermissionError(13, "denied")], ids=["folder", "denied"])
-def test_unreadable_env_file_is_not_called_missing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: PermissionError | None
+def test_unreadable_env_file_stops_the_triggers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_http: FakeHttp,
+    error: PermissionError | None,
 ) -> None:
     named = tmp_path / "my.env"
     monkeypatch.setenv("PROMPTMEND_ENV", str(named))
+    monkeypatch.setenv("OPENROUTER_API_KEY", OPENROUTER_VALUE)
     if error is None:
         named.mkdir()
     else:
@@ -1274,9 +1278,20 @@ def test_unreadable_env_file_is_not_called_missing(
             raise error
 
         monkeypatch.setattr(Path, "read_bytes", denied)
-    assert Settings.load() == Settings()
+    args = ["improve", "--source", "stdin", "--provider", "openrouter"]
+    result = runner.invoke(app, args, input="a draft")
+    assert (result.exit_code, result.stderr, fake_http.requests) == (0, "", [])
     (finding,) = ConfigLayers.resolve(strict=False).findings
-    assert finding.message == ".env cannot be read; it was skipped"
+    assert finding.message.startswith(
+        "the settings file named by the environment variable PROMPTMEND_ENV cannot be read ("
+    )
+    assert result.stdout.strip() == f"[promptmend: {finding.message}]"
+
+
+# The null device is a file that can be read, and empty: the settings are the defaults.
+def test_null_device_as_env_file_is_empty(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PROMPTMEND_ENV", os.devnull)
+    assert ConfigLayers.resolve().settings() == Settings()
 
 
 # Legacy mode never looks at config.toml, whatever is there.
