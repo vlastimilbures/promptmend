@@ -816,10 +816,11 @@ def _same_launcher(deployed: str, current: str | None) -> bool:
 
 def _launcher_check(current: str | None, manifest: deploy.Manifest | None) -> Check:
     # An entry whose file is gone (a deleted folder, another Espanso config folder) calls
-    # nothing, so only live entries are judged; the next deploy forgets the others.
+    # nothing; the next deploy forgets it. One on a drive that is not connected stays on
+    # record. Neither is judged, only a file that is there.
     entries = list(manifest.entries.values()) if manifest else []
     orphans = sorted(e.target for e in entries if deploy.is_gone(e))
-    deployed = sorted({e.launcher for e in entries if not deploy.is_gone(e)})
+    deployed = sorted({e.launcher for e in entries if config_files.lexists(Path(e.target))})
     missing = [p for p in deployed if not Path(p).is_file()]
     drift = bool(current) and any(not _same_launcher(p, current) for p in deployed)
     data = {
@@ -1119,8 +1120,8 @@ def run(
     compare = current
     if compare is None and manifest and manifest.entries:
         # Compare with what was deployed, so a missing launcher still shows each file's state;
-        # an entry whose file is gone says nothing about the files there now.
-        live = [e for e in manifest.entries.values() if not deploy.is_gone(e)]
+        # an entry whose file is not there says nothing about the files that are.
+        live = [e for e in manifest.entries.values() if config_files.lexists(Path(e.target))]
         compare = min(e.launcher for e in live or manifest.entries.values())
 
     # The version check names the install channel's update command, so it is built after the

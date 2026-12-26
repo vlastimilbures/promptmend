@@ -609,9 +609,10 @@ All notable changes to this project are documented here. The format follows
 - Windows: `promptmend espanso deploy`, `setup` and `doctor` use the folder Espanso reads
   (#542): `ESPANSO_CONFIG_DIR`, `.espanso` and `.config\espanso` in your user folder were
   ignored, so the triggers were deployed where Espanso never looks.
-- Settings on a drive or share that is not connected no longer count as "nothing saved"
-  (#542). `PROMPT_LOCAL_ONLY` and the gate settings were lost without a word; now the triggers
-  send nothing and say so. `espanso deploy` and `detach` keep the record of files there.
+- Windows: settings on a drive or share that is not connected no longer count as "nothing
+  saved" (#542). `PROMPT_LOCAL_ONLY` and the gate settings were lost without a word; now the
+  triggers send nothing and say so. `espanso deploy` and `detach` keep the record of files
+  there.
 - Windows: an Espanso that a deploy starts no longer takes over your terminal (#542). It gets
   the PromptMend settings saved in your Windows environment variables, not those set only in
   that terminal, which changed every trigger until the next restart, and the folder you ran

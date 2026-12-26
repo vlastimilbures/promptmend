@@ -773,6 +773,27 @@ def test_a_briefly_locked_file_is_replaced(tmp_path: Path, monkeypatch: pytest.M
     assert (len(tries), len(checks)) == (4, 4)
 
 
+# Another save that lands while a locked config.toml is tried again is not overwritten: its
+# PROMPT_LOCAL_ONLY would be lost without a word.
+def test_a_save_during_the_retry_is_stale(
+    saved_mode: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _write(saved_mode / "config.toml", "PROMPT_LOCAL_ONLY = false\n")
+    snapshot = config_store.read_settings()
+    other = b"PROMPT_LOCAL_ONLY = true\n"
+
+    def replace(src: Path, dst: Path) -> None:
+        path.write_bytes(other)
+        raise PermissionError(13, "in use")
+
+    monkeypatch.setattr(config_files, "_WINDOWS", True)
+    monkeypatch.setattr(os, "replace", replace)
+    with pytest.raises(StaleEditError):
+        config_store.save_settings(snapshot, {"PROMPT_PERSONA": "me"})
+    assert path.read_bytes() == other
+    assert list(saved_mode.iterdir()) == [path]
+
+
 @pytest.mark.parametrize(("windows", "most"), [(True, 45), (False, 1)])
 def test_a_locked_file_fails_in_the_end(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, windows: bool, most: int

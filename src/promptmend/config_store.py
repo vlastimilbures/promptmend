@@ -177,10 +177,13 @@ def save_settings(snapshot: SavedSettings, changes: Mapping[str, str | None]) ->
     if held and not (updates and all(name in secret_names() for name in updates)):
         advice = "; ".join(config.secret_in_settings_file(k, snapshot.path.name) for k in held)
         raise ConfigStoreError(f"{advice}; until then nothing is saved in {snapshot.path.name}")
-    current = _snapshot(snapshot.path)
-    if current.data != snapshot.data:
-        raise StaleEditError(snapshot.path, _changed_keys(snapshot.table, current.table))
 
+    def unchanged() -> None:
+        current = _snapshot(snapshot.path)
+        if current.data != snapshot.data:
+            raise StaleEditError(snapshot.path, _changed_keys(snapshot.table, current.table))
+
+    unchanged()
     table = {VERSION_KEY: CONFIG_VERSION}
     table |= {k: v for k, v in snapshot.table.items() if k != VERSION_KEY}
     for old, new in config.ALIASES.items():
@@ -192,7 +195,10 @@ def save_settings(snapshot: SavedSettings, changes: Mapping[str, str | None]) ->
             table.pop(name, None)
         else:
             table[name] = value
-    config_files.write_atomic(snapshot.path, config_files.dump_toml(table), private=False)
+    # Checked again before each try of the replace: a locked file is tried for a while, and
+    # another save may land meanwhile.
+    data = config_files.dump_toml(table)
+    config_files.write_atomic(snapshot.path, data, private=False, before_replace=unchanged)
     return _snapshot(snapshot.path)
 
 

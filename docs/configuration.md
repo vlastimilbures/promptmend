@@ -53,8 +53,8 @@ trigger's marker, `promptmend doctor`, `promptmend secrets status`, setup and th
 then say that the variable is empty and overrides the saved key; unset it where Espanso starts.
 
 On Windows a variable reaches the triggers when it is saved in your user or system environment
-variables. One set only in a terminal does not, also when PromptMend restarts Espanso from
-that terminal.
+variables. One set only in a terminal does not, even when PromptMend restarts Espanso from
+that terminal, unless you start Espanso from that terminal yourself.
 
 The CLI never reads a settings file from the current directory, so running it inside some
 other project cannot change its endpoint or switch off the gate. Only the settings in the

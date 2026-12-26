@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import os
 import shutil
@@ -10,6 +11,7 @@ import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -261,6 +263,30 @@ def test_launch_runs_any_path_on_windows(tmp_path: Path, folder: str) -> None:
     daemon.parent.mkdir()
     shutil.copy(espanso_windows._cmd_exe(os.environ), daemon)
     assert espanso_windows.launch(daemon, "/c exit 7", System()) == 7
+
+
+def test_saved_environ_prefers_the_user_and_expands(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Over a fake registry; kinds 1 and 2 are text and text with %VAR%, 4 a number."""
+    values = {
+        "machine": [("Prompt_Persona", "machine", 1), ("PROMPT_PROFILE", "general", 1)],
+        "user": [("PROMPT_PERSONA", "user", 1), ("PROMPTMEND_ENV", "%X%/a", 2), ("N", 1, 4)],
+    }
+    fake = SimpleNamespace(
+        HKEY_LOCAL_MACHINE="machine",
+        HKEY_CURRENT_USER="user",
+        REG_SZ=1,
+        REG_EXPAND_SZ=2,
+        OpenKey=lambda hive, key: contextlib.nullcontext(values[hive]),
+        QueryInfoKey=lambda root: (0, len(root), 0),
+        EnumValue=lambda root, index: root[index],
+        ExpandEnvironmentStrings=lambda text: text.replace("%X%", "C:"),
+    )
+    monkeypatch.setitem(sys.modules, "winreg", fake)
+    assert espanso_windows._saved_environ() == {
+        "PROMPT_PERSONA": "user",
+        "PROMPT_PROFILE": "general",
+        "PROMPTMEND_ENV": "C:/a",
+    }
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="needs the Windows registry")
