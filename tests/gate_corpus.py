@@ -255,11 +255,22 @@ MUST_DETECT = [
     pytest.param("password: hunter2" + "-Encoded", "secret_assignment", id="ending-capital"),
     pytest.param("password: hunter2" + "-digit", "secret_assignment", id="word-then-unit"),
     pytest.param("password is 6-digit" + "!Xk9", "password_value", id="ending-then-more"),
-    pytest.param("password=hunter2" + "-only", "secret_assignment", id="ending-after-equals"),
-    pytest.param("password = hunter2" + "-only", "secret_assignment", id="ending-after-equals-sp"),
-    pytest.param("'password' => hunter2" + "-only", "secret_assignment", id="ending-after-arrow"),
-    pytest.param('password: "hunter2' + '-only"', "secret_assignment", id="ending-after-quote"),
-    pytest.param('password is "hunter2' + '-only"', "password_value", id="ending-quoted-prose"),
+    pytest.param("password=hunter2" + "-protected", "secret_assignment", id="ending-after-equals"),
+    pytest.param(
+        "password = hunter2" + "-protected", "secret_assignment", id="ending-after-equals-sp"
+    ),
+    pytest.param(
+        "'password' => hunter2" + "-protected", "secret_assignment", id="ending-after-arrow"
+    ),
+    pytest.param(
+        'password: "hunter2' + '-protected"', "secret_assignment", id="ending-after-quote"
+    ),
+    pytest.param(
+        'password is "hunter2' + '-protected"', "password_value", id="ending-quoted-prose"
+    ),
+    pytest.param("password: Acme-2026" + "-only", "secret_assignment", id="other-ending"),
+    pytest.param("password: 2026" + "-user", "secret_assignment", id="other-unit"),
+    pytest.param("jane@example.com:hunter2" + "-protected", "credential_pair", id="ending-email"),
     pytest.param("mail _jane@example.com_ today", "email", id="email-markdown"),
     pytest.param("mail jane@example.xn--p1ai today", "email", id="email-punycode"),
     pytest.param("mail jane@example.भारत today", "email", id="email-devanagari"),

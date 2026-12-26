@@ -775,6 +775,10 @@ def test_curl_user_needs_the_curl_command(text: str, flagged: bool) -> None:
         "jane@example.com 2FA-enabled account",
         "Invite jane@example.com, 30-minute call",
         "Reply to jane@example.com: 5-star review",
+        "Send jane@example.com, Q3-report",
+        "Contact jane@example.com. 2nd-level support will answer.",
+        "To: jane@example.com\nSOC2-report attached",
+        "| jane@example.com | 3rd-floor | open |",
         "jane@example.com about the Q3 plan",
     ],
 )

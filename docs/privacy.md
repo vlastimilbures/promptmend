@@ -160,7 +160,8 @@ No code path builds a provider that can reach another machine without the gate.
   clipboard.
 - An email address next to a password (`jane@example.com:…`, `login jane@… / …`). Version pins
   (`react@18.2.0`) and git or scp addresses (`git@github.com:acme/app2.git`) are not taken for
-  email addresses, nor a path after `host:` or the next address of a list for a password.
+  email addresses, nor a path after `host:`, the next address of a list or a short compound
+  (`Q3-report`, `2nd-level`) for a password.
 - Confidentiality labels written as labels: upper case (`CONFIDENTIAL`, `RESTRICTED`), alone
   on a line or opening one (`# Confidential`, `**Confidential**:`, `Restricted - …`), in
   brackets (`[restricted]`), a classification field (`Classification: Restricted`),
