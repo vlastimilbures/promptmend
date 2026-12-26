@@ -1224,7 +1224,7 @@ def test_anthropic_sends_no_temperature_by_default(
     }
     fake_http.requests.clear()
     assert _cloud_body(monkeypatch, fake_http, "anthropic") == {
-        "model": "claude-sonnet-5-5",
+        "model": "claude-sonnet-5-6",
         "max_tokens": 8000,
         "output_config": {"effort": "low"},
     }

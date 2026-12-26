@@ -63,7 +63,7 @@ def test_defaults() -> None:
     assert settings.lmstudio_base_url == "http://127.0.0.1:1234/v1"
     assert settings.lmstudio_model == "local-model"
     assert settings.anthropic_base_url == "https://api.anthropic.com"
-    assert settings.anthropic_model == "claude-sonnet-5-5"
+    assert settings.anthropic_model == "claude-sonnet-5-6"
     assert settings.anthropic_api_key == ""
     assert settings.anthropic_max_tokens == 8000
     assert settings.anthropic_reasoning_effort == "low"

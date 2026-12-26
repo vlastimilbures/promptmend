@@ -193,7 +193,7 @@ def test_anthropic_request_shape(fake_http: FakeHttp) -> None:
 
 
 # An effort goes out as output_config.effort; no thinking field is ever sent, since Claude
-# Sonnet 5.5 and Opus 5.5 reject `disabled` (#277).
+# The 5.5 and 5.6 models reject `disabled` (#277).
 def test_anthropic_sends_effort(fake_http: FakeHttp) -> None:
     fake_http.reply(_anthropic_body("ok"))
     AnthropicProvider("http://x/", "m", "key", effort="low").generate("draft", "sys")
@@ -236,7 +236,7 @@ def test_anthropic_reasoning_effort_models(fake_http: FakeHttp, model: str) -> N
     assert fake_http.calls[0]["json"]["output_config"] == {"effort": "xhigh"}
 
 
-# The default Anthropic setup (#277): Claude Sonnet 5.5, effort low, an 8000-token cap that
+# The default Anthropic setup (#277): Claude Sonnet 5.6, effort low, an 8000-token cap that
 # leaves room for thinking, and neither temperature nor thinking.
 def test_anthropic_default_request_body(
     fake_http: FakeHttp, monkeypatch: pytest.MonkeyPatch
@@ -245,7 +245,7 @@ def test_anthropic_default_request_body(
     fake_http.reply(_anthropic_body("ok"))
     make_provider("anthropic", resolved_settings()).generate("draft", "sys")
     assert fake_http.calls[0]["json"] == {
-        "model": "claude-sonnet-5-5",
+        "model": "claude-sonnet-5-6",
         "max_tokens": 8000,
         "system": "sys",
         "messages": [{"role": "user", "content": "draft"}],

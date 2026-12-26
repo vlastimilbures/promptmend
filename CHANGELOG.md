@@ -57,6 +57,10 @@ All notable changes to this project are documented here. The format follows
   removed, the deploy record is not changed and Espanso is not restarted.
 
 ### Changed
+- Anthropic (`--provider anthropic`, `PROMPT_PRO_PROVIDER=anthropic`, the commented-out `-ic-`):
+  the default `ANTHROPIC_MODEL` is now `claude-sonnet-5-6` (Claude Sonnet 5.6), not
+  `claude-sonnet-5-5` (#546). It follows the template more reliably at the same list price; the
+  results are in docs/benchmark.md. Set `ANTHROPIC_MODEL=claude-sonnet-5-5` to keep the old one.
 - A file named by `PROMPTMEND_ENV` that is missing or cannot be read (no access, or a folder at
   that path) stops the triggers with a marker (#529), and nothing is sent. They ran on the
   defaults, so a `PROMPT_LOCAL_ONLY=true` and gate patterns in that

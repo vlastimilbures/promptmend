@@ -474,13 +474,13 @@ class Settings:
     lmstudio_base_url: str = _env("LMSTUDIO_BASE_URL", "http://127.0.0.1:1234/v1", _base_url)
     lmstudio_model: str = _env("LMSTUDIO_MODEL", "local-model")
     anthropic_base_url: str = _env("ANTHROPIC_BASE_URL", "https://api.anthropic.com", _base_url)
-    # The current Sonnet (#277); Claude Sonnet 5 is still served as claude-sonnet-5.
-    anthropic_model: str = _env("ANTHROPIC_MODEL", "claude-sonnet-5-5")
+    # The current Sonnet, better than Claude Sonnet 5.5 at its price (docs/benchmark.md, #546).
+    anthropic_model: str = _env("ANTHROPIC_MODEL", "claude-sonnet-5-6")
     anthropic_api_key: str = _env("ANTHROPIC_API_KEY", "", str.strip, secret=True)
     # Current Claude models think by default, and the thinking counts against this cap even
     # though its text is never returned, so it leaves room for both (#277).
     anthropic_max_tokens: int = _env("ANTHROPIC_MAX_TOKENS", "8000", _positive_int)
-    # `output_config.effort`. Claude Sonnet 5.5 rejects thinking `disabled` (HTTP 400), so low
+    # `output_config.effort`. Claude Sonnet 5.6 rejects thinking `disabled` (HTTP 400), so low
     # keeps a rewrite's thinking short, or skips it, for the trigger's latency (#277). Empty
     # omits the field; it is never sent to a model in anthropic.NO_EFFORT_MODELS.
     anthropic_reasoning_effort: str = _env("ANTHROPIC_REASONING_EFFORT", "low", _anthropic_effort)
