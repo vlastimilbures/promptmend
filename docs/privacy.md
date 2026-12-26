@@ -153,6 +153,9 @@ No code path builds a provider that can reach another machine without the gate.
   `$DB_PASS_1`, `<your-key-1>`) or starts as code does (`hash_password(…`, `config.tokens[…`)
   passes. So does a real password of that shape, and whatever follows the bracket
   (`password = decrypt(Winter2026!)`), unless another pattern here matches it.
+  A description of a password passes too (`the password is base64-encoded`, `6-digit`): a short
+  word or number with one of a fixed list of endings, not after `=` or a quote. So does a real
+  password of that shape (`password: hunter2-protected`).
 - A draft that is a single password- or token-like word, such as a vault password left on the
   clipboard.
 - An email address next to a password (`jane@example.com:…`, `login jane@… / …`). Version pins

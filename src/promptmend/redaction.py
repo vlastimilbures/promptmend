@@ -59,8 +59,25 @@ _WITH_LETTER = r"(?=[^\s\"']{0,256}[A-Za-z])"
 _ELEMENT_DIGIT = r"(?=[^\s<]{0,256}\d)"
 _ELEMENT_LETTER = r"(?=[^\s<]{0,256}[A-Za-z])"
 _ELEMENT_END = r"(?:</|[^\s<])"
-# A password in prose is not a description of one ("is base64-encoded", "is 6-digit").
-_NOT_A_DESCRIPTION = r"(?![^\s\"']{0,64}-[a-z]{3,20}\b)"
+# A password in prose is not a description of one: a word and an ending ("is base64-encoded",
+# "is AES-256-GCM-encrypted") or a number and a unit ("is 6-digit", "is 8-to-64-characters-long").
+# Generated passwords have hyphens too (three groups of six letters), so both lists are closed and
+# lower case, and the description is the whole value. After "=", "=>" or a quote the value is data,
+# not prose, and counts as a password.
+_WORD_ENDINGS = (
+    r"(?:based|certified|compatible|compliant|derived|enabled|encoded|encrypted|generated|hashed"
+    r"|managed|only|protected|related|salted|secured|signed)"
+)
+_UNITS = (
+    r"(?:bit|byte|char|character|digit|letter|number|symbol|word|second|minute|hour|day|week|month"
+    r"|year|time|factor|step|item|page|person|user|point|star|part)s?(?:-(?:long|old))?"
+)
+_NOT_A_DESCRIPTION = (
+    r"(?!(?<![=>\"'])(?<![=>]\s)[*_`(]{0,3}(?:"
+    rf"[A-Za-z0-9]{{1,10}}(?:[-/](?:\d{{1,4}}|[A-Za-z]{{2,4}}\d{{0,3}})){{0,2}}-(?-i:{_WORD_ENDINGS})"
+    rf"|\d{{1,4}}(?:\+|(?:-|-to-|\u2013)\d{{1,4}})?-(?-i:{_UNITS})"
+    r")[*_`\\.,:;?)\]]{0,4}(?![^\s\"']))"
+)
 
 # The end of a value that is read whole: closing punctuation, then a space, a quote or the end of
 # the text, or a closing XML tag.
