@@ -606,6 +606,21 @@ All notable changes to this project are documented here. The format follows
 - Interface: in Settings, a key pressed right after an arrow (typed fast, or over a slow link)
   acts on the highlighted row (#501). `u` and Space could act on the row just left, and `u`
   resets a setting without asking. A `u` typed right after `/` no longer resets one either.
+- Windows: `promptmend espanso deploy`, `setup` and `doctor` use the folder Espanso reads
+  (#542): `ESPANSO_CONFIG_DIR`, `.espanso` and `.config\espanso` in your user folder were
+  ignored, so the triggers were deployed where Espanso never looks.
+- Settings on a drive or share that is not connected no longer count as "nothing saved"
+  (#542). `PROMPT_LOCAL_ONLY` and the gate settings were lost without a word; now the triggers
+  send nothing and say so. `espanso deploy` and `detach` keep the record of files there.
+- Windows: an Espanso that a deploy starts no longer takes over your terminal (#542). It gets
+  the PromptMend settings saved in your Windows environment variables, not those set only in
+  that terminal, which changed every trigger until the next restart, and the folder you ran
+  the command in can be deleted again. It also starts from a path with `&`, `^`, `%` or
+  brackets.
+- An `espansod.exe` or `uv` in the current folder is never started (#542): both are looked up
+  in the absolute folders of PATH only.
+- Windows: a deploy or a save no longer fails when a virus scanner holds the file for a moment
+  (#542); it tries again for about 2 seconds.
 
 ## 0.27.0 - 2026-11-17
 

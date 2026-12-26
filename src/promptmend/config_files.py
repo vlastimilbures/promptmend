@@ -13,6 +13,7 @@ import contextlib
 import errno
 import os
 import re
+import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -68,6 +69,12 @@ def lexists(path: Path) -> bool:
     return os.path.lexists(path)
 
 
+def nearest_existing(path: Path) -> Path | None:
+    """The nearest thing that is there, ``path`` itself or a folder above it. None means the
+    drive or share cannot be reached: one that can has at least its root."""
+    return next(filter(lexists, (path, *path.parents)), None)
+
+
 def load_toml(path: Path) -> tuple[dict[str, Any], bytes] | None:
     """The parsed table of a TOML file and its bytes, or None when there is no such file. A
     folder at ``path``, or a parent that is a file, counts as no file, so an odd config dir
@@ -118,6 +125,29 @@ def make_private_dir(directory: Path) -> None:
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
 
 
+# On Windows a replace fails while another process (a virus scanner, a sync client) holds one
+# of the two files open, usually for a moment.
+REPLACE_SECONDS = 2.0
+REPLACE_RETRY_SECONDS = 0.05
+
+
+def replace_file(temp: Path, path: Path, before: Callable[[], None] | None = None) -> None:
+    """os.replace(), tried again on Windows for up to REPLACE_SECONDS while access is denied.
+    ``before`` runs right before every try. Never on the trigger path: the history has its
+    own write, which must not wait."""
+    deadline = time.monotonic() + REPLACE_SECONDS
+    while True:
+        if before is not None:
+            before()
+        try:
+            os.replace(temp, path)
+            return
+        except PermissionError:
+            if not _WINDOWS or time.monotonic() >= deadline:
+                raise
+        time.sleep(REPLACE_RETRY_SECONDS)
+
+
 def write_atomic(
     path: Path,
     data: bytes,
@@ -129,7 +159,7 @@ def write_atomic(
     never a torn write. The temporary file is created in the same directory (os.replace is
     atomic only within one file system; on Windows it is MoveFileEx with
     MOVEFILE_REPLACE_EXISTING, which fails rather than half-replaces when another process
-    holds the file open).
+    holds the file open; replace_file() then tries again).
 
     The temporary file is created with mode 600 on POSIX (mkstemp), so a ``private`` file is
     never readable by others, not even for a moment. On Windows a ``private`` file gets a
@@ -138,8 +168,9 @@ def write_atomic(
     A symlinked ``path`` (a config.toml kept in a dotfiles repo) is written through to the
     file it points to, so the link stays a link.
 
-    ``before_replace`` runs last before the os.replace; what it raises removes the temporary
-    file and leaves ``path`` as it was (the secrets file's check for a concurrent save).
+    ``before_replace`` runs last before each try of the os.replace; what it raises removes the
+    temporary file and leaves ``path`` as it was (the secrets file's check for a concurrent
+    save).
     """
     # Only the folder the caller named is created: a dangling link to a missing folder fails.
     with contextlib.suppress(FileExistsError):
@@ -165,9 +196,7 @@ def write_atomic(
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        if before_replace is not None:
-            before_replace()
-        os.replace(temp, path)
+        replace_file(temp, path, before_replace)
     except BaseException:
         with contextlib.suppress(OSError):
             temp.unlink()

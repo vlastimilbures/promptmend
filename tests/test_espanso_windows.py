@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import shutil
 import subprocess
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -39,15 +41,18 @@ class Fakes:
         self.images: list[str] | None = []
         self.on_path: dict[str, str] = {}
         self.registry: list[Path] = []
-        self.launched: list[tuple[list[str], dict[str, Any]]] = []
+        self.launched: list[tuple[str, dict[str, Any]]] = []
         self.exit_code: int | None = 0
         self.starts_daemon = True
         self.now = 0.0
         self.environ = {
             "LOCALAPPDATA": str(tmp_path / "local"),
             "APPDATA": str(tmp_path / "roaming"),
+            "USERPROFILE": str(tmp_path / "home"),
             "SystemRoot": str(tmp_path / "Windows"),
         }
+        self.saved: dict[str, str] | None = {}
+        self.dll_folders: list[str | None] = []
 
     def exe(self, folder: Path) -> Path:
         folder.mkdir(parents=True, exist_ok=True)
@@ -65,8 +70,13 @@ class Fakes:
             raise OSError("no process list")
         return self.images
 
-    def _popen(self, argv: list[str], **kwargs: Any) -> FakeProcess:
-        self.launched.append((argv, kwargs))
+    def _saved(self) -> dict[str, str]:
+        if self.saved is None:
+            raise OSError("no registry")
+        return self.saved
+
+    def _popen(self, command: str, **kwargs: Any) -> FakeProcess:
+        self.launched.append((command, kwargs))
         if self.starts_daemon and self.pipes is not None:
             self.pipes.append(espanso_windows.PIPE_NAME)
         return FakeProcess(self.exit_code)
@@ -79,6 +89,8 @@ class Fakes:
             environ=self.environ,
             which=self.on_path.get,
             registry=lambda: self.registry,
+            saved_environ=self._saved,
+            set_dll_folder=self.dll_folders.append,
             images=self._images,
             pipes=self._pipes,
             popen=self._popen,
@@ -138,6 +150,30 @@ def test_portable_config_of_the_running_daemon(box: Fakes) -> None:
     assert box.run("path", "config") == f"{box.tmp / 'roaming' / 'espanso'}\n"
 
 
+# #542: every folder Espanso 2.4.1 looks at before %APPDATA%, in its order.
+def test_config_dir_in_espansos_order(box: Fakes) -> None:
+    exe = box.exe(box.tmp / "local" / "Programs" / "Espanso")
+    home = box.tmp / "home"
+    forced = box.tmp / "forced"
+    expected = box.tmp / "roaming" / "espanso"
+    for folder in (home / ".config" / "espanso", home / ".espanso", exe.parent / ".espanso"):
+        assert box.run("path", "config") == f"{expected}\n"
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        folder.write_text("a file is not a config folder")
+        assert box.run("path", "config") == f"{expected}\n"
+        folder.unlink()
+        folder.mkdir()
+        expected = folder
+    assert box.run("path", "config") == f"{expected}\n"
+    # Espanso trims it, and refuses to start when it is not a folder.
+    box.environ["ESPANSO_CONFIG_DIR"] = f" {forced} "
+    assert box.run("path", "config") == CommandFailure(
+        found=True, path=str(exe), error="ESPANSO_CONFIG_DIR does not name a folder"
+    )
+    forced.mkdir()
+    assert box.run("path", "config") == f"{forced}\n"
+
+
 # #210: running is the daemon's pipe, never "the command printed something".
 def test_status_from_the_pipe_then_the_process_list(box: Fakes) -> None:
     exe = box.exe(box.tmp / "local" / "Programs" / "Espanso")
@@ -163,21 +199,73 @@ def test_status_from_the_pipe_then_the_process_list(box: Fakes) -> None:
 def test_start_is_detached_and_waits_for_the_pipe(box: Fakes) -> None:
     exe = box.exe(box.tmp / "local" / "Programs" / "Espanso")
     assert box.run("restart") == ""
-    ((argv, kwargs),) = box.launched
-    assert argv == [
-        str(box.tmp / "Windows" / "System32" / "cmd.exe"),
-        "/d",
-        "/c",
-        str(exe),
-        "start",
-    ]
+    ((command, kwargs),) = box.launched
+    cmd = box.tmp / "Windows" / "System32" / "cmd.exe"
+    assert command == f'"{cmd}" /d /v:off /s /c ""%PROMPTMEND_ESPANSOD%" start"'
+    assert kwargs["env"]["PROMPTMEND_ESPANSOD"] == str(exe)
+    assert kwargs["cwd"] == exe.parent  # never ours, which could then not be deleted
     assert kwargs["stdin"] is kwargs["stdout"] is kwargs["stderr"] is subprocess.DEVNULL
     assert kwargs["close_fds"] is True
     assert kwargs["creationflags"] == (
         espanso_windows.CREATE_NO_WINDOW | espanso_windows.CREATE_NEW_PROCESS_GROUP
     )
     assert box.run("restart") == ""
-    assert box.launched[-1][0][-1] == "restart"
+    assert box.launched[-1][0].endswith('" restart"')
+
+
+# #542: Espanso hands its environment to every trigger, so it gets the settings Windows has
+# saved, not those of this shell, and nothing of PyInstaller's.
+def test_espanso_gets_the_saved_settings_not_the_shells(box: Fakes) -> None:
+    box.exe(box.tmp / "local" / "Programs" / "Espanso")
+    shell = {
+        "PROMPT_GATE_OVERRIDE": "true",
+        "ALLOW_CLOUD_OVERRIDE": "true",
+        "PROMPTMEND_ENV": "C:/shell.env",
+        "PROMPT_LOCAL_ONLY": "false",
+        "_PYI_ARCHIVE_FILE": "x",
+        "_MEIPASS2": "x",
+    }
+    box.environ |= {**shell, "HTTPS_PROXY": "http://proxy"}
+    box.saved = {"PROMPT_LOCAL_ONLY": "true", "PROMPT_PERSONA": "me", "PATH": "saved"}
+    assert box.run("start") == ""
+    env = box.launched[-1][1]["env"]
+    assert (env["PROMPT_LOCAL_ONLY"], env["PROMPT_PERSONA"]) == ("true", "me")
+    assert not (shell.keys() - {"PROMPT_LOCAL_ONLY"}) & env.keys()
+    assert env["HTTPS_PROXY"] == "http://proxy"
+    assert "PATH" not in env  # only promptmend's settings come from the registry
+    # Unknown saved settings: ours are kept rather than lost.
+    box.saved = None
+    assert box.run("start") == ""
+    env = box.launched[-1][1]["env"]
+    assert env["PROMPT_LOCAL_ONLY"] == "false"
+    assert "_PYI_ARCHIVE_FILE" not in env
+
+
+def test_a_frozen_build_resets_its_dll_folder_for_the_start(
+    box: Fakes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    box.exe(box.tmp / "local" / "Programs" / "Espanso")
+    assert box.run("start") == ""
+    assert box.dll_folders == []
+    monkeypatch.setattr(sys, "_MEIPASS", "bundle", raising=False)
+    assert box.run("start") == ""
+    assert box.dll_folders == [None, "bundle"]
+
+
+# The real cmd.exe, with a copy of itself as espansod.exe: `/c exit 7` as the verb proves that
+# the copy ran, whatever characters cmd.exe treats specially are in its path.
+@pytest.mark.skipif(sys.platform != "win32", reason="needs cmd.exe")
+@pytest.mark.parametrize("folder", ["plain", "a & b (x) [y]", "a^b & 50%OS% !c!"])
+def test_launch_runs_any_path_on_windows(tmp_path: Path, folder: str) -> None:
+    daemon = tmp_path / folder / "espansod.exe"
+    daemon.parent.mkdir()
+    shutil.copy(espanso_windows._cmd_exe(os.environ), daemon)
+    assert espanso_windows.launch(daemon, "/c exit 7", System()) == 7
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="needs the Windows registry")
+def test_saved_environ_reads_the_registry() -> None:
+    assert espanso_windows._saved_environ()["PATH"]
 
 
 def test_start_failures(box: Fakes) -> None:
@@ -195,6 +283,7 @@ def test_start_failures(box: Fakes) -> None:
         environ=box.environ,
         which=lambda _: None,
         registry=list,
+        saved_environ=dict,
         images=list,
         pipes=list,
         popen=refused,

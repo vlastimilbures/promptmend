@@ -12,7 +12,9 @@ import shutil
 import stat
 import subprocess
 import sys
+import threading
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -737,6 +739,70 @@ def test_saving_through_a_bad_symlink_fails(saved_mode: Path, tmp_path: Path) ->
     assert list((tmp_path / "folder").iterdir()) == []
 
 
+def _refuse_replace(monkeypatch: pytest.MonkeyPatch, times: int) -> list[int]:
+    """os.replace() fails ``times`` times, as while another process holds the file on Windows;
+    the clock moves only while replace_file() sleeps. Returns the tries."""
+    tries: list[int] = []
+    now = [0.0]
+    real = os.replace
+
+    def replace(src: Path, dst: Path) -> None:
+        tries.append(1)
+        if len(tries) <= times:
+            raise PermissionError(13, "in use")
+        real(src, dst)
+
+    def sleep(seconds: float) -> None:
+        now[0] += seconds
+
+    monkeypatch.setattr(os, "replace", replace)
+    clock = SimpleNamespace(monotonic=lambda: now[0], sleep=sleep)
+    monkeypatch.setattr(config_files, "time", clock)
+    return tries
+
+
+# A virus scanner holding the file for a moment does not lose a save (#542): it is tried again,
+# checking for a concurrent save before every try, for about 2 seconds, on Windows only.
+def test_a_briefly_locked_file_is_replaced(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = _write(tmp_path / "f.toml", "old")
+    tries = _refuse_replace(monkeypatch, 3)
+    checks: list[int] = []
+    monkeypatch.setattr(config_files, "_WINDOWS", True)
+    config_files.write_atomic(path, b"new", private=False, before_replace=lambda: checks.append(1))
+    assert path.read_bytes() == b"new"
+    assert (len(tries), len(checks)) == (4, 4)
+
+
+@pytest.mark.parametrize(("windows", "most"), [(True, 45), (False, 1)])
+def test_a_locked_file_fails_in_the_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, windows: bool, most: int
+) -> None:
+    path = _write(tmp_path / "locked" / "f.toml", "old")
+    tries = _refuse_replace(monkeypatch, 1000)
+    monkeypatch.setattr(config_files, "_WINDOWS", windows)
+    with pytest.raises(PermissionError):
+        config_files.write_atomic(path, b"new", private=False)
+    assert 1 <= len(tries) <= most
+    assert list(path.parent.iterdir()) == [path]  # no temporary file is left
+    assert path.read_bytes() == b"old"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows locks an open file")
+def test_a_file_another_handle_holds_is_replaced_on_windows(tmp_path: Path) -> None:
+    path = _write(tmp_path / "f.toml", "old")
+    held = path.open("rb")
+    with pytest.raises(PermissionError):
+        os.replace(_write(tmp_path / "other", "x"), path)
+    timer = threading.Timer(0.3, held.close)
+    timer.start()
+    try:
+        config_files.write_atomic(path, b"new", private=False)
+    finally:
+        timer.join()
+        held.close()
+    assert path.read_bytes() == b"new"
+
+
 @pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
 def test_secrets_file_is_mode_600_from_creation(saved_mode: Path) -> None:
     old = os.umask(0)  # even with no umask, the file is never group or world readable
@@ -1189,6 +1255,43 @@ def test_config_toml_link_without_its_target(
     messages = [f.message for f in ConfigLayers.resolve(strict=False).findings]
     assert messages == ["secrets.toml is not a file; it was ignored"]
     assert Settings.load().local_only
+
+
+OFFLINE = (
+    "the drive or share that holds the config folder cannot be reached: connect it, then try again"
+)
+
+
+# The config folder is on a drive or share that is not connected: not even its root is there, so
+# what the settings said (PROMPT_LOCAL_ONLY, say) is unknown and nothing is sent (#542).
+def test_config_on_an_offline_drive(
+    saved_mode: Path, monkeypatch: pytest.MonkeyPatch, fake_http: FakeHttp
+) -> None:
+    assert ConfigLayers.resolve(strict=False).findings == ()  # a first run: nothing saved
+    monkeypatch.setattr(config_files, "lexists", lambda path: False)
+    monkeypatch.setenv("OPENROUTER_API_KEY", OPENROUTER_VALUE)
+    improve = ["improve", "--source", "stdin", "--provider", "openrouter"]
+    result = runner.invoke(app, improve, input="a draft")
+    assert (result.exit_code, result.stderr) == (0, "")
+    assert result.stdout.strip() == f"[promptmend: {OFFLINE}]"
+    assert fake_http.requests == []
+    assert [f.message for f in ConfigLayers.resolve(strict=False).findings] == [OFFLINE]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="needs drive letters")
+def test_config_on_an_unused_drive_letter(
+    saved_mode: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    unused = next((c for c in "ZYXWVUTSRQ" if not os.path.lexists(f"{c}:\\")), None)
+    if unused is None:
+        pytest.skip("every drive letter is in use")
+    monkeypatch.setenv("APPDATA", f"{unused}:\\Users\\me\\AppData\\Roaming")
+    assert [f.message for f in ConfigLayers.resolve(strict=False).findings] == [OFFLINE]
+
+
+def test_nearest_existing(tmp_path: Path) -> None:
+    assert config_files.nearest_existing(tmp_path / "a" / "b") == tmp_path
+    assert config_files.nearest_existing(Path("a", "b")) == Path()  # relative: the cwd
 
 
 # The same when the config folder, or a folder above it (~/.config), is the link, as GNU Stow

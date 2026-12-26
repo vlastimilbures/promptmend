@@ -26,7 +26,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import assets, installed_version
+from . import assets, config_files, installed_version
 from .match_history import KNOWN_SOURCES
 from .paths import user_data_dir
 
@@ -135,6 +135,16 @@ def _error_line(stderr: str) -> str | None:
 WINDOWS_ESPANSO = sys.platform == "win32"
 
 
+def which(name: str) -> str | None:
+    """shutil.which() in PATH's absolute folders only. On Windows shutil.which() looks in the
+    current folder first, and a relative PATH entry depends on that folder too: neither may
+    decide which program runs. An absolute ``name`` is looked up as it is."""
+    for folder in os.environ.get("PATH", os.defpath).split(os.pathsep):
+        if os.path.isabs(folder) and (found := shutil.which(os.path.join(folder, name))):
+            return found
+    return None
+
+
 def run_command(argv: Sequence[str]) -> str | CommandFailure:
     if WINDOWS_ESPANSO and argv and argv[0] == "espanso":
         from . import espanso_windows
@@ -143,7 +153,7 @@ def run_command(argv: Sequence[str]) -> str | CommandFailure:
         return answer
     # Resolved through PATH (and PATHEXT) first: on Windows `espanso` is `espanso.cmd`, which
     # CreateProcess alone never finds, so an installed Espanso would look missing.
-    exe = shutil.which(argv[0])
+    exe = which(argv[0])
     if exe is None:
         return CommandFailure()
     try:
@@ -176,7 +186,7 @@ def _stop(proc: subprocess.Popen[str]) -> None:
     if os.name == "nt":
         with contextlib.suppress(OSError, subprocess.SubprocessError):
             subprocess.run(  # noqa: S603 - fixed argv, no shell
-                ["taskkill", "/T", "/F", "/PID", str(proc.pid)],  # noqa: S607
+                [which("taskkill") or "taskkill", "/T", "/F", "/PID", str(proc.pid)],
                 capture_output=True,
                 timeout=10,
                 check=False,
@@ -630,11 +640,12 @@ class Manifest:
 def is_gone(entry: Entry) -> bool:
     """True when an entry's target no longer exists, not even as a dangling link: its folder
     was deleted or Espanso moved to another config folder. Such an entry only records history.
-    A target that cannot be looked at (an unreadable or privacy-guarded folder) is not gone."""
+    A target that cannot be looked at (an unreadable or privacy-guarded folder, a drive or
+    share that is not connected) is not gone."""
     try:
         os.lstat(entry.target)
     except (FileNotFoundError, NotADirectoryError):
-        return True
+        return config_files.nearest_existing(Path(entry.target)) is not None
     except OSError:
         return False
     return False
@@ -650,7 +661,7 @@ def _write(path: Path, text: str) -> None:
     try:
         with os.fdopen(fd, "wb") as out:
             out.write(text.encode("utf-8"))
-        os.replace(tmp, path)
+        config_files.replace_file(Path(tmp), path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
@@ -978,7 +989,9 @@ def detach(
             outcome.add(f"left {target} alone: it is a link", changed=False)
             continue
         current = _read(target)
-        if current is None:
+        if current is None and not is_gone(entry):
+            outcome.add(f"left {target} alone: it cannot be reached", changed=False)
+        elif current is None:
             if not dry_run:
                 del manifest.entries[key]
             forgot = "would forget" if dry_run else "forgot"

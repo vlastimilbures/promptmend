@@ -28,7 +28,8 @@ MAC_MARKERS = frozenset({"org.nspasteboard.ConcealedType", "com.agilebits.onepas
 # convention clipboard viewers honour (KeePass sets both).
 WIN_MARKERS = ("ExcludeClipboardContentFromMonitorProcessing", "Clipboard Viewer Ignore")
 # A DWORD format; 0 asks Windows to keep the item out of clipboard history. Bitwarden sets only
-# this one, so an item that has it but cannot be read counts as concealed.
+# this one, so an item that has it but cannot be read counts as concealed. It is cleared too:
+# an ordinary draft almost never has this format, and Espanso would restore a password without it.
 WIN_HISTORY_FORMAT = "CanIncludeInClipboardHistory"
 # OpenClipboard fails while another app (a clipboard manager, the history service) holds it.
 OPEN_ATTEMPTS = 5
