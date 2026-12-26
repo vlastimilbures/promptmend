@@ -6,6 +6,7 @@ ever turns verification off. Offline: building a context reaches no server."""
 from __future__ import annotations
 
 import ast
+import socket
 import ssl
 import sys
 from pathlib import Path
@@ -17,6 +18,7 @@ import truststore
 
 from promptmend import tls
 from promptmend.providers.base import ProviderError, post_json, tls_message
+from promptmend.providers.usage import AttemptList, Meter, openai_usage
 
 if TYPE_CHECKING:
     from conftest import FakeHttp
@@ -30,6 +32,13 @@ def _is_os_store(context: object) -> bool:
     return type(context) is truststore.SSLContext
 
 
+def _assert_trusts_nothing(context: object) -> None:
+    assert type(context) is ssl.SSLContext
+    assert context.verify_mode == ssl.CERT_REQUIRED
+    assert context.check_hostname is True
+    assert context.cert_store_stats()["x509_ca"] == 0
+
+
 # An https URL gets a fresh context verified by the OS trust store: hostname and chain checked.
 @pytest.mark.parametrize("url", [HTTPS, "HTTPS://pypi.org/pypi/x/json", "https://localhost:8443"])
 def test_https_uses_the_os_trust_store(url: str) -> None:
@@ -41,16 +50,18 @@ def test_https_uses_the_os_trust_store(url: str) -> None:
     assert tls.verify(url) is not context  # nothing shared between calls
 
 
-# Plain http (a local server) never needs a context, so truststore is not even tried.
+# Plain http (a local server) never needs a certificate: truststore is not even tried, and a CA
+# variable that names nothing usable does not matter. The context still verifies.
 @pytest.mark.parametrize("url", ["http://localhost:11434/api/chat", "http://192.168.1.20:1234"])
-def test_plain_http_keeps_the_httpx_default(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_plain_http_loads_no_certificates(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(tls, "os_trust_store", pytest.fail)
-    assert tls.verify(url) is True
+    monkeypatch.setenv("SSL_CERT_FILE", "missing.pem")
+    _assert_trusts_nothing(tls.verify(url))
 
 
-def test_a_malformed_url_keeps_the_httpx_default(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_malformed_url_loads_no_certificates(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(tls, "os_trust_store", pytest.fail)
-    assert tls.verify("https://[::1") is True
+    _assert_trusts_nothing(tls.verify("https://[::1"))
 
 
 # A CA bundle the user named keeps its meaning: verify=True, which httpx 0.28 turns into a
@@ -108,7 +119,7 @@ def test_an_unexpected_failure_falls_back_to_certifi(monkeypatch: pytest.MonkeyP
 
 
 # post_json hands the same choice to httpx: the client for a remote https call, the direct
-# transport for a loopback one; plain http gets httpx's default.
+# transport for a loopback one; plain http gets a context without certificates.
 @pytest.mark.parametrize(
     ("url", "os_store", "direct"),
     [
@@ -132,7 +143,8 @@ def test_post_json_passes_the_choice(
     post_json("X", url, 5, json={})
     (kwargs,) = fake_http.client_kwargs
     assert _is_os_store(kwargs["verify"]) is os_store
-    assert os_store or kwargs["verify"] is True
+    if not os_store:
+        _assert_trusts_nothing(kwargs["verify"])
     assert built == ([kwargs["verify"]] if direct else [])
 
 
@@ -185,6 +197,40 @@ def test_post_json_with_a_ca_bundle(fake_http: FakeHttp, monkeypatch: pytest.Mon
     monkeypatch.setenv("SSL_CERT_FILE", "/etc/company-ca.pem")
     post_json("X", HTTPS, 5, json={})
     assert fake_http.client_kwargs[0]["verify"] is True
+
+
+# A CA file that is missing, or no certificate file, is named by its variable, never its path,
+# for a remote and a loopback https call alike; the call is not retried.
+@pytest.mark.parametrize("url", [HTTPS, "https://localhost:8443/v1/chat/completions"])
+@pytest.mark.parametrize("content", [None, "not a certificate"])
+def test_an_unusable_ca_file_names_the_variable(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, url: str, content: str | None
+) -> None:
+    bundle = tmp_path / "company.pem"
+    if content is not None:
+        bundle.write_text(content, "utf-8")
+    monkeypatch.setenv("SSL_CERT_FILE", str(bundle))
+    records = AttemptList()
+    meter = Meter(records, "openrouter", "m", openai_usage)
+    with pytest.raises(ProviderError) as caught:
+        post_json("OpenRouter", url, 5, json={}, meter=meter)
+    assert str(caught.value) == (
+        "OpenRouter: SSL_CERT_FILE does not name a usable CA bundle: correct it or unset it"
+    )
+    assert [r.error_kind for r in records] == ["transport"]
+
+
+# A plain-http call to this machine works whatever SSL_CERT_FILE names (real httpx clients: only
+# the connection is refused, by a port nothing listens on).
+def test_a_plain_http_call_ignores_a_bad_ca_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "missing.pem"))
+    with socket.socket() as unused:
+        unused.bind(("127.0.0.1", 0))  # bound but not listening: a connection is refused
+        port = unused.getsockname()[1]
+        with pytest.raises(ProviderError, match="no server is running on"):
+            post_json("Ollama", f"http://127.0.0.1:{port}/api/chat", 5, json={})
 
 
 # --- Source checks: where an HTTP client may be built, and how. ------------------------------

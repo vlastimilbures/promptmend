@@ -298,7 +298,8 @@ def _ident(
 
 
 def _int(value: object) -> int | None:
-    if isinstance(value, int) and not isinstance(value, bool):
+    """``value`` when it is a whole number an SQLite INTEGER holds (signed 64-bit), else None."""
+    if isinstance(value, int) and not isinstance(value, bool) and -(2**63) <= value < 2**63:
         return value
     return None
 
@@ -528,7 +529,8 @@ class HistoryStore(history_spool.SpoolFiles):
         keyed by (operation_id, seq) and never duplicates a row) or when history is off; False
         when not stored now: a write that missed its budget waits in a file for a later write,
         and an invalid record (or one that cannot wait) is counted as lost (see _mark_lost()).
-        Never raises.
+        A waiting record SQLite refuses does not stop this one: it is then stored alone, and the
+        waiting ones are left for replay(). Never raises.
 
         ``prune`` then also deletes up to _PRUNE_BATCH operations older than the retention, in
         a second short transaction after the record committed and only while the budget
@@ -557,8 +559,15 @@ class HistoryStore(history_spool.SpoolFiles):
             return False
         waiting = self._replayable(extra, trigger=True)
         records = [record for file in waiting for record in file.records]
+        deadline = start + _WRITE_BUDGET + extra_time
         try:
-            self._write([*records, (op, rows)], start + _WRITE_BUDGET + extra_time, cutoff)
+            try:
+                self._write([*records, (op, rows)], deadline, cutoff)
+            except Exception as exc:
+                if not (records and _is_refused(exc)):
+                    raise
+                waiting = []
+                self._write([(op, rows)], deadline, cutoff)
         except Exception:
             self._spool_or_mark(op_id, op, rows)
             return False
@@ -567,20 +576,43 @@ class HistoryStore(history_spool.SpoolFiles):
 
     def replay(self) -> int:
         """Store every waiting record now, with a management command's time
-        (stats, export, last and doctor call it first). Each is validated again; one that is not
-        valid is dropped and counted as lost. Returns how many were stored; never raises.
-        Also removes the temp files older than _STALE_TEMP that a killed write left."""
+        (stats, export, last, prune and doctor call it first). Each is validated again; one that
+        is not valid is dropped and counted as lost. When SQLite refuses the batch, each file is
+        stored on its own, and the records of a refused one are counted as lost. Returns how many
+        were stored; never raises. Also removes the temp files older than
+        _STALE_TEMP that a killed write left."""
         self._sweep_temp(history_spool._STALE_TEMP)
+        deadline = time.monotonic() + _SERVICE_TIMEOUT
         try:
             extra = compile_extra(self.extra_patterns)
             waiting = self._replayable(extra)
             records = [record for file in waiting for record in file.records]
             if records:
-                self._write(records, time.monotonic() + _SERVICE_TIMEOUT)
-        except Exception:
-            return 0
+                self._write(records, deadline)
+        except Exception as exc:
+            if not _is_refused(exc):
+                return 0
+            waiting = self._store_each(waiting, deadline)
         self._settle_spool(waiting, time.monotonic() + _SERVICE_TIMEOUT)
-        return len(records)
+        return sum(len(file.records) for file in waiting)
+
+    def _store_each(
+        self, waiting: list[history_spool.Waiting], deadline: float
+    ) -> list[history_spool.Waiting]:
+        """Store each waiting file in a transaction of its own, until ``deadline`` or a failure
+        that is not the file's. Returns the files that are done with; one SQLite refused has its
+        records counted as not valid. Never raises."""
+        done = []
+        for file in waiting:
+            try:
+                if file.records:
+                    self._write(file.records, deadline)
+            except Exception as exc:
+                if not _is_refused(exc):
+                    break
+                file = file._replace(records=[], invalid=file.invalid + len(file.records))
+            done.append(file)
+        return done
 
     @staticmethod
     def cutoff(age: timedelta) -> str:
@@ -964,10 +996,12 @@ class HistoryStore(history_spool.SpoolFiles):
 
     def prune(self, older_than: timedelta | None = None) -> int:
         """Delete operations (and their attempts) older than ``older_than``, by default the
-        retention setting (PROMPT_HISTORY_RETENTION_DAYS). Returns how many were deleted."""
+        retention setting (PROMPT_HISTORY_RETENTION_DAYS). Replays the spool first, so no waiting
+        record comes back later. Returns how many were deleted."""
         age = older_than if older_than is not None else timedelta(days=self.retention_days)
         if age < timedelta(0):
             raise ValueError("older_than must not be negative")
+        self.replay()
         if not self.path.is_file():
             return 0
         cutoff = self.cutoff(age)
@@ -1083,6 +1117,13 @@ def _migrate(conn: sqlite3.Connection) -> None:
         for statement in _MIGRATIONS[step]:
             conn.execute(statement)
         conn.execute(f"PRAGMA user_version = {step + 1}")
+
+
+def _is_refused(exc: Exception) -> bool:
+    """Whether SQLite refused a record's values (a number too large, a constraint), as opposed
+    to a lock, a timeout or a database that cannot be written, which may pass."""
+    # By name: sqlite3 itself may be what failed to import.
+    return isinstance(exc, OverflowError) or type(exc).__name__ in ("IntegrityError", "DataError")
 
 
 def _error_kind(exc: Exception) -> str:

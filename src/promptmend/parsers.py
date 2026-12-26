@@ -26,9 +26,10 @@ def _number(
     def parse(raw: str) -> float:
         try:
             value = cast(raw)
-        except ValueError:
-            value = math.nan
-        if not (math.isfinite(value) and ok(value)):
+            valid = math.isfinite(value) and ok(value)
+        except (ValueError, OverflowError):  # OverflowError: a whole number too large for a float
+            valid = False
+        if not valid:
             raise ValueError(expected)
         return value
 

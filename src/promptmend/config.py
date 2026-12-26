@@ -156,6 +156,8 @@ def _saved_layer(
             note(source, f"{safe_repr(key)} in {name} is not a setting; it was ignored")
             continue
         text = saved_text(ALIASES.get(key, key), value)
+        if text is None and ALIASES.get(key) in table:
+            text = ""  # an old name whose new one is there too: fold_aliases() drops it unread
         if text is None:
             affects = (ALIASES.get(key, key),)
             fail(source, f"{key} in {name} must be text, a number or true/false", affects)

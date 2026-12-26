@@ -4,7 +4,8 @@ proxy, a company CA) is trusted without pointing SSL_CERT_FILE at a bundle.
 
 ``verify(url)`` is the ``verify=`` every https client passes to httpx:
 
-- a plain-http URL: True, httpx's default, which no connection then uses;
+- a plain-http URL: a context that trusts no certificate, which no connection then uses. With
+  True, httpx would load the CA bundle all the same, and fail when SSL_CERT_FILE names a bad one;
 - SSL_CERT_FILE or SSL_CERT_DIR set (non-empty) in the real environment: True, so httpx
   builds its context from that file or folder exactly as before (httpx 0.28 reads them only
   for ``verify=True``; config.ConfigLayers never takes them from a settings file);
@@ -60,7 +61,11 @@ def ca_variable() -> str | None:
 
 def verify(url: str) -> ssl.SSLContext | Literal[True]:
     """The ``verify=`` for an httpx client that talks to ``url`` (see the module docstring)."""
-    if not _https(url) or ca_variable() is not None:
+    if not _https(url):
+        import ssl
+
+        return ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    if ca_variable() is not None:
         return True
     context = os_trust_store()
     return True if context is None else context

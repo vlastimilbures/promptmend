@@ -573,6 +573,16 @@ def test_bad_numeric_env_var_raises(
         resolved_settings()
 
 
+# A whole number too large for a float is refused like any other bad one, by name.
+@pytest.mark.parametrize(
+    "env_name", ["OPENROUTER_MAX_TOKENS", "OLLAMA_NUM_CTX", "PROMPT_HISTORY_RETENTION_DAYS"]
+)
+def test_a_huge_number_names_the_setting(monkeypatch: pytest.MonkeyPatch, env_name: str) -> None:
+    monkeypatch.setenv(env_name, "9" * 400)
+    with pytest.raises(ValueError, match=f"^{env_name} must be .*a whole number"):
+        resolved_settings()
+
+
 # Zero is refused where it makes no sense, and allowed for temperature.
 def test_zero_values(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PROMPT_TEMPERATURE", "0")

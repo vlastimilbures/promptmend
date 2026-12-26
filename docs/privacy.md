@@ -383,8 +383,8 @@ A model name can look like a secret too (`WizardLM2:8x22b`). The run is then kep
   the same metadata (the History tab shows the last 5).
 - **Export, prune, reset:** `promptmend history export [--format json|csv] [--file FILE]` writes
   every record (the same metadata, nothing more), `promptmend history prune [--older-than DAYS]`
-  deletes older records now, and `promptmend history reset` deletes them all. Uninstalling does
-  not delete the history.
+  deletes older records now (waiting ones too), and `promptmend history reset` deletes them all.
+  Uninstalling does not delete the history.
 - **Off:** `promptmend config set PROMPT_HISTORY false` (with `PROMPTMEND_ENV` set, add
   `PROMPT_HISTORY=false` to the `.env` it names instead), then `promptmend history reset` to
   delete what is there. `setup` and `stats` say that the history is on, what it stores and
@@ -403,9 +403,9 @@ locked, read-only or corrupt file) waits in a small file of its own next to the 
 `history.spool.<id>.json`, in the same [data folder](configuration.md#files-and-folders). It
 holds exactly the columns above, nothing else, and the record is checked again before it is
 stored. Each later recorded run moves the waiting records it has time for into the database;
-`promptmend stats`, `promptmend history last`, `promptmend history export` and
-`promptmend doctor` move all of them. At most 200 wait: a record past that, or one whose file
-cannot be written, is dropped and counted in an empty `history.lost.<id>.<n>.drop` file. doctor
+`promptmend stats`, `promptmend history last`, `promptmend history export`,
+`promptmend history prune` and `promptmend doctor` move all of them. At most 200 wait: a record
+past that, one whose file cannot be written, or one the database refuses is dropped and counted in an empty `history.lost.<id>.<n>.drop` file. doctor
 adds these up, and warns about them until 30 days after the last one; past 1,000 such files the
 count stays as it is and only the time of the last loss is updated. A data folder that takes no
 new file at all (a full disk, missing permissions) loses the count; doctor reports such a

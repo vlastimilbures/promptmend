@@ -397,6 +397,19 @@ All notable changes to this project are documented here. The format follows
   letters that password managers generate, also next to an email address. It took them for a
   description of a password (`base64-encoded`, `6-digit`). Descriptions still pass, now only
   with one of a fixed list of endings and not after `=` or a quote.
+- One absurd token count in a provider's reply (2^63 or more) no longer blocks every later write
+  to the usage history until `history reset` (#543). Such a count is left out, and a waiting
+  record the database refuses is counted as lost instead of holding up the others.
+- `history prune` also deletes old records that were still waiting to be written (#543); they
+  came back afterwards.
+- An old setting name (such as `ANTHROPIC_EFFORT`) whose value in `config.toml` is of the wrong
+  type no longer stops the triggers when the new name is set too, and `config set` and
+  `config unset` really remove it (#543).
+- A setting with an extremely large whole number gets the usual message that names it (#543).
+- Claude's thinking tokens are recorded in the usage history, as the part of the output they are,
+  and a Claude reply that stops because the context window is full gets the cut-off note (#543).
+- An `SSL_CERT_FILE` that is missing or not a CA bundle gives a marker that names the variable,
+  and no longer stops calls to a local `http://` server (#543).
 - The interface can be used in an 80x24 window (#533), the default of macOS Terminal. A dialog
   taller than the window scrolls and keeps its buttons in sight, and its preview or list takes a
   part of the window; in setup, the Deploy and Run the test buttons stand above the files and

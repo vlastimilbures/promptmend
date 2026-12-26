@@ -197,6 +197,7 @@ def test_anthropic_mapping(fake_http: FakeHttp, monkeypatch: pytest.MonkeyPatch)
                 "cache_read_input_tokens": 800,
                 "cache_creation_input_tokens": 50,
                 "output_tokens": 77,
+                "output_tokens_details": {"thinking_tokens": 40},
             },
         }
     )
@@ -210,7 +211,7 @@ def test_anthropic_mapping(fake_http: FakeHttp, monkeypatch: pytest.MonkeyPatch)
         77,
     )
     assert (record.generation_id, record.returned_model) == ("msg_01", "claude-x")
-    assert (record.charged_amount, record.cost_state, record.reasoning) == (None, "unknown", None)
+    assert (record.charged_amount, record.cost_state, record.reasoning) == (None, "unknown", 40)
 
 
 # OpenAI (#274) goes through openai_usage: its tokens, cached and reasoning ones included, and
@@ -332,6 +333,8 @@ def test_parsers_drop_malformed_values() -> None:
     for cost in (float("inf"), float("nan")):
         assert openrouter_usage({"usage": {"cost": cost}}, base).charged_amount is None
     assert anthropic_usage({"usage": {"input_tokens": -3}}, base).input_uncached is None
+    bad_details = {"usage": {"output_tokens": 5, "output_tokens_details": "x"}}
+    assert anthropic_usage(bad_details, base) == dataclasses.replace(base, output=5)
     assert ollama_usage({"eval_count": 1.5, "total_duration": "x"}, base) == base
 
 

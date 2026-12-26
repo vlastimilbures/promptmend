@@ -149,8 +149,9 @@ def save_settings(snapshot: SavedSettings, changes: Mapping[str, str | None]) ->
     A renamed setting (config.ALIASES) is saved under its new name: a change may name the
     old one, and every write moves a value the file holds under an old name to the new name
     (dropped when the new name is there too, which wins as it does when read), so a change
-    or a removal of either name leaves no old one applying. An old name whose value is no
-    setting text (a section) is left where it is, reported as before.
+    or a removal of either name leaves no old one, whatever its value. An old name of a setting
+    that is not in ``changes`` is left where it is when its value is no setting text (a
+    section, an array).
     """
     changes = {config.ALIASES.get(name, name): raw for name, raw in changes.items()}
     if snapshot.read_only:
@@ -187,7 +188,7 @@ def save_settings(snapshot: SavedSettings, changes: Mapping[str, str | None]) ->
     table = {VERSION_KEY: CONFIG_VERSION}
     table |= {k: v for k, v in snapshot.table.items() if k != VERSION_KEY}
     for old, new in config.ALIASES.items():
-        if old in table and config.saved_text(new, table[old]) is not None:
+        if old in table and (new in updates or config.saved_text(new, table[old]) is not None):
             value = table.pop(old)
             table.setdefault(new, value)
     for name, value in updates.items():

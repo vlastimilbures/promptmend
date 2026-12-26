@@ -79,7 +79,7 @@ Each is safe to leave:
 
 | File | Folder | What it is, and when it goes |
 |------|--------|------------------------------|
-| `history.spool.<id>.tmp` | data | A history write killed before it put the file in place. `stats`, `history last`, `history export` and `doctor` delete one older than a minute, `promptmend history reset` every one. The `history.lost.<pid>.tmp` and `history.spool.<pid>.tmp` of 0.27.0 and earlier go the same way. |
+| `history.spool.<id>.tmp` | data | A history write killed before it put the file in place. `stats`, `history last`, `history export`, `history prune` and `doctor` delete one older than a minute, `promptmend history reset` every one. The `history.lost.<pid>.tmp` and `history.spool.<pid>.tmp` of 0.27.0 and earlier go the same way. |
 | `history.spool` | data | The waiting records of 0.27.0 and earlier, all in one file. The next recorded run stores them and deletes it. |
 | `history.lost` | data | The lost writes 0.27.0 and earlier counted. doctor still adds them to its count; `promptmend history reset` deletes the file. |
 | `history.lost.lock`, `history.lost.lock.<32 hex digits>.stale` | data | Locks 0.27.0 or earlier left when it was killed. Nothing uses them now; `promptmend history reset` deletes them. |
@@ -228,10 +228,11 @@ root there, so such a network usually needs no setting.
 To trust a specific CA bundle instead, set `SSL_CERT_FILE` (a PEM file) or `SSL_CERT_DIR` (a
 folder of certificates) as an environment variable where Espanso sees it, as for
 [Proxies](#proxies); a settings file cannot set them. Either one replaces the trust store for
-every https call. If the trust store cannot be used on a system, calls are checked against the
-CA bundle that ships with httpx (certifi), as earlier releases always did. `promptmend doctor`
-shows which one applies (`tls`), and warns when either variable names a file or folder that
-is not there.
+every https call; an `SSL_CERT_FILE` that is missing or not a CA bundle stops those calls with a
+marker that names the variable. A plain `http://` call, as to a local server, ignores both. If
+the trust store cannot be used on a system, calls are checked against the CA bundle that ships
+with httpx (certifi), as earlier releases always did. `promptmend doctor` shows which one
+applies (`tls`), and warns when either variable names a file or folder that is not there.
 
 An `https://` proxy URL is the exception: the proxy's own certificate is checked by httpcore
 (httpx's connection layer) with `ssl.create_default_context()` plus certifi's bundle, so
@@ -412,7 +413,8 @@ What to do:
 
 - **In `config.toml`:** nothing. The next save of the file (by `promptmend config set`, setup
   or the interface) rewrites an old name to the new one. `promptmend config set` with an old
-  name saves the new one, and `promptmend config unset` with either name removes both.
+  name saves the new one, and `promptmend config unset` with either name removes both. An old
+  name whose value is of the wrong type (a list, a section) goes when that setting is saved.
 - **In a `.env` or a shell profile:** rename it yourself before 0.30.0.
 
 How an old name is read until then:
