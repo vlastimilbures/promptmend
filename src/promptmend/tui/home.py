@@ -13,9 +13,9 @@ the tab the row points to."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from .. import deploy, doctor, installed_version, update_check
+from .. import assets, deploy, doctor, installed_version, settings_checks, setup_guide, update_check
 from ..commands import common
 from ..config import Settings, model_setting
 from ..factory import missing_key, routes
@@ -49,7 +49,7 @@ TAB_LABELS = {
     "diagnostics": "6 Checks",
     "try": "7 Try",
 }
-READY = "Ready: type -i- in any text field."
+READY = "Ready: type {trigger} in any text field."
 # PROMPT_OUTPUT value -> what Home says it does.
 OUTPUTS = {"paste": "paste into the app", "clipboard": "copy to the clipboard"}
 # The Output row's pointer to the tab that switches it.
@@ -63,7 +63,8 @@ class HomeRow:
     the right (key set); ``jump`` the tab id that shows more; ``problem`` the headline's
     sentence when not ok; ``key`` the key this row's trigger is missing; ``redeploy``
     whether a deploy fixes this row (match files not deployed, out of date or edited,
-    or a stale deployed -ip-, its key missing or not)."""
+    or a stale deployed -ip-, its key missing or not); ``trigger`` the trigger a Rewrites
+    or Pro row is about."""
 
     status: str
     label: str
@@ -73,6 +74,7 @@ class HomeRow:
     problem: str = ""
     key: str = ""
     redeploy: bool = False
+    trigger: str = ""
 
 
 def _status(check_status: str) -> str:
@@ -143,14 +145,23 @@ def trigger_profile(cfg: Settings, tier: str, provider: str, named: str | None) 
 
 
 def trigger_row(state: State, label: str, name: str) -> HomeRow:
+    """The row of the trigger ``name`` (_trigger_row()), which it names."""
+    return replace(_trigger_row(state, label, name), trigger=name)
+
+
+def _deployed(state: State) -> list[assets.Trigger]:
+    """The active deployed triggers whose command line was read; a commented-out copy, or one
+    this release cannot read, falls back to the shipped one."""
+    return [t for t in state.deployed or [] if t.active and t.command is not None]
+
+
+def _trigger_row(state: State, label: str, name: str) -> HomeRow:
     """The provider and model a trigger runs (its command line names them; PROMPT_PROVIDER,
     or PROMPT_PRO_PROVIDER on the pro tier, only when it does not), and whether its key is
     there. The deployed match file's command line wins over the shipped one, since that is
     what Espanso runs: an older -ip- still names OpenRouter (doctor.stale_pro_pins()). The
     Settings tab's two lines under Triggers show the same ``text`` and ``detail`` (#389)."""
-    # Only an active deployed trigger whose command line was read; a commented-out copy or
-    # one this release cannot read falls back to the shipped one.
-    deployed = [t for t in state.deployed or [] if t.active and t.command is not None]
+    deployed = _deployed(state)
     trigger = next((t for t in [*deployed, *state.triggers] if t.trigger == name), None)
     cfg = state.settings
     tier = (trigger.tier if trigger else None) or "standard"
@@ -165,12 +176,9 @@ def trigger_row(state: State, label: str, name: str) -> HomeRow:
     # An older deployed -ip-: the Triggers tab redeploys it, whatever else is wrong.
     redeploy = doctor.stale_pro_message(stale, cfg.pro_provider) if stale else ""
     jump = "triggers" if stale else "settings"
-    if route.refused:
-        # A redeploy does not lift the refusal: Settings (PROMPT_LOCAL_ONLY) does.
-        problem = f"PROMPT_LOCAL_ONLY is on, so {name} ({provider}) is refused"
-        return HomeRow(
-            FAIL, label, text, "refused", "settings", "; ".join(filter(None, (problem, redeploy)))
-        )
+    if route.refused:  # as PROMPT_LOCAL_ONLY asks: no problem, unless its file is an older one
+        status = WARN if stale else OK
+        return HomeRow(status, label, text, "refused", jump, redeploy, redeploy=bool(stale))
     if route.key and not entries[route.key].value:
         hidden = route.key in cfg.hidden_keys  # saving the key again would not help
         problem = (
@@ -194,6 +202,41 @@ def trigger_row(state: State, label: str, name: str) -> HomeRow:
     if stale:
         return HomeRow(WARN, label, text, "redeploy", "triggers", redeploy, redeploy=True)
     return HomeRow(OK, label, text, detail, "settings")
+
+
+def rewrites_row(state: State) -> HomeRow:
+    """What rewrites a draft: -i-, or with PROMPT_LOCAL_ONLY, which refuses it, the trigger
+    that stays local (setup_guide.local_trigger()), named in the label. That one warns while
+    its server does not answer or lacks the model; with none, nothing can rewrite."""
+    label, name = "Rewrites", "-i-"
+    cfg = state.settings
+    if not cfg.local_only:
+        return trigger_row(state, label, name)
+    # What Espanso runs wins over the shipped trigger of that name.
+    by_name = {t.trigger: t for t in [*state.triggers, *reversed(_deployed(state))]}
+    servers = state.report.check("local_servers")
+    found = setup_guide.local_trigger(list(by_name.values()), cfg, servers)
+    if found is None:
+        problem = setup_guide.no_local_trigger(cfg)
+        return replace(trigger_row(state, label, name), status=FAIL, problem=problem)
+    if found[0] != name:
+        label, name = f"{label} ({found[0]})", found[0]
+    row = trigger_row(state, label, name)
+    if servers is not None and setup_guide.server_problem(found[1], servers):
+        return replace(row, status=WARN, jump="diagnostics", problem=servers.message)
+    return row
+
+
+def pro_row(state: State) -> HomeRow:
+    return trigger_row(state, "Pro (-ip-)", "-ip-")
+
+
+def _gate_rows(state: State) -> list[HomeRow]:
+    """One row while PROMPT_GATE_OVERRIDE is on; none otherwise, the normal case."""
+    problem = settings_checks.gate_override_problem(state.settings)
+    if problem is None:
+        return []
+    return [HomeRow(WARN, "Gate", "off: a flagged draft is sent", "", "settings", problem)]
 
 
 def _espanso_words(check: doctor.Check | None) -> str:
@@ -278,14 +321,15 @@ def _checks_row(state: State) -> HomeRow:
 
 
 def home_rows(state: State) -> list[HomeRow]:
-    """Home's rows, in the order a person reads them: the version, what rewrites, the
-    deployed triggers, the history, where the rewrite goes (PROMPT_OUTPUT) and every
-    check."""
+    """Home's rows, in the order a person reads them: the version, what rewrites, the gate
+    while it is overridden, the deployed triggers, the history, where the rewrite goes
+    (PROMPT_OUTPUT) and every check."""
     output = state.settings.output
     return [
         _version_row(state),
-        trigger_row(state, "Rewrites", "-i-"),
-        trigger_row(state, "Pro (-ip-)", "-ip-"),
+        rewrites_row(state),
+        pro_row(state),
+        *_gate_rows(state),
         _triggers_row(state),
         _history_row(state),
         # Always names where to change it, though it is never a problem.
@@ -304,14 +348,15 @@ def headline_row(rows: list[HomeRow]) -> HomeRow | None:
 
 
 def headline(rows: list[HomeRow]) -> tuple[str, str | None]:
-    """The worst row's problem as one sentence, with the tab that fixes it; ``READY`` when
-    every row is ok, CHECKING_HEADLINE while one is still checking. The first of
-    equally bad rows wins, so the reading order decides."""
+    """The worst row's problem as one sentence, with the tab that fixes it; ``READY``, with
+    the trigger that rewrites, when every row is ok, CHECKING_HEADLINE while one is still
+    checking. The first of equally bad rows wins, so the reading order decides."""
     row = headline_row(rows)
     if row is None:
         waiting = {r.label for r in rows if r.status == WAIT}
         if not waiting:
-            return READY, None
+            trigger = next((r.trigger for r in rows if r.trigger), "-i-")
+            return READY.format(trigger=trigger), None
         if "History" in waiting:
             return CHECKING_HEADLINE, None
         return CHECKING_HEADLINE_NO_HISTORY, None

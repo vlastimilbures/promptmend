@@ -55,7 +55,17 @@ class Field:
 class _Dialog[T](ModalScreen[T]):
     AUTO_FOCUS = ""  # each dialog names its focus; the default one scrolls the title away
 
-    BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "cancel", "Cancel")]
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("escape", "cancel", "Cancel"),
+        # The preview scrolls while a button has the focus; a field, a list or the preview
+        # itself takes these keys first.
+        Binding("up", "preview('scroll_up')", show=False),
+        Binding("down", "preview('scroll_down')", show=False),
+        Binding("pageup", "preview('page_up')", show=False),
+        Binding("pagedown", "preview('page_down')", show=False),
+        Binding("home", "preview('scroll_home')", show=False),
+        Binding("end", "preview('scroll_end')", show=False),
+    ]
 
     def __init__(self, title: str, preview: str, cancel_value: T) -> None:
         super().__init__()
@@ -68,6 +78,10 @@ class _Dialog[T](ModalScreen[T]):
         if self.preview:
             with VerticalScroll(classes="preview"):
                 yield Static(self.preview, markup=False)
+
+    async def action_preview(self, move: str) -> None:
+        for preview in self.query(".preview"):
+            await preview.run_action(move)
 
     @on(Button.Pressed, "#cancel")
     def action_cancel(self) -> None:

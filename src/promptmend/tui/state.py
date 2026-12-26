@@ -36,6 +36,8 @@ from .. import (
 from ..commands.usage import store
 from ..config import ConfigLayers, Settings, secret_names
 from ..prompt_builder import UserProfile, user_profiles
+from ..redaction import looks_like_a_key
+from . import teach
 
 CHECKING = update_check.UpdateStatus(update_check.CHECKING)
 # A State's stage: QUICK holds the settings, profiles and triggers only; FULL all of it.
@@ -45,6 +47,36 @@ QUICK, FULL = "quick", "full"
 SETTLE_TIMEOUT = update_check.TIMEOUT + 2.0
 # How many runs the History tab's "Last runs" table shows.
 LAST_RUNS = 5
+
+
+@dataclass(frozen=True)
+class Target:
+    """The Espanso folder and launcher `setup --espanso-dir --launcher` gave, for everything
+    this run of the interface checks, deploys and detaches; None: Espanso's own folder, this
+    install's launcher."""
+
+    espanso_dir: str | None = None
+    launcher: str | None = None
+
+    def folder(self, runner: deploy.Runner | None = None) -> Path:
+        given = self.given_folder()
+        return deploy.resolved(deploy.espanso_dir(runner) if given is None else given)
+
+    def given_folder(self) -> Path | None:
+        return None if self.espanso_dir is None else Path(self.espanso_dir).expanduser()
+
+    def command(self, action: str, *argv: str) -> str:
+        """`promptmend espanso ACTION` with the options that make it act on this target."""
+        options = [("--espanso-dir", self.espanso_dir)]
+        if action == "deploy":  # detach takes no --launcher
+            options.append(("--launcher", self.launcher))
+        for option, value in options:
+            if value is not None:
+                argv += (option, teach.WITHHELD if looks_like_a_key(value) else value)
+        return teach.equivalent("espanso", action, *argv)
+
+
+DEFAULT_TARGET = Target()
 
 
 @dataclass(frozen=True)
@@ -154,22 +186,22 @@ def _beside[T](work: Callable[[], T], name: str) -> Future[T]:
     return future
 
 
-def _plan(found: doctor.Lookups, runner: deploy.Runner | None) -> deploy.Plan:
-    """The deploy plan for ``found``'s launcher and manifest and `espanso path config`;
-    DeployError (or OSError, ValueError) when it cannot be made."""
-    if found.launcher is None:
+def _plan(found: doctor.Lookups, runner: deploy.Runner | None, target: Target) -> deploy.Plan:
+    """The deploy plan for ``target``, ``found``'s launcher when it names none, and ``found``'s
+    manifest; DeployError (or OSError, ValueError) when it cannot be made."""
+    launcher = target.launcher or (found.launcher.path if found.launcher else None)
+    if launcher is None:
         raise deploy.DeployError(found.launcher_error or "no launcher found")
-    target = deploy.resolved(deploy.espanso_dir(runner))
-    text = deploy.launcher_text(found.launcher.path)
+    folder = target.folder(runner)
+    text = deploy.launcher_text(launcher)
     if found.manifest is None:
         raise deploy.DeployError(found.manifest_error or "the deploy manifest cannot be read")
-    return deploy.plan(target, text, found.manifest)
+    return deploy.plan(folder, text, found.manifest)
 
 
-def current_plan(runner: deploy.Runner | None = None) -> deploy.Plan:
-    """The deploy plan as `espanso status` and `espanso deploy` make it, with no --launcher
-    or --espanso-dir: this install's launcher and `espanso path config`."""
-    return _plan(doctor.lookups(runner), runner)
+def current_plan(target: Target = DEFAULT_TARGET) -> deploy.Plan:
+    """The deploy plan as `espanso status` and `espanso deploy` make it for ``target``."""
+    return _plan(doctor.lookups(), None, target)
 
 
 def _once(runner: deploy.Runner) -> deploy.Runner:
@@ -209,12 +241,15 @@ def quick(group_by: str = "trigger") -> State:
     )
 
 
-def gather(group_by: str = "trigger", first: State | None = None) -> State:
+def gather(
+    group_by: str = "trigger", first: State | None = None, target: Target = DEFAULT_TARGET
+) -> State:
     """Everything the screens show. Read-only: doctor without the clipboard, the deploy plan,
     the profiles, the usage stats and last runs, and the update check (cached for a day, so a
     reload asks PyPI no more often; never waited for, see the module), each failure kept to
     show instead of raised. ``first`` is this reload's quick State: its settings, profiles and
-    triggers are reused, so a reload reads them once; without it they are read here."""
+    triggers are reused, so a reload reads them once; without it they are read here.
+    ``target`` is what doctor and the plan look at."""
     pending = _beside(update_check.check_configured, "promptmend-reload-update-check")
     if first is None or first.full or first.group_by != group_by:
         first = quick(group_by)
@@ -226,10 +261,12 @@ def gather(group_by: str = "trigger", first: State | None = None) -> State:
     with espanso_windows.one_look():
         found = doctor.lookups(run)
         try:
-            plan = _plan(found, run)
+            plan = _plan(found, run, target)
         except (deploy.DeployError, OSError, ValueError) as exc:
             plan_error = str(exc)
         report = doctor.run(
+            espanso_dir=target.given_folder(),
+            launcher=target.launcher,
             clipboard=False,
             update=CHECKING,
             runner=run,

@@ -43,11 +43,15 @@ def show_routes(pane: Pane, state: State) -> None:
     whether its key is set."""
     entries = state.layers.entries
     cfg = state.settings
-    policy = (
-        "on: only providers that keep the draft on this machine run"
-        if cfg.local_only
-        else "off: cloud providers run, behind the data-protection gate"
-    )
+    if cfg.local_only:
+        policy = "on: only providers that keep the draft on this machine run"
+    elif cfg.gate_override:
+        policy = (
+            "off: cloud providers run, and PROMPT_GATE_OVERRIDE=true turns the "
+            "data-protection gate off"
+        )
+    else:
+        policy = "off: cloud providers run, behind the data-protection gate"
     pane.query_one("#policy", Static).update(
         f"PROMPT_LOCAL_ONLY is {policy}.\nPROMPT_PROVIDER: {cfg.provider} (the default "
         "of a bare `improve`; the triggers name their own provider)."

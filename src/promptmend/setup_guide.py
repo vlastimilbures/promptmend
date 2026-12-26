@@ -311,6 +311,29 @@ def _why_not_local(settings: Settings) -> str:
     return "; ".join(reasons)
 
 
+def no_local_trigger(settings: Settings) -> str:
+    """That no trigger stays on this computer, and why (Home's headline)."""
+    why = _why_not_local(settings)
+    return NO_LOCAL_TRIGGER + (f" ({why})" if why else "")
+
+
+def server_problem(provider: str, servers: Check | None) -> bool:
+    """Whether doctor's `local_servers` check found that ``provider``'s server does not answer
+    or does not have the model; False when it was not asked or is not known yet."""
+    info = servers.data.get("servers", {}).get(provider, {}) if servers else {}
+    return info.get("answers") is False or bool(info.get("missing_model"))
+
+
+def local_trigger(
+    triggers: Sequence[assets.Trigger], settings: Settings, servers: Check | None = None
+) -> tuple[str, str] | None:
+    """The trigger that rewrites on this computer, with its provider: the first that stays
+    here and has no server_problem(), else the first that stays here; None when none does."""
+    kept = [(t, p) for t, p in _split(triggers, settings)[1] if p in PROVIDERS]
+    working = (path for path in kept if not server_problem(path[1], servers))
+    return next(working, kept[0] if kept else None)
+
+
 def local_note(
     triggers: Sequence[assets.Trigger],
     settings: Settings,
@@ -472,21 +495,38 @@ def model_row(
     return DoneRow(status, "Local model", servers.message, "use")
 
 
-def next_step(use: str, triggers: Sequence[assets.Trigger], settings: Settings) -> str:
-    """How to try it: the first trigger the answer leaves usable (the local test run's for
-    local, the cloud one's, -i-, for cloud and both), and what happens by PROMPT_OUTPUT."""
-    run = smoke_runs(LOCAL if use == LOCAL else CLOUD, triggers, settings)[0]
-    if run.provider is None:
-        return f"Nothing to try yet: {NO_LOCAL_TRIGGER}. See the Cloud or local step."
-    trigger = run.trigger or "-i-"
+def next_step(
+    use: str,
+    triggers: Sequence[assets.Trigger],
+    settings: Settings,
+    rows: Sequence[DoneRow] = (),
+    servers: Check | None = None,
+) -> str:
+    """How to try it: the first trigger the answer leaves usable (local_trigger() for local,
+    the cloud one's, -i-, for cloud and both), and what happens by PROMPT_OUTPUT. The failed
+    ``rows`` (done_rows()) that keep that trigger from working come first."""
+    needs = {"Match files"}
+    if use == LOCAL:
+        found = local_trigger(triggers, settings, servers)
+        if found is None:
+            return f"Nothing to try yet: {NO_LOCAL_TRIGGER}. See the Cloud or local step."
+        trigger, provider = found
+        if server_problem(provider, servers):
+            needs.add("Local model")
+    else:
+        run = smoke_runs(CLOUD, triggers, settings)[0]
+        trigger, provider = run.trigger or "-i-", run.provider or "openrouter"
+        needs |= {"Triggers", PROVIDERS[provider].key or ""}
+    first = [row.label for row in rows if row.status == FAILED and row.label in needs]
+    lead = f"First fix {_and(first)} (✗ above). Then try it" if first else "Try it"
     if settings.output == "clipboard":
         return (
-            f"Try it: copy a rough draft, click into any text field, type {trigger} and wait "
+            f"{lead}: copy a rough draft, click into any text field, type {trigger} and wait "
             "without typing. The rewrite then waits on the clipboard: paste it where you "
             "want it."
         )
     return (
-        f"Try it: copy a rough draft, click into any text field, type {trigger} and wait "
+        f"{lead}: copy a rough draft, click into any text field, type {trigger} and wait "
         "without typing or switching windows. The rewrite replaces the trigger."
     )
 
@@ -722,6 +762,7 @@ def done_rows(
     espanso: Check | None = None,
     model: DoneRow | None = None,
     config: Check | None = None,
+    deploy_command: str = "promptmend espanso deploy",
 ) -> list[DoneRow]:
     """What is set and what is left; ``use`` is the Cloud or local step's answer and
     ``legacy`` the .env PROMPTMEND_ENV names, where a missing setting or key then goes. A step
@@ -734,7 +775,8 @@ def done_rows(
     step (DoneRow), so the rail's marks come from these rows (rail()). ``reading``: the match
     folder is still being read (no ``plan`` yet, and no error), so Match files is UNKNOWN.
     ``espanso`` and ``config`` are doctor's checks of those names (espanso_row(),
-    settings_row()) and ``model`` the row model_row() gives."""
+    settings_row()) and ``model`` the row model_row() gives. ``deploy_command`` deploys the match
+    files to the folder ``plan`` is for."""
     shown = saved or settings
     over = overrides or {}
     name = profile_setting(use)
@@ -763,7 +805,7 @@ def done_rows(
                 f"add {key.name}= to {legacy}" if legacy else f"`promptmend secrets set {key.name}`"
             )
             rows.append(DoneRow(FAILED, key.name, f"not set: {fix}", "keys"))
-    rows.append(_match_row(plan, skipped, reading))
+    rows.append(_match_row(plan, skipped, reading, deploy_command))
     if "espanso" not in skipped:
         rows.append(espanso_row(espanso))
     if "test" in skipped:
@@ -777,7 +819,9 @@ def done_rows(
     return rows
 
 
-def _match_row(plan: deploy.Plan | None, skipped: Sequence[str], reading: bool) -> DoneRow:
+def _match_row(
+    plan: deploy.Plan | None, skipped: Sequence[str], reading: bool, command: str
+) -> DoneRow:
     """The Match files row: skipped by --no-deploy, unknown before the first read of the
     match folder lands (a later re-read keeps the last result on screen; with no State at
     all the rail shows every passed step unknown, rail()), failed while Espanso's folder
@@ -791,7 +835,7 @@ def _match_row(plan: deploy.Plan | None, skipped: Sequence[str], reading: bool) 
     if plan is None:
         return DoneRow(FAILED, label, "Espanso's folder was not found", "espanso")
     if _writes(plan):
-        return DoneRow(FAILED, label, "not deployed: `promptmend espanso deploy`", "espanso")
+        return DoneRow(FAILED, label, f"not deployed: `{command}`", "espanso")
     text = f"deployed to {plan.espanso_dir / 'match'}"
     if plan.conflicts:
         text += f"; {len(plan.conflicts)} file(s) you changed were kept"

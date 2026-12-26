@@ -22,6 +22,7 @@ import importlib
 import sys
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future
+from functools import partial
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from textual import on, work
@@ -39,7 +40,7 @@ from .base import Pane
 from .home import TAB_LABELS, status_pill
 from .home_pane import HomePane
 from .intro import AboutScreen
-from .state import State, _beside, gather, needs_setup, quick
+from .state import State, Target, _beside, gather, needs_setup, quick
 
 if TYPE_CHECKING:
     from .setup_wizard import SetupOptions, SetupScreen
@@ -319,7 +320,7 @@ class ManageApp(App[int]):
     def __init__(
         self,
         *,
-        loader: Callable[[str, State | None], State] = gather,
+        loader: Callable[[str, State | None], State] | None = None,
         quick_loader: Callable[[str], State] | None = quick,
         setup: SetupOptions | None = None,
         first_run: bool = False,
@@ -327,9 +328,11 @@ class ManageApp(App[int]):
         super().__init__()
         # Read here, not at import, so the snapshot tests can pin it and a release changes none.
         self.title = f"{self.TITLE} {installed_version()}"
+        # What `setup` was given (--espanso-dir, --launcher) holds for the whole run.
+        self.target = Target(setup.espanso_dir, setup.launcher) if setup else Target()
         # The full read: given the group-by and this reload's quick State (or None), whose
-        # settings, profiles and triggers it reuses (gather's ``first``).
-        self.loader = loader
+        # settings, profiles and triggers it reuses (gather's ``first``); None: gather().
+        self.loader = loader or partial(gather, target=self.target)
         # The first stage; None: one stage, the loader's State only.
         self.quick_loader = quick_loader
         self.group_by = "trigger"
@@ -530,4 +533,12 @@ class ManageApp(App[int]):
         uses up the first run's offer."""
         self.first_run = False
         if self._open_wizard() is None:
-            self.push_screen(_setup_screen_class()())
+            from .setup_wizard import SetupOptions
+
+            given = self.setup_options
+            options = SetupOptions(
+                self.target.espanso_dir,
+                self.target.launcher,
+                no_restart=given is not None and given.no_restart,
+            )
+            self.push_screen(_setup_screen_class()(options))

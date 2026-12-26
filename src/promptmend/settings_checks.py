@@ -124,6 +124,19 @@ def persona_problem(settings: config.Settings) -> str | None:
     )
 
 
+# --- the gate -------------------------------------------------------------------------------
+
+
+def gate_override_problem(settings: config.Settings) -> str | None:
+    """Doctor's and Home's warning while PROMPT_GATE_OVERRIDE turns the gate off, else None."""
+    if not settings.gate_override:
+        return None
+    return (
+        "PROMPT_GATE_OVERRIDE is on, so the data-protection gate stops nothing: a draft it "
+        "flags is sent. Set it to false to turn the gate back on"
+    )
+
+
 # --- the gate packs ------------------------------------------------------------------------
 
 

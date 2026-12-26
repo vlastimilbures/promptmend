@@ -21,6 +21,7 @@ import pytest
 from conftest import FakeRunner, _plain, odd_rows, resolved_settings
 from rich.cells import cell_len
 from textual import events
+from textual.containers import VerticalScroll
 from textual.pilot import Pilot
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, OptionList, Select, Static
@@ -2085,6 +2086,39 @@ def test_settings_space_toggles_history(saved: Path, espanso: FakeRunner) -> Non
     assert "PROMPT_HISTORY = true" in (saved / "config.toml").read_text("utf-8")
 
 
+@pytest.mark.parametrize("key", ["space", "enter"])
+def test_settings_turning_the_gate_off_asks_first(
+    saved: Path, espanso: FakeRunner, key: str
+) -> None:
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await open_tab(app, pilot, "settings")
+        await on_row(app, pilot, "PROMPT_GATE_OVERRIDE", key)
+        assert isinstance(app.screen, ConfirmModal)
+        assert app.focused is app.screen.query_one("#cancel")
+        await pilot.press("enter")
+        await settle(pilot)
+        assert not _state(app).settings.gate_override
+        assert app.session == []
+        await pilot.press(key)
+        await settle(pilot)
+        await press(app, pilot, "#confirm")
+        assert _state(app).settings.gate_override
+        assert app.session[-1].command == "promptmend config set PROMPT_GATE_OVERRIDE true"
+        await open_tab(app, pilot, "diagnostics")
+        policy = str(app.main.query_one("#policy", Static).render())
+        assert "PROMPT_GATE_OVERRIDE" in policy
+        assert "behind the data-protection gate" not in policy
+        # Back on needs no question.
+        await pilot.press("2")
+        await settle(pilot)
+        await pilot.press(key)
+        await settle(pilot)
+        assert not isinstance(app.screen, ConfirmModal)
+        assert not _state(app).settings.gate_override
+
+    drive(scenario)
+
+
 def test_settings_enter_picks_the_output_and_u_resets_it(saved: Path, espanso: FakeRunner) -> None:
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
         await on_row(app, pilot, "PROMPT_OUTPUT", "enter")
@@ -2787,7 +2821,8 @@ def summary_words(app: ManageApp, trigger: str) -> str:
 def test_settings_summary_lines_say_what_home_says(
     espanso: FakeRunner, monkeypatch: pytest.MonkeyPatch, environ: dict[str, str]
 ) -> None:
-    """#389: the two lines under Triggers are Home's Rewrites and Pro rows, word for word;
+    """#389: the two lines under Triggers are Home's Rewrites and Pro rows, word for word (with
+    PROMPT_LOCAL_ONLY, the local trigger Home goes by);
     a key not set or a refused provider is said in words, never the key."""
     for name, value in environ.items():
         monkeypatch.setenv(name, value)
@@ -2796,14 +2831,14 @@ def test_settings_summary_lines_say_what_home_says(
         await open_tab(app, pilot, "settings")
         await pilot.press("2")
         await settle(pilot)
-        # Home's own rows, found by their labels: a wrong label in SUMMARY fails here.
-        rows = {r.label: r for r in home.home_rows(_state(app))}
-        for trigger, label in (("-i-", "Rewrites"), ("-ip-", "Pro (-ip-)")):
-            row = rows[label]
+        rows = {r.trigger: r for r in home.home_rows(_state(app)) if r.trigger}
+        rewrites = "-i-" if "PROMPT_LOCAL_ONLY" not in environ else "-il-"
+        assert list(rows) == [rewrites, "-ip-"]
+        for trigger, row in rows.items():
             assert summary_words(app, trigger) == " ".join(
                 f"{trigger} {row.text} {row.detail}".split()
             )
-        words = summary_words(app, "-i-") + summary_words(app, "-ip-")
+        words = summary_words(app, rewrites) + summary_words(app, "-ip-")
         if "OPENROUTER_API_KEY" not in environ:
             assert words.count("key not set") == 2
         if environ.get("PROMPT_PRO_PROVIDER") == "anthropic":
@@ -2814,7 +2849,8 @@ def test_settings_summary_lines_say_what_home_says(
             assert summary_words(app, "-ip-").startswith("-ip- openai · ")
             assert summary_words(app, "-ip-").endswith("key not set")
         if environ.get("PROMPT_LOCAL_ONLY"):
-            assert words.count("refused") == 2
+            assert "stays local" in words
+            assert words.count("refused") == 1
         assert KEY not in words
         screen = app.export_screenshot()
         assert "OPENROUTER_PRO_MODEL" in screen  # the Settings tab's, not Home's
@@ -3438,6 +3474,35 @@ def test_the_deploy_dialogs_show_their_buttons_at_80x24(espanso: FakeRunner) -> 
     drive(scenario, size=(80, 24))
 
 
+def test_the_arrows_scroll_a_diff_whatever_has_the_focus(espanso: FakeRunner) -> None:
+    """The preview scrolls with the keys while the dialog's button keeps the focus."""
+    target = espanso.root / "match" / _plan().steps[0].name
+    target.write_text("".join(f"# mine {n}\n" for n in range(80)), encoding="utf-8")
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await pilot.press("4")
+        for button, focused in (("#show-diff", "#close"), ("#deploy", "#cancel")):
+            await press(app, pilot, button)
+            preview = app.screen.query_one(".preview", VerticalScroll)
+            await pilot.press("down")
+            await settle(pilot)
+            assert preview.scroll_y == 1
+            await pilot.press("pagedown")
+            await settle(pilot)
+            assert preview.scroll_y > 1
+            await pilot.press("end")
+            await settle(pilot)
+            assert preview.scroll_y == preview.max_scroll_y
+            await pilot.press("home")
+            await settle(pilot)
+            assert preview.scroll_y == 0
+            assert app.focused is app.screen.query_one(focused)
+            await pilot.press("escape")
+            await settle(pilot)
+
+    drive(scenario, size=(80, 24))
+
+
 def test_a_long_pick_list_leaves_its_buttons_on_screen() -> None:
     """With many added profiles the list scrolls inside itself to the current one."""
     folder = prompt_builder.user_profiles_dir()
@@ -3469,6 +3534,24 @@ def test_triggers_deploy_side_by_side(espanso: FakeRunner) -> None:
     drive(scenario)
     assert target.read_text("utf-8") == "matches: []  # mine\n"
     assert (target.parent / f"prompts-core.yml{deploy.SIDE_SUFFIX}").is_file()
+
+
+def test_the_detach_dialog_says_what_each_mode_removes(espanso: FakeRunner) -> None:
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await pilot.press("4")
+        await press(app, pilot, "#deploy")
+        await press(app, pilot, "#submit")
+        await press(app, pilot, "#detach")
+        default, _, every = _dialog(app).preview.partition("remove-all also removes:")
+        assert "prompts-llm.yml" in default
+        assert "prompts-template.yml" in default
+        assert "prompts-core.yml" not in default
+        assert "prompts-core.yml" in every
+        assert "prompts-llm.yml" not in every
+        await press(app, pilot, "#submit")
+
+    drive(scenario)
+    assert [p.name for p in (espanso.root / "match").iterdir()] == ["prompts-core.yml"]
 
 
 def test_triggers_detach_after_confirming(espanso: FakeRunner) -> None:

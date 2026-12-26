@@ -2,11 +2,11 @@
 same services as `config set|unset` and `secrets set|remove`. Keys are shown only as set or
 not set, never their value, and the persona only as set.
 
-The list (#389) opens with Triggers: two lines saying what -i- and -ip- run, in Home's words
-(home.trigger_row()), then the settings that decide it. The rarely changed settings sit
-behind the Advanced fold, its last line; Enter or Space there shows or hides them. The fold
-and the two lines are display only: no setting, no command. A filter searches every setting,
-fold or not."""
+The list (#389) opens with Triggers: two lines saying what -i- (with PROMPT_LOCAL_ONLY, the
+local trigger Home names) and -ip- run, in Home's words, then the settings that decide it. The
+rarely changed settings sit behind the Advanced fold, its last line; Enter or Space there
+shows or hides them. The fold and the two lines are display only: no setting, no command. A
+filter searches every setting, fold or not."""
 
 from __future__ import annotations
 
@@ -43,8 +43,6 @@ FOLD_CLOSED = "▸ Advanced: {count} more settings"
 FOLD_OPEN = "▾ Advanced (Enter hides these settings)"
 # Short enough for one line at 70 columns.
 FOLD_HELP = "Base URLs, token caps, efforts, temperatures, endpoint pins and more."
-# The triggers the lines under Triggers summarise, with Home's row label for each.
-SUMMARY = (("-i-", "Rewrites"), ("-ip-", "Pro (-ip-)"))
 WITHHELD_CURRENT = (
     "The current value looks like a key, so it is not shown here. Saving an empty field "
     "keeps it; type a new value to replace it."
@@ -84,7 +82,7 @@ def summary_line(trigger: str, row: home.HomeRow) -> Table:
     reads apart from the headings and from the setting rows."""
     grid = Table.grid(padding=(0, 1), expand=True)
     grid.add_column(width=3, no_wrap=True)
-    grid.add_column(width=4, no_wrap=True)
+    grid.add_column(width=5, no_wrap=True)  # -ilm-
     grid.add_column(ratio=1, no_wrap=True, overflow="ellipsis")
     grid.add_column(width=SUMMARY_WIDTH, no_wrap=True, overflow="ellipsis")
     # A row that is not ok with no detail of its own (a provider no route knows) shows Home's
@@ -312,15 +310,11 @@ class SettingsPane(Pane):
 
     @staticmethod
     def _summary(state: State) -> list[Option]:
-        """The two lines under Triggers, from Home's own rows (home.trigger_row()): never
-        selectable, so the cursor skips them."""
+        """The two lines under Triggers, Home's own rows (home.rewrites_row(),
+        home.pro_row()): never selectable, so the cursor skips them."""
         return [
-            Option(
-                summary_line(trigger, home.trigger_row(state, label, trigger)),
-                id=f"summary:{trigger}",
-                disabled=True,
-            )
-            for trigger, label in SUMMARY
+            Option(summary_line(row.trigger, row), id=f"summary:{row.trigger}", disabled=True)
+            for row in (home.rewrites_row(state), home.pro_row(state))
         ]
 
     def line(self, option_id: str, *, cursor: bool) -> Table | Text:
@@ -394,7 +388,8 @@ class SettingsPane(Pane):
         return self.pending
 
     def toggle(self) -> None:
-        """Space: switch a bool and save it at once; on the fold line, open or close it."""
+        """Space: switch a bool and save it at once (the gate's override asks first); on the
+        fold line, open or close it."""
         if self.cursor == FOLD:
             self.toggle_fold()
             return
@@ -402,7 +397,27 @@ class SettingsPane(Pane):
         if self.waiting():
             return
         if row is not None and row.meta.kind == settings_model.BOOL:
+            if row.name == "PROMPT_GATE_OVERRIDE" and not row.switched_on:
+                self._confirm_gate_off(row.name)
+                return
             self.save(row.name, "false" if row.switched_on else "true")
+
+    def _confirm_gate_off(self, name: str) -> None:
+        """Ask before PROMPT_GATE_OVERRIDE is switched on: the only switch that lets a key or
+        a password in a draft reach a cloud provider."""
+
+        def done(yes: bool | None) -> None:
+            if yes:
+                self.save(name, "true")
+
+        preview = (
+            "Until you switch this off again, every draft is sent, also one with a key, a "
+            "password or personal data in it. To send a single flagged draft, use -iok- "
+            "instead (never one with a key or a password)."
+        )
+        self.app.push_screen(
+            ConfirmModal("Turn the data-protection gate off?", preview, confirm="Turn off"), done
+        )
 
     def edit(self) -> None:
         """Enter: a key's Set key dialog, a switch toggled, a choice picked from its list, or

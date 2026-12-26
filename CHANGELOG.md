@@ -414,6 +414,19 @@ All notable changes to this project are documented here. The format follows
   and a Claude reply that stops because the context window is full gets the cut-off note (#543).
 - An `SSL_CERT_FILE` that is missing or not a CA bundle gives a marker that names the variable,
   and no longer stops calls to a local `http://` server (#543).
+- Interface: with `PROMPT_LOCAL_ONLY=true` Home is no longer "Not ready" for good (#544). It
+  goes by the first trigger that stays on this computer, names it (`Ready: type -il- in any text
+  field.`), and warns when that trigger's Ollama or LM Studio does not answer or lacks the model.
+- `PROMPT_GATE_OVERRIDE=true` no longer goes unmentioned (#544): `doctor` warns (new check
+  `gate_override` in `--json`; `schema_version` stays 1), Home shows a `Gate` row, the Checks tab
+  no longer says that the gate is on, and the Settings tab asks before switching it on.
+- Setup (#544): `--espanso-dir` and `--launcher` now also hold for Home, the Checks tab and the
+  Triggers tab's Deploy and Detach until the interface closes; a double click in a list no longer
+  answers the next step too; Done says what to fix before the trigger it names can work; Deploy
+  pressed before the match folder is read says so; and when one of several keys is refused, setup
+  says which were saved.
+- Interface: the Detach dialog lists what each mode removes, and the arrows, Page Up, Page Down,
+  Home and End scroll a dialog's diff or preview while a button has the focus (#544).
 - The interface can be used in an 80x24 window (#533), the default of macOS Terminal. A dialog
   taller than the window scrolls and keeps its buttons in sight, and its preview or list takes a
   part of the window; in setup, the Deploy and Run the test buttons stand above the files and

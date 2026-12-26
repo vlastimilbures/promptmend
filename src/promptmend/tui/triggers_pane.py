@@ -22,7 +22,6 @@ from .. import deploy, doctor
 from ..commands import common
 from ..config import Entry
 from ..factory import PROVIDER_LABELS
-from . import teach
 from .base import Pane, button_row
 from .home import Resolved, trigger_profile, trigger_provider
 from .modals import Field, FormModal, TextModal
@@ -155,7 +154,10 @@ class TriggersPane(Pane):
         Home's button for a deploy)."""
         if self.claim():
             self.report("Reading the match files…")
-            self.background(lambda: self.app.call_from_thread(self._ask_deploy, current_plan()))
+            target = self.manage.target
+            self.background(
+                lambda: self.app.call_from_thread(self._ask_deploy, current_plan(target))
+            )
 
     def claim(self) -> bool:
         """Start a deploy or detach unless one is already open: a second dialog would apply
@@ -224,7 +226,7 @@ class TriggersPane(Pane):
             self._done,
             "\n".join(lines),
             bool(outcome.kept),
-            teach.equivalent("espanso", "deploy"),
+            self.manage.target.command("deploy"),
         )
 
     def _done(self, message: str, error: bool, command: str | None = None) -> None:
@@ -240,7 +242,7 @@ class TriggersPane(Pane):
                 lambda: self.app.call_from_thread(
                     self._ask_detach,
                     deploy.Manifest.load(),
-                    deploy.espanso_dir().resolve(),
+                    self.manage.target.folder(),
                 )
             )
 
@@ -249,8 +251,21 @@ class TriggersPane(Pane):
             self.busy = False
             self.report("Nothing to do: promptmend has no deployed match files on record.")
             return
-        preview = "Detach removes the files below that you have not edited:\n" + "\n".join(
-            f"  {target}" for target in sorted(manifest.entries)
+        # What deploy.detach() acts on: our files in this folder; keep-static leaves the ones
+        # that call no CLI.
+        match_dir = root / "match"
+        here = [
+            entry
+            for _, entry in sorted(manifest.entries.items())
+            if Path(entry.target).parent.resolve() == match_dir.resolve()
+        ]
+        calls = ", ".join(Path(e.target).name for e in here if e.calls_cli)
+        static = ", ".join(Path(e.target).name for e in here if not e.calls_cli)
+        preview = (
+            f"In {match_dir}:\n"
+            f"keep-static removes: {calls or 'nothing'}\n"
+            f"remove-all also removes: {static or 'nothing'}\n"
+            "A file you edited is always kept."
         )
         fields = [
             Field(
@@ -281,5 +296,5 @@ class TriggersPane(Pane):
         lines = list(outcome.lines)
         if outcome.changed and not deploy.restart_espanso():
             lines.append("Could not restart Espanso; run `espanso restart` yourself.")
-        argv = ("espanso", "detach", *(["--remove-all"] if remove_all else []))
-        self.app.call_from_thread(self._done, "\n".join(lines), False, teach.equivalent(*argv))
+        command = self.manage.target.command("detach", *(["--remove-all"] if remove_all else []))
+        self.app.call_from_thread(self._done, "\n".join(lines), False, command)

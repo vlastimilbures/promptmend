@@ -15,7 +15,7 @@ docstrings say which flow uses what."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
@@ -230,14 +230,11 @@ def needed_keys(
     return [row for row in rows if row.needed]
 
 
-def save_keys(typed: Sequence[tuple[str, str]]) -> str:
-    """The wizard's Save keys: each typed key in turn, with `secrets set`'s warnings; what was
-    saved, naming the keys, never their values. The first failure raises."""
-    saved = []
-    for name, value in typed:
-        settings_service.store_key(name, value)
-        saved.append("; ".join([f"{name} saved", *settings_service.after_save(name)]))
-    return "; ".join(saved)
+def save_key(name: str, value: str) -> str:
+    """One key of the wizard's Save keys: what was saved, naming the key, never its value,
+    with `secrets set`'s warnings."""
+    settings_service.store_key(name, value)
+    return "; ".join([f"{name} saved", *settings_service.after_save(name)])
 
 
 # --- Espanso's match files -----------------------------------------------------------------

@@ -210,6 +210,23 @@ def test_next_step_names_a_trigger_the_answer_leaves_usable() -> None:
     assert setup_guide.next_step("local", triggers, nothing).startswith("Nothing to try yet: ")
 
 
+def test_next_step_goes_by_the_local_server_that_is_there() -> None:
+    local = _settings(local_only=True)
+
+    def step(ollama: bool, lmstudio: bool) -> str:
+        servers = {"ollama": {"answers": ollama}, "lmstudio": {"answers": lmstudio}}
+        check = doctor.Check("local_servers", doctor.INFO, "says so", {"servers": servers})
+        model = setup_guide.model_row("local", assets.triggers(), local, check)
+        assert model is not None
+        return setup_guide.next_step("local", assets.triggers(), local, [model], check)
+
+    assert step(True, True).startswith("Try it: ")
+    assert "type -il- " in step(True, True)
+    assert step(False, True).startswith("Try it: ")
+    assert "type -ilm- " in step(False, True)
+    assert step(False, False).startswith("First fix Local model (✗ above). Then try it: ")
+
+
 def test_persona_hint_only_while_the_chosen_profile_would_use_one() -> None:
     hint = (
         "Optional: your role can open every rewrite: "

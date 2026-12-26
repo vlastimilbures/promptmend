@@ -28,7 +28,10 @@ comes up without loading them.
 
 The interface does what the management commands do, through the same code. Keys are shown
 only as set or not set. Removing a key, deploying, detaching or deleting history
-asks first, in a dialog whose Cancel has the focus. A dialog whose first Enter changes nothing
+asks first, in a dialog whose Cancel has the focus, and so does switching
+`PROMPT_GATE_OVERRIDE` on, which turns the data-protection gate off. A long preview or diff in
+a dialog scrolls with the arrows, Page Up, Page Down, Home and End while a button has the
+focus. A dialog whose first Enter changes nothing
 opens in its field instead: Set key in the hidden value (Enter on it empty changes nothing; a
 saved key is replaced only by what you type), Test call, Export, the default profile and
 Prune's days (whose Next still asks, on Cancel). No provider
@@ -58,9 +61,9 @@ key, no match file), it opens by itself, once; Home's "Setup…" opens it any ti
 | API keys | Paste each key the triggers need (hidden); the step opens in the first such field that is not set, names the triggers each key is for and where to get an OpenRouter key, and after local says that none is needed |
 | Profile | Pick the profile; each line says how it rewrites. After cloud or both it sets `PROMPT_PROFILE`, for the cloud triggers; after local it sets `PROMPT_LOCAL_PROFILE` (preselected: its current value, `general` by default), which `-il-` and `-ilm-` follow. The step names the triggers it is for. An empty `PROMPT_LOCAL_PROFILE` (it follows `PROMPT_PROFILE`) stays empty when you keep the profile it gives |
 | Output | Paste (the rewrite replaces the trigger) or clipboard (`PROMPT_OUTPUT`: the rewrite waits on the clipboard; see [Output](usage.md#output-paste-or-clipboard)) |
-| Espanso | See the match folder and each file in words (not deployed yet, up to date, you edited it), then deploy them; a file you edited is kept. Opening the step reads the folder again, so an Espanso installed meanwhile is found; when Espanso is not found it says where to get it |
+| Espanso | See the match folder and each file in words (not deployed yet, up to date, you edited it), then deploy them; a file you edited is kept. Opening the step reads the folder again, so an Espanso installed meanwhile is found; until the first read is done, Deploy only says so; when Espanso is not found it says where to get it |
 | Test | Run `improve` against a stub on `127.0.0.1` on the path your triggers take: `-i-`'s for cloud, the first trigger that stays on this computer for local (`-il-`'s on Ollama), both for both; no provider is called, and with no local trigger nothing runs |
-| Done | A checklist of what is set and what is left (cloud or local, the profile, the output, the keys, the match files, whether Espanso was running when setup last checked and, after local or both, whether Ollama and its model or LM Studio were there), with the command for each, and how to try a trigger your answer leaves you (`-il-` after local, `-i-` otherwise), worded by the output. When a settings file stops every trigger (it cannot be read, say), the list starts with that file and its problem, and fixing it comes first. While `PROMPT_PERSONA` is empty and the chosen profile uses it, the last sentence gives the command that saves your role |
+| Done | A checklist of what is set and what is left (cloud or local, the profile, the output, the keys, the match files, whether Espanso was running when setup last checked and, after local or both, whether Ollama and its model or LM Studio were there), with the command for each, and how to try a trigger your answer leaves you (`-il-` after local, or `-ilm-` when only LM Studio is there; `-i-` otherwise), worded by the output, starting with what to fix first when that trigger still needs it (its key, the match files). When a settings file stops every trigger (it cannot be read, say), the list starts with that file and its problem, and fixing it comes first. While `PROMPT_PERSONA` is empty and the chosen profile uses it, the last sentence gives the command that saves your role |
 
 Setup never asks for `PROMPT_PROVIDER`: no trigger reads it. It only picks the provider of a
 bare `promptmend improve` and the Try tab (the Settings tab shows it under Advanced). On a re-run, local is marked current while `PROMPT_LOCAL_ONLY` is true;
@@ -75,7 +78,8 @@ into it, so the footer leaves it out there. While the match files deploy or the 
 `q` and Escape (Back) are greyed out in the footer and refused, and the Back and Next buttons
 do nothing; nothing is queued: press again once it has finished. When the file
 for a choice or a key cannot be written, Next says why and goes on, and Done lists what was not
-saved; a value that cannot be a key (a space in it, say) keeps you on its step. Each
+saved; a value that cannot be a key (a space in it, say) keeps you on its step, which says which
+other keys were saved. Each
 change is made through the same code as its command and shows that command. With
 `PROMPTMEND_ENV` set, settings and keys stay in that file: Next moves on without saving a
 choice and says so, the API keys step only says to add each key to that file, and Done names
@@ -89,7 +93,9 @@ an environment variable that overrides your answer, the profile or the output.
 Options given to `setup` prefill the wizard: `--use`, `--profile` and `--output` preselect
 that choice (Next still saves it), `--deploy` puts the focus on the Deploy button
 (nothing is written until you press it), and `--no-deploy` and `--no-smoke-test` leave out
-the Espanso and Test steps. The deprecated `--provider` has no step: Welcome says it was not
+the Espanso and Test steps. `--espanso-dir` and `--launcher` hold until you close the
+interface: Home, the Checks tab and the Triggers tab's Deploy and Detach use them too. The
+deprecated `--provider` has no step: Welcome says it was not
 saved, and without `--use` the Cloud or local step starts on local for Ollama or LM Studio
 and on cloud otherwise. `--non-interactive` runs without the wizard and asks nothing
 (see [Commands](commands.md#management-commands)).
@@ -103,7 +109,7 @@ and on cloud otherwise. `--non-interactive` runs without the wizard and asks not
 | `1` | Home | Whether you are ready, the most urgent problem and the session log |
 | `2` | Settings | What the triggers run, then every setting and key in one list, the rarely changed ones behind an Advanced fold: switch, pick or edit a setting or put it back to its default, set or remove a key (see [Settings tab](#settings-tab)) |
 | `3` | Profiles | Built-in and your own profiles; pick the default profile (Set default starts at the highlighted row: one of yours only when a trigger would use it, added or replacing a built-in), edit a profile in `$VISUAL` or `$EDITOR` |
-| `4` | Triggers | Each trigger's provider, tier and profile, as the value a call runs with (a value a setting supplies has that setting's name under it, `openrouter` over `PROMPT_PRO_PROVIDER`; a value the trigger's command line names stands alone; `-if-`'s Profile is what its form's `default` choices run, and a profile picked in the form applies instead), the match files and their states (refreshed as soon as a deploy or detach has written the files; `needs Ollama` or `needs LM Studio` when a local trigger's server does not answer), the diff, deploy and detach |
+| `4` | Triggers | Each trigger's provider, tier and profile, as the value a call runs with (a value a setting supplies has that setting's name under it, `openrouter` over `PROMPT_PRO_PROVIDER`; a value the trigger's command line names stands alone; `-if-`'s Profile is what its form's `default` choices run, and a profile picked in the form applies instead), the match files and their states (refreshed as soon as a deploy or detach has written the files; `needs Ollama` or `needs LM Studio` when a local trigger's server does not answer), the diff, deploy and detach (its dialog lists what each mode removes) |
 | `5` | History | Usage statistics by trigger, provider, model or day (UTC); the last 5 runs in local time (`promptmend history last -n 5`, fitted to 80 columns: the time to the minute, no provider column, the model as its last path segment (`gemini-3.5-flash-lite`) and a value too long for its column cut with `…`, as are the outcomes `validation_failed`, `clipboard_failed`, `concealed_refused` and `unexpected_error` and the error kind `invalid_header`; `history last` shows them all whole; below 80 columns the table scrolls sideways); a note counting the records the stats could not read (see [Reading stats](commands.md#reading-stats)); export, prune, reset |
 | `6` | Checks | Each provider's model, base URL, key and whether the draft leaves this machine; the settings layers and any problem in the settings files; the `doctor` checks; the Test call, `improve` on a provider you pick against a stub on `127.0.0.1` with a placeholder key |
 | `7` | Try | Rewrite a typed draft with a confirmed provider, or check the wiring with a dry run |
@@ -132,7 +138,14 @@ fixes it. Below, each row has a status word (ok, warn, FAIL) and the tab that fi
   ([privacy](privacy.md#update-check)); `PROMPT_UPDATE_CHECK=false` turns it off. The other
   rows never wait for that answer: until it comes, the row says `0.25.0 · checking`, then
   fills in on every tab at once;
-- what `-i-` and `-ip-` run (every trigger is listed in [Usage](usage.md#triggers));
+- what `-i-` and `-ip-` run (every trigger is listed in [Usage](usage.md#triggers)). With
+  `PROMPT_LOCAL_ONLY=true`, which refuses `-i-`, the first row is about the first trigger that
+  stays on this computer instead (`Rewrites (-il-)`, or `-ilm-` when only LM Studio is
+  there), the headline tells you to type that one, and a refused `-ip-` is no problem. The row
+  warns when the trigger's server does not answer or lacks the model, once the checks are
+  done;
+- `Gate`, a warning, only while `PROMPT_GATE_OVERRIDE=true` turns the
+  [data-protection gate](privacy.md#the-data-protection-gate) off;
 - the match files and Espanso;
 - the usage history;
 - the output mode (`PROMPT_OUTPUT`: paste or clipboard), which the Settings tab switches;
@@ -202,7 +215,8 @@ The Settings tab (`2`) lists every setting and the three API keys, grouped: Trig
 Privacy, History, then one group per provider (OpenRouter, Anthropic, OpenAI, Ollama, LM
 Studio; OpenRouter shows only with the fold open, as its key and models are under Triggers).
 Triggers comes first and answers "what do my triggers run": two lines say what `-i-` and
-`-ip-` run (the provider · the model, and `key set`, `key not set`, `refused` or another word
+`-ip-` run (with `PROMPT_LOCAL_ONLY=true` the first is the local trigger Home names; the
+provider · the model, and `key set`, `key not set`, `refused` or another word
 for the key), exactly as Home's Rewrites and Pro rows say it, followed by
 `OPENROUTER_MODEL`, `OPENROUTER_PRO_MODEL`, `PROMPT_PRO_PROVIDER` and `OPENROUTER_API_KEY`.
 The two lines are not settings: the cursor skips them.
@@ -242,7 +256,7 @@ The list has the focus when the tab opens. Its keys:
 | Key | Action |
 |-----|--------|
 | Up, Down, `j`, `k` | Move |
-| Space | Switch a true/false setting, saved at once. On the fold line, show or hide the advanced settings |
+| Space | Switch a true/false setting, saved at once (`PROMPT_GATE_OVERRIDE` asks before it goes on). On the fold line, show or hide the advanced settings |
 | Enter | On the fold line, show or hide the advanced settings. Elsewhere: switch a true/false setting; pick from a list (the current value and the default marked `(current)` and `(default)`); type a value (prefilled, the persona too), checked as the CLI reads it: a rejected value or one that looks like a key stays in the dialog with the reason, and nothing is saved. Both dialogs have a **Use default** button, the same as `u`. On a key's row, the Set key dialog |
 | `u` | Back to the default (`config unset`). On a key's row, delete that key from the secrets file, once you confirm; for a key not saved there, a message says so, and names the environment when the key comes from it. On the fold line, nothing. Only while the list has the focus |
 | `/` | Filter by name or group (a [renamed setting](configuration.md#renamed-settings) by its old name too, so `ALLOW_CLOUD_OVERRIDE` finds `PROMPT_GATE_OVERRIDE`). The filter searches all 49 settings, the advanced ones too, whether the fold is open or not, and shows the count as `N of 49`; the fold line and the two Triggers lines are hidden while it holds text. Escape clears it and goes back to the list, the fold as it was |

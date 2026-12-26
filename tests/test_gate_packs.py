@@ -276,6 +276,14 @@ def test_doctor_notes_a_pack_that_is_off() -> None:
     assert settings_checks.gate_packs_note(resolved_settings()) is None
 
 
+def test_doctor_warns_while_the_gate_is_overridden() -> None:
+    off = doctor._gate_override_check(resolved_settings())
+    assert (off.status, off.data) == (doctor.OK, {"on": False})
+    on = doctor._gate_override_check(Settings(gate_override=True))
+    assert (on.status, on.data) == (doctor.WARN, {"on": True})
+    assert on.message.startswith("PROMPT_GATE_OVERRIDE is on, so ")
+
+
 @pytest.mark.parametrize("packs", ["", "vn"])
 def test_config_validate_notes_a_pack_that_is_off(tmp_path: Path, packs: str) -> None:
     from typer.testing import CliRunner

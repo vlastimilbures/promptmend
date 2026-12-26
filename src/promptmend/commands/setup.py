@@ -400,6 +400,7 @@ def setup(
         )
         steps.row(setup_guide.espanso_row(doctor.espanso_check(deploy.run_command, None)[0]))
 
+    servers = None
     if answer != setup_guide.CLOUD:
         triggers = assets.triggers()
         servers = doctor.local_servers_check(layers, settings, triggers, False)
@@ -422,9 +423,8 @@ def setup(
     if steps.todo:
         typer.echo(f"  Setup finished with {len(steps.todo)} thing(s) still to do (above).")
     else:
-        typer.echo(
-            f"  Setup finished. {setup_guide.next_step(answer, assets.triggers(), settings)}"
-        )
+        step = setup_guide.next_step(answer, assets.triggers(), settings, servers=servers)
+        typer.echo(f"  Setup finished. {step}")
     if hint := setup_guide.persona_hint(answer, settings, legacy):
         typer.echo(f"  {hint}")
     typer.echo("  `promptmend doctor` checks everything again.")
