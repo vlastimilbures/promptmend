@@ -654,6 +654,20 @@ def test_a_refused_waiting_record_blocks_nothing(
     assert _lost(store) == 1
 
 
+# The one spool file of 0.27.0 holds many records: only the refused one is lost.
+def test_a_refused_record_leaves_the_others_of_its_file(
+    store: HistoryStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ids = _ids(3)
+    entries = [_entry(op_id) for op_id in ids]
+    entries[1]["attempts"][0]["output"] = 2**63
+    _wait(store, *entries)
+    monkeypatch.setattr(history, "_int", lambda value: value)
+    assert store.replay() == 2
+    assert _stored(store) == sorted([ids[0], ids[2]])
+    assert (store.health().spooled, _lost(store)) == (0, 1)
+
+
 # A lock met while the files are stored one by one ends the replay: what is left waits, uncounted.
 def test_a_lock_while_storing_each_file_loses_nothing(
     store: HistoryStore, monkeypatch: pytest.MonkeyPatch

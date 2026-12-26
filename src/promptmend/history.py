@@ -599,19 +599,21 @@ class HistoryStore(history_spool.SpoolFiles):
     def _store_each(
         self, waiting: list[history_spool.Waiting], deadline: float
     ) -> list[history_spool.Waiting]:
-        """Store each waiting file in a transaction of its own, until ``deadline`` or a failure
-        that is not the file's. Returns the files that are done with; one SQLite refused has its
-        records counted as not valid. Never raises."""
-        done = []
+        """Store each waiting record in a transaction of its own, until ``deadline`` or a failure
+        that is not the record's. Returns the files that are done with; a record SQLite refused
+        is counted as not valid. Never raises."""
+        done: list[history_spool.Waiting] = []
         for file in waiting:
-            try:
-                if file.records:
-                    self._write(file.records, deadline)
-            except Exception as exc:
-                if not _is_refused(exc):
-                    break
-                file = file._replace(records=[], invalid=file.invalid + len(file.records))
-            done.append(file)
+            stored: list[history_spool.Record] = []
+            for record in file.records:
+                try:
+                    self._write([record], deadline)
+                    stored.append(record)
+                except Exception as exc:
+                    if not _is_refused(exc):
+                        return done
+            refused = len(file.records) - len(stored)
+            done.append(file._replace(records=stored, invalid=file.invalid + refused))
         return done
 
     @staticmethod
@@ -996,8 +998,9 @@ class HistoryStore(history_spool.SpoolFiles):
 
     def prune(self, older_than: timedelta | None = None) -> int:
         """Delete operations (and their attempts) older than ``older_than``, by default the
-        retention setting (PROMPT_HISTORY_RETENTION_DAYS). Replays the spool first, so no waiting
-        record comes back later. Returns how many were deleted."""
+        retention setting (PROMPT_HISTORY_RETENTION_DAYS). Replays the spool first, so that waiting
+        records are pruned too, unless a lock keeps them waiting. Returns how many were
+        deleted."""
         age = older_than if older_than is not None else timedelta(days=self.retention_days)
         if age < timedelta(0):
             raise ValueError("older_than must not be negative")
