@@ -109,6 +109,21 @@ OpenAI ones also need `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` and are skipped wi
 uv run pytest -m live
 ```
 
+### Espanso end to end on Windows
+
+`.github/workflows/e2e-windows.yml` runs on pull requests that touch the deploy code or the
+match files, and by hand with `gh workflow run e2e-windows.yml --ref <branch>`. On three
+Windows runners it installs Espanso (pinned by hash) and the built exe, deploys, and
+`scripts/e2e_windows.py` types the triggers into a text box, against a stub on 127.0.0.1. It
+proves that Espanso starts the exe and pastes its output unchanged (Czech, Vietnamese, emoji,
+line breaks), that the clipboard is restored, and that `espanso deploy`, `status` and `detach`
+work on a real install. It does not cover a physical keyboard, Office or browser windows,
+endpoint protection or a real provider. Read the table in the job summary: `typed` is the full
+test, `match-exec` means that the runner could not type and Espanso was told to expand the
+trigger, so key detection was not tested. The logs, screenshots and texts are in the
+`e2e-evidence-…` artifacts. The script refuses to run outside the workflow, since it rewrites
+the live Espanso settings.
+
 ## Ground rules
 
 - **The Espanso contract.** `improve` prints the result with no trailing newline, and every
@@ -561,6 +576,7 @@ promptmend/
 │   ├── render_prompt_template.py the -p- template's wording lines from prompts/default.md
 │   ├── bench_models.py           score models on template fidelity, latency, cost
 │   ├── check_wheel.py            CI: what an installed wheel really contains
+│   ├── e2e_windows.py            CI: the triggers typed on Windows with the real Espanso (#541)
 │   ├── brew_formula.py           release: the tap's Homebrew formula from uv.lock
 │   ├── render_diagram.py         docs/flow.mmd to README's light and dark SVGs
 │   └── release_notes.py          release: the version and its CHANGELOG notes

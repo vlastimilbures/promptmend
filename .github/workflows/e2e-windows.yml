@@ -1,0 +1,129 @@
+# The triggers end to end on Windows (#541): the real Espanso 2.4.1 and the built
+# promptmend.exe, typed into a text window by scripts/e2e_windows.py, against a stub provider
+# on 127.0.0.1. No key, no paid call.
+#
+# The job summary has one table per machine with the mode of each case. Read it, not only the
+# check's colour: on a machine that cannot type, the run falls back to `espansod match exec`,
+# stays green and says PARTIAL (with a warning annotation).
+#
+# Path-filtered on pull requests, so it must not be made a required status check.
+name: e2e-windows
+on:
+  pull_request:
+    paths:
+      - .github/workflows/e2e-windows.yml
+      - scripts/e2e_windows.py
+      - src/promptmend/deploy.py
+      - src/promptmend/espanso_windows.py
+      - src/promptmend/smoke.py
+      - espanso/match/**
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: e2e-windows-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: pwsh
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      # The Python release.yml's build-windows builds the zip with (#348).
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          python-version: "3.14"
+          enable-cache: true
+      - name: Build the zip
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          uv sync --locked --group build
+          uv run --group build python scripts/build_windows.py build
+      - name: Upload the zip
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: e2e-exe
+          path: dist/promptmend-*-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  e2e:
+    needs: build
+    name: e2e (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    # Espanso and the exe are x64 programs, emulated on ARM: reported, never blocking.
+    continue-on-error: ${{ matrix.os == 'windows-11-arm' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-2022, windows-11-arm]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          python-version: "3.14"
+          enable-cache: true
+      # The runtime dependencies are all the driver imports.
+      - name: Install the driver's dependencies
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          uv sync --locked --no-dev
+      - name: Download the zip
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: e2e-exe
+          path: ${{ runner.temp }}/zip
+      # Unpacked where install.ps1 puts it; test.yml's frozen-windows job tests install.ps1.
+      - name: Unpack promptmend.exe
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $zip = Get-ChildItem "$env:RUNNER_TEMP\zip\promptmend-*-windows-x64.zip" | Select-Object -First 1
+          Expand-Archive $zip.FullName -DestinationPath "$env:LOCALAPPDATA\Programs"
+          $exe = "$env:LOCALAPPDATA\Programs\promptmend\promptmend.exe"
+          & $exe --version
+          "E2E_EXE=$exe" >> $env:GITHUB_ENV
+      - name: Install Espanso
+        env:
+          URL: https://github.com/espanso/espanso/releases/download/v2.4.1/Espanso-Win-Installer-x86_64.exe
+          SHA256: 995C9C8AE9DF4B1C464CAA2595E478ED35521E1433F95D0945EED8ECBFC7A1F2
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $evidence = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\evidence"
+          $setup = "$env:RUNNER_TEMP\espanso-setup.exe"
+          Invoke-WebRequest $env:URL -OutFile $setup -MaximumRetryCount 3 -RetryIntervalSec 5
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash
+          if ($hash -ne $env:SHA256) { throw "the Espanso installer's SHA-256 is $hash, expected $env:SHA256" }
+          $options = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/LOG=`"$evidence\espanso-setup.log`""
+          $process = Start-Process $setup -ArgumentList $options -PassThru
+          if (-not $process.WaitForExit(180000)) { throw "the Espanso installer did not end within 3 minutes" }
+          Write-Host "the Espanso installer exited $($process.ExitCode)"
+          $folder = "$env:LOCALAPPDATA\Programs\Espanso"
+          Get-ChildItem $folder | Format-Table Name, Length
+          if ($process.ExitCode -ne 0 -or -not (Test-Path "$folder\espansod.exe")) { throw "Espanso is not installed in $folder" }
+      - name: Type the triggers
+        timeout-minutes: 10
+        env:
+          E2E_RUNNER: ${{ matrix.os }}
+        run: |
+          uv run --no-sync python scripts/e2e_windows.py --exe $env:E2E_EXE --evidence "$env:RUNNER_TEMP\evidence"
+          exit $LASTEXITCODE
+      - name: Upload the evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: e2e-evidence-${{ matrix.os }}
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: warn
+          retention-days: 14
