@@ -486,12 +486,21 @@ def test_blocking_name_lookup_in_process(
 
 
 # A run that ends normally cancels its one alarm: it never wakes, even long after the deadline.
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["improve", "--provider", "ollama", "--source", "argument", "--text", "x"],
+        ["persona", "--trigger-id", "p"],
+    ],
+    ids=["improve", "persona"],
+)
 def test_normal_run_cancels_the_alarm(
-    stub_provider: StubProvider, exits: Exits, clock: FakeClock
+    stub_provider: StubProvider, exits: Exits, clock: FakeClock, args: list[str]
 ) -> None:
-    args = ["improve", "--provider", "ollama", "--source", "argument", "--text", "x"]
     result = runner.invoke(app, args)
-    assert (result.exit_code, result.stdout) == (0, "improved")
+    assert result.exit_code == 0
+    if args[0] == "improve":
+        assert result.stdout == "improved"
     (alarm,) = clock.alarms
     assert alarm.cancelled
     clock.advance(LATER)
@@ -1549,6 +1558,60 @@ def test_alarm_cancel_while_sleeping() -> None:
     alarm._thread.join(_BOUND)
     assert not alarm._thread.is_alive()
     assert not woke.is_set()
+
+
+# cancel() returns once the thread has ended, even from inside a wake: one still waking while
+# the interpreter shuts down can crash the process (#554).
+def test_alarm_cancel_waits_for_its_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(trigger, "_ALARM_JOIN", _BOUND)
+    waking = threading.Event()
+
+    def slow_wake() -> None:
+        waking.set()
+        time.sleep(0.1)
+
+    alarm = trigger._ThreadAlarm(time.monotonic, slow_wake)
+    alarm.set(time.monotonic())
+    assert waking.wait(_BOUND)
+    alarm.cancel()
+    assert not alarm._thread.is_alive()
+
+
+# That wait is bounded: a wake that never returns does not hold the run.
+def test_alarm_cancel_gives_up_on_a_stuck_wake(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(trigger, "_ALARM_JOIN", 0.05)
+    waking, release = threading.Event(), threading.Event()
+
+    def stuck_wake() -> None:
+        waking.set()
+        release.wait(_BOUND)
+
+    with _real_alarm(stuck_wake) as alarm:
+        alarm.set(time.monotonic())
+        assert waking.wait(_BOUND)
+        alarm.cancel()
+        assert alarm._thread.is_alive()
+        release.set()
+
+
+# A wake may cancel its own alarm: a thread cannot wait for itself.
+def test_alarm_cancelled_from_inside_the_wake() -> None:
+    failures: list[BaseException] = []
+    done = threading.Event()
+    holder: list[trigger._ThreadAlarm] = []
+
+    def wake() -> None:
+        try:
+            holder[0].cancel()
+        except BaseException as exc:
+            failures.append(exc)
+        done.set()
+
+    with _real_alarm(wake) as alarm:
+        holder.append(alarm)
+        alarm.set(time.monotonic())
+        assert done.wait(_BOUND)
+    assert failures == []
 
 
 # A cancelled alarm set again does not wake: cancel() is for good.

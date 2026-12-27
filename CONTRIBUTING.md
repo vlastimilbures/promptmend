@@ -485,6 +485,9 @@ What a user and a script can rely on is in
   lost.
 - Being a thread, the watchdog can be delayed by a long step that holds the GIL until that
   step ends.
+- A run that ends in time stops the thread and waits at most 0.5 seconds for it
+  (`_ThreadAlarm.cancel()`): Python 3.12 and 3.13 can crash when a daemon thread wakes while the
+  interpreter shuts down (#554).
 
 ## Interface start-up budget
 

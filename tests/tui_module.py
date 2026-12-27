@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from textual import events
+from textual.message_pump import MessagePump
 from textual.pilot import Pilot
 from textual.widgets import Button
 from textual.worker import WorkerCancelled
@@ -28,6 +29,44 @@ if TYPE_CHECKING:
 # Built at runtime, so no key-shaped literal lands in the repo (gitleaks).
 KEY = "sk-or-v1-" + "cd34" * 16
 SIZE = (120, 50)
+
+
+_textual_pause, _textual_press = Pilot.pause, Pilot.press
+
+
+async def _delivered(pilot: Pilot[Any]) -> None:
+    """Return once every widget is mounted and every message handled. Textual's own waits end
+    sooner on a stalled runner: pause() waits until the process looks idle, press() for one
+    round of messages, while a pressed button's message is passed on from widget to widget
+    and a tab's pane is still being built (#557)."""
+
+    def nodes() -> list[MessagePump]:
+        return [pilot.app, *pilot.app.screen.walk_children(with_self=True)]
+
+    # Each round waits for every widget to handle what it has. The last one starts and ends
+    # with nothing waiting and adds no widget. Bounded, as a widget may post for ever.
+    for _ in range(100):
+        before = nodes()
+        waiting = any(node.message_queue_size for node in before)
+        await pilot._wait_for_screen()
+        if not waiting and nodes() == before and not any(n.message_queue_size for n in before):
+            return
+
+
+async def _pause(self: Pilot[Any], delay: float | None = None) -> None:
+    await _textual_pause(self, delay)
+    if delay is None:
+        await _delivered(self)
+
+
+async def _press(self: Pilot[Any], *keys: str) -> None:
+    await _textual_press(self, *keys)
+    await _delivered(self)
+
+
+# On the class, as Textual builds the Pilot itself and its click() ends with a pause().
+Pilot.pause = _pause  # type: ignore[method-assign]
+Pilot.press = _press  # type: ignore[method-assign]
 
 
 async def settle(pilot: Pilot[int]) -> None:

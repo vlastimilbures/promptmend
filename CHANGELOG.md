@@ -405,6 +405,10 @@ All notable changes to this project are documented here. The format follows
   set `PROMPTMEND_ENV` to its path to keep using it.
 
 ### Fixed
+- A trigger no longer crashes now and then as it ends (#554). It was seen twice in the
+  project's own tests on macOS with Python 3.13: the output was complete, but the process ended
+  with a segmentation fault, which Espanso reports as an error instead of pasting the rewrite.
+  The run now waits for its time-limit thread to end.
 - The data-protection gate finds passwords with hyphens (#540), such as the three groups of six
   letters that password managers generate, also next to an email address. It took them for a
   description of a password (`base64-encoded`, `6-digit`). Descriptions still pass, now only
