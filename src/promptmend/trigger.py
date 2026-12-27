@@ -60,6 +60,9 @@ _WATCHDOG_HISTORY = 0.5
 # Of _WATCHDOG_HISTORY, what the history wait leaves for writing the marker and for a late
 # wake (Windows' run up to ~15 ms late), so the marker still lands by the deadline.
 _WATCHDOG_HEADROOM = 0.1
+# The most a finished run waits for the watchdog's thread to end (_ThreadAlarm.cancel()), which
+# takes it well under a millisecond unless the machine is stalled.
+_ALARM_JOIN = 0.5
 # A settings load that took this many seconds or more (a healthy one takes milliseconds) is
 # named in the watchdog's timed-out marker, which would otherwise blame the provider alone.
 _SLOW_LOAD = 1.0
@@ -99,7 +102,8 @@ class Alarm(Protocol):
         time set before and not yet reached."""
 
     def cancel(self) -> None:
-        """No wake from now on (one already under way still runs)."""
+        """No wake from now on (one already under way still runs), and its thread ended
+        where that takes no real wait. Never called with the watchdog's lock held."""
 
 
 # Makes the watchdog's alarm from its clock and its wake (Watchdog's ``alarms``); raises when
@@ -113,9 +117,9 @@ class _ThreadAlarm:
     0..threading.TIMEOUT_MAX, so an early or spurious return only loops), then calls
     ``on_wake`` and waits for the next set() or cancel().
 
-    Lock order: a caller may hold the watchdog's lock while it calls set() or cancel() (which
-    take the condition's lock), and on_wake takes the watchdog's lock; so this thread never
-    calls on_wake with the condition's lock held, and set() called from on_wake is safe."""
+    Lock order: a caller may hold the watchdog's lock while it calls set() (which takes the
+    condition's lock), and on_wake takes the watchdog's lock; so this thread never calls
+    on_wake with the condition's lock held, and set() called from on_wake is safe."""
 
     def __init__(self, clock: Callable[[], float], on_wake: Callable[[], None]) -> None:
         self._clock, self._on_wake = clock, on_wake
@@ -131,9 +135,14 @@ class _ThreadAlarm:
             self._cond.notify()
 
     def cancel(self) -> None:
+        """Ends the thread and waits for it, at most _ALARM_JOIN seconds: Python 3.12 and 3.13
+        can crash (a segmentation fault, seen on macOS) when a daemon thread wakes while the
+        interpreter shuts down, and a nonzero exit fails the expansion (#554)."""
         with self._cond:
             self._cancelled = True
             self._cond.notify()
+        if threading.current_thread() is not self._thread:
+            self._thread.join(_ALARM_JOIN)
 
     def _due(self) -> bool:
         """Wait until the time set is reached (True, the time then cleared) or the alarm is

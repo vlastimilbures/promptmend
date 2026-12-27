@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        modes: ["trigger:720", "nothread:90 thread:330 joined:300"]
+        modes: ["trigger:480", "thread:480 joined:480"]
     runs-on: macos-latest
     steps:
       - name: Checkout

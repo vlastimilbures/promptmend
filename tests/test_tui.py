@@ -4929,7 +4929,8 @@ def test_deploy_twice_opens_one_dialog(espanso: FakeRunner) -> None:
         buttons[0].press()
         buttons[1].press()
         await settle(pilot)
-        assert isinstance(app.screen, FormModal)
+        # The message says why, when the dialog did not open (seen on Windows with Python 3.12).
+        assert isinstance(app.screen, FormModal), pane(app, "triggers").last_message
         assert "in progress" in pane(app, "triggers").last_message
         await press(app, pilot, "#cancel")
         assert not isinstance(app.screen, FormModal)
