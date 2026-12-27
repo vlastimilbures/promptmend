@@ -620,6 +620,9 @@ All notable changes to this project are documented here. The format follows
   brackets.
 - An `espansod.exe` or `uv` in the current folder is never started (#542): both are looked up
   in the absolute folders of PATH only.
+- Windows: a `[promptmend: …]` message that Espanso leaves on the clipboard is no longer sent as
+  the next draft (#542). That happened after a trigger met an empty clipboard, an image or a
+  password manager's item; the next trigger now says to copy your draft.
 - Windows: a deploy or a save no longer fails when a virus scanner holds the file for a moment
   (#542); it tries again for about 2 seconds.
 

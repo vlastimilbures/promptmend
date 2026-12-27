@@ -151,6 +151,35 @@ def test_empty_clipboard_says_to_copy_the_draft(
     assert stub_provider.calls == []
 
 
+# Espanso on Windows leaves the pasted marker on a clipboard that held no text, so the next
+# trigger reads it (seen by scripts/e2e_windows.py): it is not a draft.
+def test_a_marker_left_on_the_clipboard_is_not_a_draft(
+    monkeypatch: pytest.MonkeyPatch, stub_provider: StubProvider
+) -> None:
+    monkeypatch.setattr(pyperclip, "paste", lambda: "")
+    marker = improve("--provider", "ollama", "--source", "clipboard").stdout
+    monkeypatch.setattr(pyperclip, "paste", lambda: f"{marker}\r\n")
+    assert improve("--provider", "ollama", "--source", "clipboard").stdout == marker
+    assert stub_provider.calls == []
+
+
+# A draft that asks about a marker, or a marker given on purpose, is sent.
+@pytest.mark.parametrize(
+    ("source", "draft"),
+    [
+        ("clipboard", "[promptmend: Input is empty]\nWhat does this mean?"),
+        ("clipboard", "Explain [promptmend: Input is empty]"),
+        ("argument", "[promptmend: Input is empty]"),
+    ],
+)
+def test_text_around_a_marker_is_a_draft(
+    monkeypatch: pytest.MonkeyPatch, stub_provider: StubProvider, source: str, draft: str
+) -> None:
+    monkeypatch.setattr(pyperclip, "paste", lambda: draft)
+    improve("--provider", "ollama", "--source", source, "--text", draft)
+    assert [call["prompt"] for call in stub_provider.calls] == [draft]
+
+
 # Without --source the run chooses the clipboard itself (no pipe on stdin), and the wording
 # follows the source it chose, not the option it was given (none).
 def test_empty_clipboard_chosen_by_default_says_to_copy_the_draft(
