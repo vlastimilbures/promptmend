@@ -393,6 +393,10 @@ All notable changes to this project are documented here. The format follows
   set `PROMPTMEND_ENV` to its path to keep using it.
 
 ### Fixed
+- The data-protection gate finds passwords with hyphens (#540), such as the three groups of six
+  letters that password managers generate, also next to an email address. It took them for a
+  description of a password (`base64-encoded`, `6-digit`). Descriptions still pass, now only
+  with one of a fixed list of endings and not after `=` or a quote.
 - The interface can be used in an 80x24 window (#533), the default of macOS Terminal. A dialog
   taller than the window scrolls and keeps its buttons in sight, and its preview or list takes a
   part of the window; in setup, the Deploy and Run the test buttons stand above the files and

@@ -59,8 +59,30 @@ _WITH_LETTER = r"(?=[^\s\"']{0,256}[A-Za-z])"
 _ELEMENT_DIGIT = r"(?=[^\s<]{0,256}\d)"
 _ELEMENT_LETTER = r"(?=[^\s<]{0,256}[A-Za-z])"
 _ELEMENT_END = r"(?:</|[^\s<])"
-# A password in prose is not a description of one ("is base64-encoded", "is 6-digit").
-_NOT_A_DESCRIPTION = r"(?![^\s\"']{0,64}-[a-z]{3,20}\b)"
+# A password in prose is not a description of one: a word and an ending ("is base64-encoded",
+# "is AES-256-GCM-encrypted") or a number and a unit ("is 6-digit", "is 8-to-64-characters-long").
+# Generated passwords have hyphens too (three groups of six letters), so both lists are closed and
+# lower case, and the description is the whole value. After "=", "=>" or a quote the value is data,
+# not prose, and counts as a password.
+_WORD_ENDINGS = (
+    r"(?:based|derived|enabled|encoded|encrypted|generated|hashed|protected|salted|signed)"
+)
+_UNITS = (
+    r"(?:bit|byte|char|character|digit|letter|symbol|word|hour|day|week|month|year)s?"
+    r"(?:-(?:long|old))?"
+)
+_NOT_A_DESCRIPTION = (
+    r"(?!(?<![=>\"'])(?<![=>]\s)[*_`(]{0,3}(?:"
+    rf"[A-Za-z0-9]{{1,10}}(?:[-/](?:\d{{1,4}}|[A-Za-z]{{2,4}}\d{{0,3}})){{0,2}}-(?-i:{_WORD_ENDINGS})"
+    rf"|\d{{1,4}}(?:\+|(?:-|-to-|\u2013)\d{{1,4}})?-(?-i:{_UNITS})"
+    r")[*_`\\.,:;?)\]]{0,4}(?![^\s\"']))"
+)
+# Next to an email address, "Q3-report", "2nd-level" and "30-minute" are words. One hyphen only,
+# and a first part shorter than the groups of generated passwords.
+_NOT_A_COMPOUND = (
+    r"(?![*_`(]{0,3}(?:\d{1,4}[A-Za-z]{0,2}|[A-Za-z]{1,3}\d{1,2}[A-Za-z]?)-[a-z]{3,20}"
+    r"[*_`\\.,:;?)\]]{0,4}(?![^\s\"']))"
+)
 
 # The end of a value that is read whole: closing punctuation, then a space, a quote or the end of
 # the text, or a closing XML tag.
@@ -376,7 +398,7 @@ _RULES: tuple[_Rule, ...] = (
         "an email address with a password",
         re.compile(
             rf"{_ADDRESS}(?!{_REMOTE_PATH})[\w.-]{{0,253}}+(?:\s{{0,4}}[:/,|]\s{{0,4}}|\s{{1,4}})"
-            rf"(?!{_NEXT_ADDRESS}){_NOT_A_DESCRIPTION}{_WITH_DIGIT}{_WITH_LETTER}[^\s\"']{{6}}"
+            rf"(?!{_NEXT_ADDRESS}){_NOT_A_COMPOUND}{_WITH_DIGIT}{_WITH_LETTER}[^\s\"']{{6}}"
         ),
     ),
 )

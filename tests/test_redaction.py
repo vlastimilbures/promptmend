@@ -1,6 +1,7 @@
 import base64
 import random
 import re
+import string
 import time
 from collections.abc import Iterable
 from typing import Any
@@ -578,6 +579,8 @@ def test_custom_pattern_matches_raw_text() -> None:
         "password=${A" * 4_000,
         "password=a" * 5_000,
         "password=a.a.a.a.a.a.a.a.a.a" * 1_800,
+        "password is SHA-256-GCM-encode " * 6_000,
+        "password is 8-to-64-characters-long- " * 5_000,
     ],
     ids=[
         "dots",
@@ -633,6 +636,8 @@ def test_custom_pattern_matches_raw_text() -> None:
         "brace-placeholders",
         "code-values",
         "dotted-code-values",
+        "word-descriptions",
+        "number-descriptions",
     ],
 )
 def test_scan_is_fast_on_adversarial_input(text: str) -> None:
@@ -666,6 +671,32 @@ def test_gate_corpus_detects(text: str, name: str) -> None:
 @pytest.mark.parametrize("text", MUST_PASS)
 def test_gate_corpus_passes(text: str) -> None:
     assert scan_draft(text) == []
+
+
+def _generated_password(rng: random.Random) -> str:
+    """Three groups of six letters, one a capital and one replaced by a digit."""
+    chars = [rng.choice(string.ascii_lowercase) for _ in range(18)]
+    capital, digit = rng.sample(range(18), 2)
+    chars[capital] = chars[capital].upper()
+    chars[digit] = rng.choice(string.digits)
+    return "-".join("".join(chars[i : i + 6]) for i in (0, 6, 12))
+
+
+# The shape password managers generate is found wherever a password is (#540): as an assigned
+# value, in prose and next to an email address (a hard finding, unlike the address alone).
+@pytest.mark.parametrize(
+    ("draft", "name"),
+    [
+        ("Login: admin, password: {}", "secret_assignment"),
+        ("the password is {}", "password_value"),
+        ("login jane@example.com {}", "credential_pair"),
+    ],
+    ids=["assigned", "prose", "email"],
+)
+def test_detects_generated_passwords(draft: str, name: str) -> None:
+    rng = random.Random(540)  # noqa: S311 - test data, not a secret
+    passwords = [_generated_password(rng) for _ in range(2_000)]
+    assert [p for p in passwords if name not in scan(draft.format(p))] == []
 
 
 # The camelCase name boundary is case-sensitive: MYAPIKEY is one word, not MY + APIKEY, even
@@ -742,6 +773,12 @@ def test_curl_user_needs_the_curl_command(text: str, flagged: bool) -> None:
         "Connect to jane@example.com:8080",
         "Ask jane@example.com, git@github.com:acme/app2.git is broken",
         "jane@example.com 2FA-enabled account",
+        "Invite jane@example.com, 30-minute call",
+        "Reply to jane@example.com: 5-star review",
+        "Send jane@example.com, Q3-report",
+        "Contact jane@example.com. 2nd-level support will answer.",
+        "To: jane@example.com\nSOC2-report attached",
+        "| jane@example.com | 3rd-floor | open |",
         "jane@example.com about the Q3 plan",
     ],
 )

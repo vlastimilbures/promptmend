@@ -13,6 +13,7 @@ _B64_KEY = base64.b64encode(b"not-a-real-storage-account-key").decode()
 _BASIC = base64.b64encode(b"admin:" + b"Winter2026").decode()
 _PW = "Winter" + "2026!"
 _FAKE = "Zq81" + "Lm0Pw9x2"
+_GROUPS = "tuxgo7" + "-xopfYq-" + "vandoc"
 # Kept apart so a secret scanner does not read the test commands as real credentials.
 _HTTP_CLI = "curl"
 
@@ -242,6 +243,34 @@ MUST_DETECT = [
         id="url-email-user",
     ),
     pytest.param(f"ftp://deploy:{_FAKE}@example.com", "url_credentials", id="ftp-url"),
+    # Hyphenated generated passwords, and values close to a description of a password (#540).
+    pytest.param(f"Login: admin, password: {_GROUPS}", "secret_assignment", id="groups"),
+    pytest.param(f"the password is {_GROUPS}", "password_value", id="groups-prose"),
+    pytest.param(f"mật khẩu là {_GROUPS}", "password_value", id="groups-vn"),
+    pytest.param(f"**Password:** {_GROUPS}", "secret_assignment", id="groups-markdown"),
+    pytest.param(f"jane@example.com:{_GROUPS}", "credential_pair", id="groups-email"),
+    pytest.param(f"jane@example.com / {_GROUPS}", "credential_pair", id="groups-email-slash"),
+    pytest.param('{"password": "x7K9' + '-prod"}', "secret_assignment", id="hyphen-json"),
+    pytest.param("password: hunter2" + "-secret!", "secret_assignment", id="hyphen-secret"),
+    pytest.param("password: hunter2" + "-Encoded", "secret_assignment", id="ending-capital"),
+    pytest.param("password: hunter2" + "-digit", "secret_assignment", id="word-then-unit"),
+    pytest.param("password is 6-digit" + "!Xk9", "password_value", id="ending-then-more"),
+    pytest.param("password=hunter2" + "-protected", "secret_assignment", id="ending-after-equals"),
+    pytest.param(
+        "password = hunter2" + "-protected", "secret_assignment", id="ending-after-equals-sp"
+    ),
+    pytest.param(
+        "'password' => hunter2" + "-protected", "secret_assignment", id="ending-after-arrow"
+    ),
+    pytest.param(
+        'password: "hunter2' + '-protected"', "secret_assignment", id="ending-after-quote"
+    ),
+    pytest.param(
+        'password is "hunter2' + '-protected"', "password_value", id="ending-quoted-prose"
+    ),
+    pytest.param("password: Acme-2026" + "-only", "secret_assignment", id="other-ending"),
+    pytest.param("password: 2026" + "-user", "secret_assignment", id="other-unit"),
+    pytest.param("jane@example.com:hunter2" + "-protected", "credential_pair", id="ending-email"),
     pytest.param("mail _jane@example.com_ today", "email", id="email-markdown"),
     pytest.param("mail jane@example.xn--p1ai today", "email", id="email-punycode"),
     pytest.param("mail jane@example.भारत today", "email", id="email-devanagari"),
@@ -300,6 +329,23 @@ MUST_PASS = [
     pytest.param("Write docs: the password is SHA256-hashed with a salt.", id="pw-hashed"),
     pytest.param("The new password is 6-digit, numeric only.", id="pw-6-digit"),
     pytest.param("The password was bcrypt2-hashed before 2020.", id="pw-bcrypt"),
+    # The same as other people write it (#540).
+    pytest.param("Explain why the password is **base64-encoded**.", id="pw-b64-bold"),
+    pytest.param("**Password:** 6-digit, numeric only", id="md-pw-6-digit"),
+    pytest.param("- password: `bcrypt2-hashed`", id="md-pw-bcrypt"),
+    pytest.param("The password is 12-character.", id="pw-12-character"),
+    pytest.param("The password is 8-64-characters-long", id="pw-range"),
+    pytest.param("The password was 8-to-64-character before", id="pw-range-to"),
+    pytest.param("The password is 12+-character", id="pw-minimum"),
+    pytest.param("passphrase: 4-word", id="pw-4-word"),
+    pytest.param("The password is AES-256-encrypted (at rest)", id="pw-aes"),
+    pytest.param("The password is AES-256-GCM-encrypted", id="pw-aes-gcm"),
+    pytest.param("The password is hmac-sha256-signed", id="pw-hmac"),
+    pytest.param("The password is MD5/SHA1-hashed", id="pw-two-hashes"),
+    pytest.param("The password is 256-bit-encrypted", id="pw-bits"),
+    pytest.param("The password is PBKDF2-derived", id="pw-pbkdf2"),
+    pytest.param("The password is OAuth2-based", id="pw-oauth2"),
+    pytest.param("The passphrase is 90-day-old", id="pw-90-day"),
     pytest.param("Hướng dẫn đổi mật khẩu Office365 cho nhân viên mới.", id="vn-pw-product"),
     pytest.param("maxToken: 16384000", id="max-token-count"),
     pytest.param("Rename variable masterKeyId: 12345678", id="key-id"),
