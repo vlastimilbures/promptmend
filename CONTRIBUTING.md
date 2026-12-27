@@ -109,6 +109,22 @@ OpenAI ones also need `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` and are skipped wi
 uv run pytest -m live
 ```
 
+### Espanso end to end on Windows
+
+`.github/workflows/e2e-windows.yml` runs on pull requests that touch the match files, the
+deploy code or the trigger path (its `paths:` list), and by hand with `gh workflow run
+e2e-windows.yml --ref <branch>`. On GitHub's Windows machines it installs Espanso (pinned by
+hash) and the built exe, deploys, and `scripts/e2e_windows.py` types the triggers into a
+text box, against a stub on 127.0.0.1. Green means that every trigger, the `-if-` form
+included, was typed and expanded once; that the text arrived unchanged (Czech, Vietnamese,
+emoji, and CRLF line breaks in what the CLI prints); that the clipboard was restored; and
+that `espanso deploy`, `status` and `detach` work on a real install. It does not cover a
+physical keyboard, Office or browser windows, endpoint protection or a real provider. A
+control match that does not expand stops the run. The table of cases is in the job summary
+and at the end of the step's log; the logs, screenshots and texts are in the
+`e2e-evidence-…` artifacts. The script refuses to run anywhere but on a GitHub-hosted
+runner, since it rewrites the live Espanso settings.
+
 ## Ground rules
 
 - **The Espanso contract.** `improve` prints the result with no trailing newline, and every
@@ -561,6 +577,7 @@ promptmend/
 │   ├── render_prompt_template.py the -p- template's wording lines from prompts/default.md
 │   ├── bench_models.py           score models on template fidelity, latency, cost
 │   ├── check_wheel.py            CI: what an installed wheel really contains
+│   ├── e2e_windows.py            CI: the triggers typed on Windows with the real Espanso (#541)
 │   ├── brew_formula.py           release: the tap's Homebrew formula from uv.lock
 │   ├── render_diagram.py         docs/flow.mmd to README's light and dark SVGs
 │   └── release_notes.py          release: the version and its CHANGELOG notes
