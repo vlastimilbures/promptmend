@@ -4,7 +4,8 @@ These pages hold the details behind the [project README](../README.md): every op
 setting and every edge case. Each page covers one question; start with the one that matches
 what you want to do.
 
-These pages describe 0.28.0, which is not released yet; the latest release is 0.27.0.
+These pages describe `main`, which can be ahead of the version you installed. For an installed
+version's own pages, pick its tag (such as `v0.27.0`) in GitHub's branch menu.
 
 | Page | What you find there |
 |------|---------------------|
