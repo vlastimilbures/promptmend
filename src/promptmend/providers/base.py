@@ -385,11 +385,10 @@ def _exchange(call: _Call, budget: float, outcome: _Outcome) -> dict[str, object
     trickles bytes is cut off here once the budget is spent."""
     import httpx
 
-    from ..tls import verify
+    from ..tls import ca_variable, verify
 
     label, url = call.label, call.url
     trust, loopback = verify(url), is_loopback(url)
-    transport = httpx.HTTPTransport(verify=trust) if loopback else None
     limits = httpx.Timeout(budget, connect=min(budget, CONNECT_TIMEOUT_MAX))
     stop_at = time.monotonic() + budget
     timed_out = ProviderError(
@@ -397,6 +396,7 @@ def _exchange(call: _Call, budget: float, outcome: _Outcome) -> dict[str, object
     )
     content = bytearray()
     try:
+        transport = httpx.HTTPTransport(verify=trust) if loopback else None
         # httpx reads the proxy settings here, and only for a URL that is not loopback. Its
         # errors quote parts of the proxy URL, which can hold a password.
         client = httpx.Client(timeout=limits, transport=transport, verify=trust)
@@ -408,6 +408,15 @@ def _exchange(call: _Call, budget: float, outcome: _Outcome) -> dict[str, object
             f"{label}: the proxy settings cannot be used: HTTPS_PROXY, HTTP_PROXY, ALL_PROXY or "
             "the system proxy must be an http:// or https:// address (no SOCKS), and NO_PROXY a "
             "list of hosts"
+        ) from None
+    except OSError:  # an ssl.SSLError too: the CA bundle, which httpx loads here
+        variable = ca_variable()
+        if variable is None:
+            raise
+        outcome.error_kind = ERROR_TRANSPORT
+        # The path is not shown: it can name a user's folders.
+        raise ProviderError(
+            f"{label}: {variable} does not name a usable CA bundle: correct it or unset it"
         ) from None
     try:
         with (
@@ -536,7 +545,8 @@ def split_stop_note(result: str) -> tuple[str, str]:
 
 # Stop reasons (OpenRouter finish_reason, Anthropic stop_reason, Ollama done_reason) for a
 # reply that did not end normally.
-_TRUNCATING = frozenset({"length", "max_tokens"})
+_CONTEXT_FULL = "model_context_window_exceeded"
+_TRUNCATING = frozenset({"length", "max_tokens", _CONTEXT_FULL})
 _FAILED = frozenset({"error"})
 _FILTERED = frozenset({"content_filter", "refusal"})
 
@@ -552,6 +562,8 @@ def finalize_content(
       budget thinking, which only a bigger cap fixes; otherwise TRUNCATED_NOTE is appended.
       ``cap_hint`` (factory.cap_hint()) names what to raise: the cap setting this call
       used, or --max-tokens when this call passed it; empty when nothing capped it.
+    - "model_context_window_exceeded": the draft and the reply filled the model's context
+      window. As for the token cap, but a bigger cap would not help, so no ``cap_hint``.
     - "content_filter"/"refusal": with no text the request was declined; otherwise
       FILTERED_NOTE is appended.
     """
@@ -559,6 +571,11 @@ def finalize_content(
     if reason in _FAILED:
         raise ProviderError(f"{label} stopped with an error before finishing", transient=True)
     result = strip_thinking(content) if isinstance(content, str) else ""
+    if reason == _CONTEXT_FULL and not result:
+        raise ProviderError(
+            f"{label} filled the model's context window before writing any text; "
+            "shorten the draft or use another model"
+        )
     if reason in _TRUNCATING and not result:
         hint = f"; {cap_hint}" if cap_hint else ""
         raise ProviderError(f"{label} used its whole output limit before writing any text{hint}")

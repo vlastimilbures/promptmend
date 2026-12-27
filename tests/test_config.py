@@ -63,7 +63,7 @@ def test_defaults() -> None:
     assert settings.lmstudio_base_url == "http://127.0.0.1:1234/v1"
     assert settings.lmstudio_model == "local-model"
     assert settings.anthropic_base_url == "https://api.anthropic.com"
-    assert settings.anthropic_model == "claude-sonnet-5-5"
+    assert settings.anthropic_model == "claude-sonnet-5-6"
     assert settings.anthropic_api_key == ""
     assert settings.anthropic_max_tokens == 8000
     assert settings.anthropic_reasoning_effort == "low"
@@ -570,6 +570,16 @@ def test_bad_numeric_env_var_raises(
 ) -> None:
     monkeypatch.setenv(env_name, raw)
     with pytest.raises(ValueError, match=f"^{env_name} must be {expected}, got '{raw}'$"):
+        resolved_settings()
+
+
+# A whole number too large for a float is refused like any other bad one, by name.
+@pytest.mark.parametrize(
+    "env_name", ["OPENROUTER_MAX_TOKENS", "OLLAMA_NUM_CTX", "PROMPT_HISTORY_RETENTION_DAYS"]
+)
+def test_a_huge_number_names_the_setting(monkeypatch: pytest.MonkeyPatch, env_name: str) -> None:
+    monkeypatch.setenv(env_name, "9" * 400)
+    with pytest.raises(ValueError, match=f"^{env_name} must be .*a whole number"):
         resolved_settings()
 
 

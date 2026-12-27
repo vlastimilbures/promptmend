@@ -62,7 +62,7 @@ class AnthropicProvider(HttpProvider):
         if self.temperature is not None:
             payload["temperature"] = self.temperature
         # No `thinking` field: the default (adaptive) is the one setting every current Claude
-        # model accepts (Sonnet 5.5 and Opus 5.5 reject `disabled`); effort bounds it.
+        # model accepts (the 5.5 and 5.6 models reject `disabled`); effort bounds it.
         if self.effort and takes_effort(self.model):
             payload["output_config"] = {"effort": self.effort}
         data = self._post("/v1/messages", payload, anthropic_usage, headers)

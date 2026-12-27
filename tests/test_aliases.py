@@ -398,6 +398,52 @@ def test_config_unset_removes_both_names(layers: Layers, given: str, held: str) 
     assert _value("OPENROUTER_ENDPOINT") == "google-ai-studio/flex"
 
 
+# TOML values no setting takes, as written under an old name.
+WRONG_TYPES = ['["high"]', "2026-01-01", "{ x = 1 }"]
+
+
+# An old name's value of a wrong type stops the triggers only while it would be used: beside the
+# new name it is ignored, and repair mode says so.
+@pytest.mark.parametrize("value", WRONG_TYPES)
+def test_a_wrong_type_under_an_old_name(layers: Layers, value: str) -> None:
+    toml = layers.saved_mode()
+    toml.write_text(f"ANTHROPIC_EFFORT = {value}\n", "utf-8")
+    with pytest.raises(ValueError, match=r"^ANTHROPIC_EFFORT in config\.toml must be text"):
+        ConfigLayers.resolve()
+    toml.write_text(f'ANTHROPIC_EFFORT = {value}\nANTHROPIC_REASONING_EFFORT = "low"\n', "utf-8")
+    assert _value("ANTHROPIC_REASONING_EFFORT") == "low"
+    (finding,) = ConfigLayers.resolve(strict=False).findings
+    assert finding.warning
+    assert "is ignored there; remove ANTHROPIC_EFFORT" in finding.message
+
+
+# Saving a setting drops its old name whatever that holds; another setting's save leaves it.
+@pytest.mark.parametrize("value", WRONG_TYPES)
+def test_config_set_drops_a_wrong_type_under_the_old_name(layers: Layers, value: str) -> None:
+    toml = layers.saved_mode()
+    toml.write_text(f"ANTHROPIC_EFFORT = {value}\n", "utf-8")
+    assert _run("config", "set", "OLLAMA_MODEL", "m").exit_code == 0
+    assert "ANTHROPIC_EFFORT" in _table()
+    assert _run("config", "set", "ANTHROPIC_REASONING_EFFORT", "high").exit_code == 0
+    assert _table() == {
+        "config_version": 1,
+        "OLLAMA_MODEL": "m",
+        "ANTHROPIC_REASONING_EFFORT": "high",
+    }
+
+
+# `config unset` with either name removes the line it says it removed (a section is refused).
+@pytest.mark.parametrize("name", ["ANTHROPIC_EFFORT", "ANTHROPIC_REASONING_EFFORT"])
+@pytest.mark.parametrize("value", WRONG_TYPES[:2])
+def test_config_unset_removes_a_wrong_type(layers: Layers, name: str, value: str) -> None:
+    toml = layers.saved_mode()
+    toml.write_text(f"ANTHROPIC_EFFORT = {value}\n", "utf-8")
+    result = _run("config", "unset", name)
+    assert (result.exit_code, result.stderr) == (0, "")
+    assert "ANTHROPIC_REASONING_EFFORT removed from" in result.stdout
+    assert _table() == {"config_version": 1}
+
+
 # `config unset OLD` with neither name saved: nothing to do; a section under an old name is
 # refused, as for any setting (#454).
 def test_config_unset_an_old_name_keeps_the_guards(layers: Layers) -> None:

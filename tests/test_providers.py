@@ -77,9 +77,8 @@ def test_ollama_request_shape(fake_http: FakeHttp) -> None:
     OllamaProvider("http://x/", "m", timeout=7, think=True, temperature=0.2).generate(
         "draft", "sys"
     )
-    assert fake_http.client_kwargs == [
-        {"timeout": httpx.Timeout(7), "transport": None, "verify": True}
-    ]
+    (client,) = fake_http.client_kwargs
+    assert (client["timeout"], client["transport"]) == (httpx.Timeout(7), None)
     assert fake_http.calls == [
         {
             "url": "http://x/api/chat",
@@ -193,8 +192,8 @@ def test_anthropic_request_shape(fake_http: FakeHttp) -> None:
     ]
 
 
-# An effort goes out as output_config.effort; no thinking field is ever sent, since Claude
-# Sonnet 5.5 and Opus 5.5 reject `disabled` (#277).
+# An effort goes out as output_config.effort; no thinking field is ever sent, since the
+# 5.5 and 5.6 models reject `disabled` (#277).
 def test_anthropic_sends_effort(fake_http: FakeHttp) -> None:
     fake_http.reply(_anthropic_body("ok"))
     AnthropicProvider("http://x/", "m", "key", effort="low").generate("draft", "sys")
@@ -237,7 +236,7 @@ def test_anthropic_reasoning_effort_models(fake_http: FakeHttp, model: str) -> N
     assert fake_http.calls[0]["json"]["output_config"] == {"effort": "xhigh"}
 
 
-# The default Anthropic setup (#277): Claude Sonnet 5.5, effort low, an 8000-token cap that
+# The default Anthropic setup (#277): Claude Sonnet 5.6, effort low, an 8000-token cap that
 # leaves room for thinking, and neither temperature nor thinking.
 def test_anthropic_default_request_body(
     fake_http: FakeHttp, monkeypatch: pytest.MonkeyPatch
@@ -246,7 +245,7 @@ def test_anthropic_default_request_body(
     fake_http.reply(_anthropic_body("ok"))
     make_provider("anthropic", resolved_settings()).generate("draft", "sys")
     assert fake_http.calls[0]["json"] == {
-        "model": "claude-sonnet-5-5",
+        "model": "claude-sonnet-5-6",
         "max_tokens": 8000,
         "system": "sys",
         "messages": [{"role": "user", "content": "draft"}],
@@ -753,6 +752,21 @@ def test_truncated_without_text_names_the_cap_hint(
         provider.generate("d", "s")
     hint = provider.cap_hint  # type: ignore[attr-defined]
     assert str(exc.value).endswith(f"before writing any text; {hint}")
+
+
+# Claude's context window can fill before the token cap: the partial text gets the same note, and
+# with no text the marker names no cap to raise, since that would not help.
+def test_a_full_context_window_is_cut_off(fake_http: FakeHttp) -> None:
+    provider = AnthropicProvider("http://x/", "m", "k", cap_hint="raise ANTHROPIC_MAX_TOKENS")
+    fake_http.reply(_stopped("anthropic", "half a prompt", "model_context_window_exceeded"))
+    assert provider.generate("d", "s") == "half a prompt" + TRUNCATED_NOTE
+    fake_http.reply(_stopped("anthropic", None, "model_context_window_exceeded"))
+    with pytest.raises(ProviderError) as exc:
+        provider.generate("d", "s")
+    assert str(exc.value).endswith(
+        " filled the model's context window before writing any text; "
+        "shorten the draft or use another model"
+    )
 
 
 # The note names no provider-specific setting (#32).

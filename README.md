@@ -218,7 +218,7 @@ promptmend config set PROMPT_LOCAL_PROFILE default  # optional: the template, lo
 - Do not type or switch windows while it runs. Or set `PROMPT_OUTPUT=clipboard` to get the
   rewrite on the clipboard instead.
 - On Anthropic (`PROMPT_PRO_PROVIDER=anthropic`, `--provider anthropic`) the default model is
-  `claude-sonnet-5-5`; on OpenAI it is `gpt-6-luna`.
+  `claude-sonnet-5-6`; on OpenAI it is `gpt-6-luna`.
 
 More: [docs/usage.md](https://github.com/vlastimilbures/promptmend/blob/main/docs/usage.md)
 (profiles per trigger, clipboard output, the `-if-` form, your own triggers).

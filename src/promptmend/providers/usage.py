@@ -299,14 +299,17 @@ def openrouter_usage(body: Mapping[str, object], usage: AttemptUsage) -> Attempt
 
 
 def anthropic_usage(body: Mapping[str, object], usage: AttemptUsage) -> AttemptUsage:
-    """Anthropic's four token counts, which do not overlap; it reports no cost."""
+    """Anthropic's four token counts, which do not overlap, and the part of the output spent
+    thinking; it reports no cost."""
     data = _dict(body.get("usage"))
+    details = _dict(data.get("output_tokens_details"))
     return dataclasses.replace(
         _common(body, usage),
         input_uncached=_count(data.get("input_tokens")),
         cache_read=_count(data.get("cache_read_input_tokens")),
         cache_write=_count(data.get("cache_creation_input_tokens")),
         output=_count(data.get("output_tokens")),
+        reasoning=_count(details.get("thinking_tokens")),
     )
 
 

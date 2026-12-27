@@ -81,7 +81,7 @@ problem rather than a model one. By default a run renders the same fictitious pe
 its outputs in `bench-out/<UTC timestamp>/`. `--persona env` renders your own persona instead;
 keep those outputs to yourself.
 
-Every result below the first table was scored before the persona and "None"/`[REVIEW` checks
+Every result below the first table, except the Claude trials, was scored before the persona and "None"/`[REVIEW` checks
 and the `INPUTS`-free `kept` were added (#48, after 0.17.0), so it is not directly comparable
 with a later run: the new checks can only lower a pass count, and `kept` can only drop. Re-run
 both prompts with the same bench before comparing them, as the first table does.
@@ -165,6 +165,41 @@ new prompt's wins were the persona; without the six pairs judged on it, the old 
 to 19, a difference a sign test does not separate from chance (p = 0.19, one run per pair).
 The judges named run-to-run differences (an invented detail, a sharper work step) rather than
 anything the change touches.
+
+### Claude models (indicative): prompt of v0.19.0
+
+Run on 2026-12-26 with the shipped prompt, unchanged since v0.19.0. The calls did not go
+through the Anthropic provider: the Claude Code CLI sent each draft with the prompt as its
+system prompt, on a subscription, and added about 900 tokens of its own text. The checks are
+the benchmark's own, but the times are only a guide and a run with an API key can differ. The
+costs are list prices without prompt caching, which the provider does not use. `--suite all` and `--suite holdout`, `--persona
+example`; 3 runs per draft (Haiku above `low`: 2 on core and edge, holdout only at `medium`;
+Sonnet and Opus at `medium`: core and holdout only):
+
+| Model | Effort | core and edge | holdout | p50 | p95 | $ per rewrite |
+|-------|--------|---------------|---------|-----|-----|---------------|
+| Claude Sonnet 5.6 (default) | `low` | 108/108 | 24/24 | 4.7 s | 9.8 s | 0.023 |
+| Claude Sonnet 5.6 | `medium` | 24/24 (core) | 24/24 | 5.3 s | 11.2 s | 0.024 |
+| Claude Opus 5.6 | `low` | 108/108 | 24/24 | 6.3 s | 14.2 s | 0.048 |
+| Claude Opus 5.6 | `medium` | 24/24 (core) | 24/24 | 8.0 s | 18.0 s | 0.051 |
+| Claude Sonnet 5.5 (previous default) | `low` | 94/108 | 23/24 | 5.1 s | 10.0 s | 0.023 |
+| Claude Haiku 5.5 | `low` | 57/108 | 14/24 | 3.6 s | 12.4 s | 0.0013 |
+| Claude Haiku 5.5 | `medium` | 54/72 | 16/24 | 8.2 s | 19.4 s | 0.0017 |
+| Claude Haiku 5.5 | `high` | 59/72 | not run | 13.2 s | 30.4 s | 0.0025 |
+
+Times and cost are those of core and edge (of core alone for Sonnet and Opus at `medium`, so
+not comparable with their `low` rows). Sonnet 5.5's failures were mostly the wrong review or
+planning step (`icaap`, `cap-thread`, `memo`) and "None" followed by a `[REVIEW` flag (`client`,
+`persona`). Haiku 5.5 often answers the draft instead of rewriting it. With the draft in tags
+and one line asking for the rewrite after it, it mostly stopped doing that, but still failed
+many checks (48/72 passed at `low`, 55/72 at `medium`), so it is not recommended for
+`default`.
+
+Claude Opus 5.6 also judged run 1 of all 44 drafts in blind pairs, each pair in both orders; a
+win counts only when both orders agree. Sonnet 5.6 won 32 against Sonnet 5.5, which won none
+(12 undecided); the judge most often named limits that Sonnet 5.5 had invented. Against Opus
+5.6 it won 14 and lost 11 (19 undecided). The judging script and verdicts are not in the
+repository.
 
 ### Prompt of v0.14.0 (to v0.18.0)
 

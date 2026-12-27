@@ -79,7 +79,7 @@ Each is safe to leave:
 
 | File | Folder | What it is, and when it goes |
 |------|--------|------------------------------|
-| `history.spool.<id>.tmp` | data | A history write killed before it put the file in place. `stats`, `history last`, `history export` and `doctor` delete one older than a minute, `promptmend history reset` every one. The `history.lost.<pid>.tmp` and `history.spool.<pid>.tmp` of 0.27.0 and earlier go the same way. |
+| `history.spool.<id>.tmp` | data | A history write killed before it put the file in place. `stats`, `history last`, `history export`, `history prune` and `doctor` delete one older than a minute, `promptmend history reset` every one. The `history.lost.<pid>.tmp` and `history.spool.<pid>.tmp` of 0.27.0 and earlier go the same way. |
 | `history.spool` | data | The waiting records of 0.27.0 and earlier, all in one file. The next recorded run stores them and deletes it. |
 | `history.lost` | data | The lost writes 0.27.0 and earlier counted. doctor still adds them to its count; `promptmend history reset` deletes the file. |
 | `history.lost.lock`, `history.lost.lock.<32 hex digits>.stale` | data | Locks 0.27.0 or earlier left when it was killed. Nothing uses them now; `promptmend history reset` deletes them. |
@@ -228,10 +228,11 @@ root there, so such a network usually needs no setting.
 To trust a specific CA bundle instead, set `SSL_CERT_FILE` (a PEM file) or `SSL_CERT_DIR` (a
 folder of certificates) as an environment variable where Espanso sees it, as for
 [Proxies](#proxies); a settings file cannot set them. Either one replaces the trust store for
-every https call. If the trust store cannot be used on a system, calls are checked against the
-CA bundle that ships with httpx (certifi), as earlier releases always did. `promptmend doctor`
-shows which one applies (`tls`), and warns when either variable names a file or folder that
-is not there.
+every https call; an `SSL_CERT_FILE` that is missing or not a CA bundle stops those calls with a
+marker that names the variable. A plain `http://` call, as to a local server, ignores both. If
+the trust store cannot be used on a system, calls are checked against the CA bundle that ships
+with httpx (certifi), as earlier releases always did. `promptmend doctor` shows which one
+applies (`tls`), and warns when either variable names a file or folder that is not there.
 
 An `https://` proxy URL is the exception: the proxy's own certificate is checked by httpcore
 (httpx's connection layer) with `ssl.create_default_context()` plus certifi's bundle, so
@@ -278,8 +279,8 @@ cap (the `OPENROUTER_PRO_*` rows). On Anthropic and OpenAI it keeps that provide
 effort and cap ([Anthropic](#anthropic), [OpenAI](#openai): `OPENAI_MODEL` is already the pro
 model). Every provider takes the two `PROMPT_PRO_*` rows below. Ollama and LM Studio have no
 pro tier. On Anthropic the pro tier sends `PROMPT_PRO_PROFILE` (empty: `PROMPT_PROFILE`, the
-`default` profile) as everywhere, but the [benchmark](benchmark.md) has not scored that
-combination. With every setting left as shipped, the pro tier runs exactly as before this choice
+`default` profile) as everywhere; that combination was scored only in
+[trials outside the provider](benchmark.md#claude-models-indicative-prompt-of-v0190). With every setting left as shipped, the pro tier runs exactly as before this choice
 existed: OpenRouter, `openai/gpt-6-luna` on the `openai` endpoint at effort `low`.
 
 | Setting | Default | Purpose |
@@ -297,9 +298,9 @@ existed: OpenRouter, `openai/gpt-6-luna` on the `openai` endpoint at effort `low
 | Setting | Default | Purpose |
 |---------|---------|---------|
 | `ANTHROPIC_API_KEY` | — | Required for Anthropic |
-| `ANTHROPIC_MODEL` | `claude-sonnet-5-5` | Model (Claude Sonnet 5.5); `claude-sonnet-5` keeps Claude Sonnet 5 |
-| `ANTHROPIC_MAX_TOKENS` | `8000` | Output cap. Current Claude models think before they answer, and that thinking counts against the cap although its text is never shown, so the cap leaves room for both. Thinking is billed as output: the most one call can cost in output rose from 2,400 to 8,000 tokens (about $0.024 to $0.08 at Claude Sonnet 5.5's $10 per million output tokens), and a long reply may now end on the time-limit marker rather than the output-limit one |
-| `ANTHROPIC_REASONING_EFFORT` | `low` | `low`, `medium`, `high`, `xhigh` or `max`, sent as `output_config.effort`: how much Claude thinks before it writes the rewrite. Claude Sonnet 5.5 rejects `thinking: disabled`; `low` is the low-latency setting this provider uses, with short or no thinking on a simple draft. Never sent to a model without an effort control: Claude Sonnet 4.5, Haiku 4.5, Opus 4.1, Opus 4, Sonnet 4 and every Claude 3 or 2 model (ids starting `claude-sonnet-4-5`, `claude-haiku-4-5`, `claude-opus-4-1`, `claude-opus-4-0`, `claude-opus-4-2025`, `claude-sonnet-4-0`, `claude-sonnet-4-2025`, `claude-3`, `claude-2`). A level the model does not take (`xhigh` on a 4.6 model, `xhigh` or `max` on Opus 4.5) is sent as set and comes back as HTTP 400. Empty omits it. `--effort` does not set it |
+| `ANTHROPIC_MODEL` | `claude-sonnet-5-6` | Model (Claude Sonnet 5.6); `claude-sonnet-5-5` keeps Claude Sonnet 5.5. Why this one, and why not Claude Haiku 5.5: [Model benchmark](benchmark.md#claude-models-indicative-prompt-of-v0190) |
+| `ANTHROPIC_MAX_TOKENS` | `8000` | Output cap. Current Claude models think before they answer, and that thinking counts against the cap although its text is never shown, so the cap leaves room for both. Thinking is billed as output: the most one call can cost in output rose from 2,400 to 8,000 tokens (about $0.024 to $0.08 at Claude Sonnet 5.6's $10 per million output tokens), and a long reply may now end on the time-limit marker rather than the output-limit one |
+| `ANTHROPIC_REASONING_EFFORT` | `low` | `low`, `medium`, `high`, `xhigh` or `max`, sent as `output_config.effort`: how much Claude thinks before it writes the rewrite. Claude Sonnet 5.6 rejects `thinking: disabled`; `low` is the low-latency setting this provider uses, with short or no thinking on a simple draft. Never sent to a model without an effort control: Claude Sonnet 4.5, Haiku 4.5, Opus 4.1, Opus 4, Sonnet 4 and every Claude 3 or 2 model (ids starting `claude-sonnet-4-5`, `claude-haiku-4-5`, `claude-opus-4-1`, `claude-opus-4-0`, `claude-opus-4-2025`, `claude-sonnet-4-0`, `claude-sonnet-4-2025`, `claude-3`, `claude-2`). A level the model does not take (`xhigh` on a 4.6 model, `xhigh` or `max` on Opus 4.5) is sent as set and comes back as HTTP 400. Empty omits it. `--effort` does not set it |
 | `ANTHROPIC_TEMPERATURE` | *(empty)* | Sampling temperature for Anthropic; empty sends none, since current Claude models (Opus 4.7, Sonnet 5 and later) return HTTP 400 for a temperature (most for any value, the rest for any but the default). A set value is sent as is, so set it only for a model that accepts one |
 | `ANTHROPIC_BASE_URL` | `https://api.anthropic.com` | API endpoint; must be `https://` |
 
@@ -412,7 +413,8 @@ What to do:
 
 - **In `config.toml`:** nothing. The next save of the file (by `promptmend config set`, setup
   or the interface) rewrites an old name to the new one. `promptmend config set` with an old
-  name saves the new one, and `promptmend config unset` with either name removes both.
+  name saves the new one, and `promptmend config unset` with either name removes both. An old
+  name whose value is of the wrong type (a list, a section) goes when that setting is saved.
 - **In a `.env` or a shell profile:** rename it yourself before 0.30.0.
 
 How an old name is read until then:

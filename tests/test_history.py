@@ -610,6 +610,83 @@ def test_a_spooled_record_is_stored_by_the_next_write(
     assert len(_rows(store, "attempts")) == 1
 
 
+# SQLite holds signed 64-bit integers: a count outside them is not stored, the run is.
+def test_a_count_sqlite_cannot_hold_is_left_out(store: HistoryStore) -> None:
+    attempt = _attempt(output=2**63, input_uncached=2**63 - 1, cache_read=-(2**63) - 1)
+    assert store.record(_op(), [attempt])
+    (row,) = _rows(store, "attempts")
+    assert (row["output"], row["input_uncached"], row["cache_read"]) == (None, 2**63 - 1, None)
+    # Nor does a waiting record that holds one stop a later write.
+    entry = _entry(_ids(1)[0])
+    entry["attempts"][0]["output"] = 2**63
+    _wait(store, entry)
+    assert store.record(_op())
+    assert (store.health().spooled, _lost(store)) == (0, 0)
+
+
+def _wait_refused(store: HistoryStore, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Three waiting files, the middle one with a record that passes validation and that SQLite
+    refuses; returns their ids."""
+    ids = _ids(3)
+    for op_id in ids:
+        entry = _entry(op_id)
+        if op_id == ids[1]:
+            entry["attempts"][0]["output"] = 2**63
+        _wait(store, entry, name=f"{history_spool.SPOOL_NAME}.{op_id}.json")
+    monkeypatch.setattr(history, "_int", lambda value: value)
+    return ids
+
+
+# A waiting record SQLite refuses costs neither the new record nor, at the next replay, the
+# other waiting ones; it is counted as lost once and not tried again.
+def test_a_refused_waiting_record_blocks_nothing(
+    store: HistoryStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ids = _wait_refused(store, monkeypatch)
+    new = _op()
+    assert store.record(new, [_attempt()])
+    assert _stored(store) == [new["id"]]
+    assert (store.health().spooled, _lost(store)) == (3, 0)
+    assert store.replay() == 2
+    assert _stored(store) == sorted([ids[0], ids[2], new["id"]])
+    assert (store.health().spooled, _lost(store)) == (0, 1)
+    assert store.replay() == 0
+    assert _lost(store) == 1
+
+
+# The one spool file of 0.27.0 holds many records: only the refused one is lost.
+def test_a_refused_record_leaves_the_others_of_its_file(
+    store: HistoryStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ids = _ids(3)
+    entries = [_entry(op_id) for op_id in ids]
+    entries[1]["attempts"][0]["output"] = 2**63
+    _wait(store, *entries)
+    monkeypatch.setattr(history, "_int", lambda value: value)
+    assert store.replay() == 2
+    assert _stored(store) == sorted([ids[0], ids[2]])
+    assert (store.health().spooled, _lost(store)) == (0, 1)
+
+
+# A lock met while the files are stored one by one ends the replay: what is left waits, uncounted.
+def test_a_lock_while_storing_each_file_loses_nothing(
+    store: HistoryStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _wait_refused(store, monkeypatch)
+    real, calls = store._write, []
+
+    def write(records: list[history_spool.Record], *args: Any) -> None:
+        calls.append(len(records))
+        if len(calls) == 2:
+            raise sqlite3.OperationalError("database is locked")
+        real(records, *args)
+
+    monkeypatch.setattr(store, "_write", write)
+    assert store.replay() == 0
+    assert calls == [3, 1]
+    assert (store.health().spooled, _lost(store)) == (3, 0)
+
+
 def test_the_spool_holds_only_the_allowlisted_columns(
     store: HistoryStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1557,6 +1634,15 @@ def test_prune_deletes_old_operations_and_their_attempts(store: HistoryStore) ->
     assert store.health().operations == 0
     with pytest.raises(ValueError, match="negative"):
         store.prune(older_than=timedelta(days=-1))
+
+
+# A waiting record older than the limit goes too, instead of coming back at the next replay;
+# also when no database exists yet.
+def test_prune_deletes_old_waiting_records(store: HistoryStore) -> None:
+    _wait(store, _entry(_ids(1)[0]))
+    assert store.prune(older_than=timedelta(0)) == 1
+    assert store.replay() == 0
+    assert store.health().operations == 0
 
 
 # record(prune=True), the trigger recorder's write, also deletes a batch of old operations,
