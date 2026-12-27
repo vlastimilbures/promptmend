@@ -55,6 +55,14 @@ All notable changes to this project are documented here. The format follows
 - `promptmend espanso detach --dry-run` (#405), as `deploy --dry-run`: it lists what a
   detach would remove, keep or forget, with the same decisions, then stops. No file is
   removed, the deploy record is not changed and Espanso is not restarted.
+- `promptmend profiles new NAME [--from default|general]` copies a built-in profile into your
+  profile folder and never overwrites a file; the Profiles tab's New button does the same and
+  opens the copy in your editor (#545).
+- Set default on the Profiles tab asks for which tier: standard (`PROMPT_PROFILE`), pro
+  (`PROMPT_PRO_PROFILE`) or local (`PROMPT_LOCAL_PROFILE`). The tab shows the profile each
+  tier uses now (#545).
+- The Checks tab's Time start-up button measures what `promptmend doctor --timing` does and
+  shows its table (#545).
 
 ### Changed
 - Anthropic (`--provider anthropic`, `PROMPT_PRO_PROVIDER=anthropic`, the commented-out `-ic-`):

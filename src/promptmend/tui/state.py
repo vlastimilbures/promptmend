@@ -67,13 +67,19 @@ class Target:
 
     def command(self, action: str, *argv: str) -> str:
         """`promptmend espanso ACTION` with the options that make it act on this target."""
-        options = [("--espanso-dir", self.espanso_dir)]
-        if action == "deploy":  # detach takes no --launcher
-            options.append(("--launcher", self.launcher))
-        for option, value in options:
+        options = self.options(launcher=action == "deploy")  # detach takes no --launcher
+        return teach.equivalent("espanso", action, *argv, *options)
+
+    def options(self, *, launcher: bool = True) -> tuple[str, ...]:
+        """The command-line options that name this target; none for the default one."""
+        given = [("--espanso-dir", self.espanso_dir)]
+        if launcher:
+            given.append(("--launcher", self.launcher))
+        argv: tuple[str, ...] = ()
+        for option, value in given:
             if value is not None:
                 argv += (option, teach.WITHHELD if looks_like_a_key(value) else value)
-        return teach.equivalent("espanso", action, *argv)
+        return argv
 
 
 DEFAULT_TARGET = Target()

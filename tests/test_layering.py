@@ -15,9 +15,17 @@ import pytest
 import promptmend
 
 PACKAGE = Path(promptmend.__file__).parent
-# Typer-free: setup's core, the settings services and checks, doctor, its --timing and the Try
-# tab's run.
-TYPER_FREE = ("setup_flow", "settings_service", "settings_checks", "doctor", "timing", "try_run")
+# Typer-free: setup's core, the settings and profile services, the checks, doctor, its --timing
+# and the Try tab's run.
+TYPER_FREE = (
+    "setup_flow",
+    "settings_service",
+    "settings_checks",
+    "profile_service",
+    "doctor",
+    "timing",
+    "try_run",
+)
 # What a Typer-free module never imports: the frameworks, and the modules that load them.
 TYPER_MODULES = ("typer", "click", "textual", "promptmend.cli", "promptmend.trigger")
 COMMANDS = "promptmend.commands"

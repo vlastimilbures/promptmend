@@ -163,6 +163,7 @@ read gives the `[role]` placeholder. See [Persona](profiles.md#persona).
 | `promptmend config validate` | Checks the settings as `improve` reads them and the profiles they name, and flags a `PROMPT_PERSONA` that the gate's patterns match and an OpenRouter model saved as `model@endpoint`. A gate pack that `PROMPT_GATE_PACKS` leaves off prints a `note:` line, not a problem, as does an old name of a [renamed setting](configuration.md#renamed-settings) |
 | `promptmend secrets set NAME [--stdin]` / `status` / `remove NAME` | Saves a key from a hidden prompt or stdin (never an argument); shows whether each key is set and where from, never the value; deletes one |
 | `promptmend profiles list` | Lists built-in and your own profiles and their state |
+| `promptmend profiles new NAME [--from default\|general]` | Copies a built-in profile (`default` without `--from`) to `NAME.md` in [your profile folder](profiles.md#your-own-profiles), to edit there. A built-in's name or one no `--profile` could select is a usage error (exit 2); a file that exists is never overwritten (exit 1) |
 | `promptmend espanso deploy [--dry-run]` / `status [--launcher PATH]` / `detach [--dry-run]` | Writes, checks or removes the match files; each `--dry-run` shows what it would do and changes nothing. `status --launcher` names the CLI path to compare the matches against. See [Managing the match files](usage.md#managing-the-match-files) |
 | `promptmend stats [--by trigger\|provider\|model\|day] [--json] [--verbose]` | Calls, latency, tokens and costs from the [usage history](privacy.md#usage-history); `--verbose` also says what the history records and how to read the numbers (below) |
 | `promptmend history last [-n N] [--json]` | The newest runs first (10 by default, `-n` from 1 to 1000), one line each: the time in this machine's local time zone, the trigger, the outcome, the error kind, the latency in ms, the provider and the model. After a retry, the provider, model and error kind are the last request's; a run that made no request (`persona`, a draft blocked before it was sent) shows `-` there. With `PROMPT_HISTORY=false` it says so and still lists what was recorded before. `--json` gives the same runs with their stored names (`occurred_at_utc`, `latency_ms`, `attempts`, …) and the times in UTC, as stored |
@@ -233,6 +234,9 @@ took.
   timed, with `launcher_note` saying why), `drift_note` (null unless the deployed matches
   call another launcher), `interpreter`, `runs` (each with `command`, `via`, `status`, `cold_ms`, `warm_median_ms`, `warm_runs` and
   `message`) and `checks_ms`.
+
+The Checks tab's Time start-up button runs the same measurement with the default `--runs` and
+no clipboard test, and shows the same table.
 
 ## How management commands behave
 

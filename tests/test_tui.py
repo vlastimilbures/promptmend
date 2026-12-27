@@ -12,6 +12,7 @@ import json
 import os
 import re
 import sys
+import tomllib
 from collections.abc import Callable, Iterator
 from decimal import Decimal
 from pathlib import Path
@@ -1643,7 +1644,8 @@ def _focused_id(app: ManageApp) -> str | None:
     ("tab", "button", "field"),
     [
         ("6", "#smoke", "provider"),
-        ("3", "#set-profile", "profile"),
+        ("3", "#new-profile", "name"),
+        ("3", "#set-profile", "tier"),
         ("5", "#export", "format"),
         ("5", "#prune", "days"),
     ],
@@ -3235,6 +3237,103 @@ def test_checks_test_call_works_on_the_quick_state(
     assert called == [resolved_settings().provider]
 
 
+# The Checks tab's Time start-up: timing.py's measurement, here with its runs replaced.
+def test_checks_time_startup_shows_the_table(
+    espanso: FakeRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    release = threading.Event()
+    envs: list[dict[str, str]] = []
+
+    def time_runs(argv: Any, env: Any, runs: int, expect: Any) -> tuple[list[float], str | None]:
+        assert release.wait(10)
+        envs.append(dict(env))
+        return [0.25] + [0.125] * runs, None
+
+    monkeypatch.setattr(smoke, "time_runs", time_runs)
+    monkeypatch.setenv("OPENROUTER_API_KEY", KEY)
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await pilot.press("6")
+        await settle(pilot)
+        checks = pane(app, "diagnostics")
+        button = checks.query_one("#time-startup", Button)
+        button.press()
+        button.press()  # a double press times once
+        await until(pilot, lambda: button.disabled)
+        assert "Timing start-up" in checks.last_message
+        app.reload()  # a reload meanwhile leaves the button disabled
+        await pilot.pause()
+        assert button.disabled
+        release.set()
+        await settle(pilot)
+        assert not button.disabled
+        assert checks.last_message == "Timed start-up; the table is below."
+        assert app.session[-1].command == "promptmend doctor --timing --no-clipboard"
+        text = _rendered(checks, "#timing")
+        assert re.search(r"improve \(-i-\) +interpreter +250 +125\n", text)
+        assert "doctor's checks: version" in text
+        await settle(pilot)
+        assert on_screen(app, "#timing")
+        assert len(app.session) == 1
+
+    drive(scenario, size=(80, 24))
+    assert envs
+    assert all(env["OPENROUTER_API_KEY"] == smoke.PLACEHOLDER_KEY for env in envs)
+    assert all(env["PROMPT_HISTORY"] == "false" for env in envs)
+
+
+def test_quitting_does_not_wait_for_the_timing(
+    espanso: FakeRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    started, release, ended = threading.Event(), threading.Event(), threading.Event()
+
+    def time_runs(*_: Any) -> tuple[list[float], str | None]:
+        started.set()
+        release.wait(10)
+        ended.set()
+        return [], "stopped"
+
+    monkeypatch.setattr(smoke, "time_runs", time_runs)
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await pilot.press("6")
+        await settle(pilot)
+        app.screen.query_one("#time-startup", Button).press()
+        await until(pilot, started.is_set)
+
+    drive(scenario)
+    assert not ended.is_set()
+    release.set()
+
+
+def test_checks_time_startup_reports_a_failure(
+    espanso: FakeRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from promptmend import timing
+
+    monkeypatch.setattr(smoke, "time_runs", lambda *_: ([0.1], "exit code 1"))
+
+    def bug(*args: Any) -> None:
+        raise RuntimeError("kaput")
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await pilot.press("6")
+        await press(app, pilot, "#time-startup")
+        checks = pane(app, "diagnostics")
+        assert " failed, see the table below" in checks.last_message
+        assert "failed: exit code 1" in _rendered(checks, "#timing")
+        monkeypatch.setattr(timing, "timing", bug)
+        await press(app, pilot, "#time-startup")
+        assert checks.last_message == "error: unexpected RuntimeError: kaput"
+        assert not checks.query_one("#time-startup", Button).disabled
+
+    drive(scenario)
+
+
 # --- Profiles -----------------------------------------------------------------------------
 
 
@@ -3281,6 +3380,140 @@ def test_profiles_set_default_and_edit_in_editor(
     drive(scenario)
     assert edited == [path]
     assert 'PROMPT_PROFILE = "mine"' in (saved / "config.toml").read_text("utf-8")
+
+
+@pytest.mark.parametrize(
+    ("tier", "name"),
+    [
+        ("standard", "PROMPT_PROFILE"),
+        ("pro", "PROMPT_PRO_PROFILE"),
+        ("local", "PROMPT_LOCAL_PROFILE"),
+    ],
+)
+def test_set_default_saves_the_picked_tier(
+    saved: Path, espanso: FakeRunner, tier: str, name: str
+) -> None:
+    _user_profile()
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await pilot.press("3")
+        await press(app, pilot, "#set-profile")
+        await fill(app, pilot, tier=tier, profile="mine")
+        assert app.session[-1].command == f"promptmend config set {name} mine"
+
+    drive(scenario)
+    table = tomllib.loads((saved / "config.toml").read_text("utf-8"))
+    assert {k: v for k, v in table.items() if k.startswith("PROMPT_")} == {name: "mine"}
+
+
+def _default_for(app: ManageApp) -> dict[str, str]:
+    """The Profiles table: each row's key and its last column."""
+    from textual.widgets import DataTable
+
+    table = pane(app, "profiles").query_one("#profiles", DataTable)
+    return {str(key.value): str(table.get_row(key)[-1]) for key in table.rows}
+
+
+def test_the_profiles_tab_shows_what_each_tier_uses(
+    espanso: FakeRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An empty pro or local setting follows PROMPT_PROFILE, as a call does; a file that no
+    trigger uses (general.md without the opt-in) is no tier's default."""
+    for name in ("mine", "general"):
+        _user_profile(name)
+    monkeypatch.setenv("PROMPT_PROFILE", "mine")
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await pilot.press("3")
+        await settle(pilot)
+        rows = {"default": "", "general": "local", "user:general": "", "user:mine": "standard, pro"}
+        assert _default_for(app) == rows
+        text = _rendered(pane(app, "profiles"), "#profile-settings")
+        assert "Pro: mine (PROMPT_PRO_PROFILE is empty: PROMPT_PROFILE)" in text
+        assert "Local: general (PROMPT_LOCAL_PROFILE)" in text
+        monkeypatch.setenv("PROMPT_LOCAL_PROFILE", "")
+        monkeypatch.setenv("PROMPT_PRO_PROFILE", "general")
+        monkeypatch.setenv("PROMPT_PROFILE_OVERRIDES", "general")
+        app.reload()
+        await settle(pilot)
+        assert _default_for(app) == rows | {
+            "general": "",
+            "user:general": "pro",
+            "user:mine": "standard, local",
+        }
+        text = _rendered(pane(app, "profiles"), "#profile-settings")
+        assert "Local: mine (PROMPT_LOCAL_PROFILE is empty: PROMPT_PROFILE)" in text
+
+    drive(scenario)
+
+
+def test_new_profile_is_created_and_opened_in_the_editor(
+    espanso: FakeRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from promptmend.prompt_builder import PROFILES, user_profiles_dir
+
+    path = user_profiles_dir() / "mine.md"
+    edited: list[bytes] = []
+
+    def editor(target: Path) -> int:
+        assert target == path
+        edited.append(target.read_bytes())
+        return 0
+
+    monkeypatch.setattr(profiles_pane, "run_editor", editor)
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        from contextlib import nullcontext
+
+        monkeypatch.setattr(app, "suspend", nullcontext)
+        await pilot.press("3")
+        await press(app, pilot, "#new-profile")
+        await fill(app, pilot, name="mine", source="general")
+        entry = app.session[-1]
+        assert entry.command == "promptmend profiles new mine --from general"
+        assert not entry.error
+        profiles = pane(app, "profiles")
+        assert isinstance(profiles, profiles_pane.ProfilesPane)
+        assert profiles.selected() == path  # the cursor is on the new row
+        # Again: refused, and the editor stays closed.
+        await press(app, pilot, "#new-profile")
+        await fill(app, pilot, name="mine")
+        assert "exists already" in profiles.last_message
+        await press(app, pilot, "#new-profile")
+        await fill(app, pilot, name=KEY)
+        assert "looks like a key" in profiles.last_message
+        assert KEY not in repr(app.session)
+
+    drive(scenario)
+    assert edited == [f"{PROFILES['general']}\n".encode()]
+
+
+def test_a_new_profile_is_listed_when_the_editor_cannot_open(espanso: FakeRunner) -> None:
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await pilot.press("3")
+        await press(app, pilot, "#new-profile")
+        await fill(app, pilot, name="mine")
+        assert "cannot hand over" in pane(app, "profiles").last_message
+        assert [p.name for p in _state(app).profiles] == ["mine"]
+
+    drive(scenario)
+
+
+@pytest.mark.parametrize("button", ["#new-profile", "#set-profile"])
+def test_the_profile_dialogs_fit_80x24(espanso: FakeRunner, button: str) -> None:
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await pilot.press("3")
+        for id_ in ("#new-profile", "#set-profile", "#edit-profile"):
+            assert on_screen(app, id_)
+        await press(app, pilot, button)
+        assert isinstance(app.screen, FormModal)
+        for item in app.screen.fields:
+            app.screen.query_one(f"#{item.id}").focus()
+            await settle(pilot)
+            assert on_screen(app, f"#{item.id}"), item.id
+            assert on_screen(app, "#submit")
+
+    drive(scenario, size=(80, 24))
 
 
 def test_profiles_editor_unsupported_terminal(

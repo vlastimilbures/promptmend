@@ -725,6 +725,7 @@ REQUIRED: dict[tuple[str, ...], list[str]] = {
     ("config", "unset"): ["PROMPT_PROFILE"],
     ("secrets", "set"): ["OPENROUTER_API_KEY"],
     ("secrets", "remove"): ["OPENROUTER_API_KEY"],
+    ("profiles", "new"): ["mine"],
 }
 BASE: dict[tuple[str, ...], list[str]] = {
     ("setup",): ["--non-interactive", "--no-smoke-test"],
@@ -801,6 +802,7 @@ def _commands(espanso: Path) -> dict[tuple[str, ...], list[list[str]]]:
         ("secrets", "status"): [["secrets", "status"]],
         ("secrets", "remove"): [["secrets", "remove", "OPENROUTER_API_KEY", "--yes"]],
         ("profiles", "list"): [["profiles", "list"]],
+        ("profiles", "new"): [["profiles", "new", "mine", "--from", "general"]],
         ("stats",): [["stats"], ["stats", "--json", "--by", "day"]],
         ("history", "last"): [["history", "last"], ["history", "last", "-n", "3", "--json"]],
         ("history", "export"): [
@@ -1678,6 +1680,55 @@ def test_profiles_list(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "mine: added" in result.stdout
     assert "general: shadowed" in result.stdout
     assert "default-pro" not in result.stdout  # the retired name is gone (#414)
+
+
+@pytest.mark.parametrize("source", ["default", "general"])
+def test_profiles_new_copies_a_built_in(source: str) -> None:
+    from promptmend.prompt_builder import PROFILES, system_prompt
+
+    args = [] if source == "default" else ["--from", source]
+    result = _run("profiles", "new", "mine", *args)
+    path = paths.user_config_dir() / "profiles" / "mine.md"
+    assert (result.exit_code, result.stderr) == (0, "")
+    assert f"Created {path}, a copy of {source}." in result.stdout
+    assert path.read_bytes() == f"{PROFILES[source]}\n".encode()
+    assert system_prompt("mine", "I am me.") == system_prompt(source, "I am me.")
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["default"], "default is a built-in profile"),
+        (["Mine"], "'Mine' cannot be a profile name"),
+        (["../mine"], "cannot be a profile name"),
+        (["con"], "'con' cannot be a profile name"),
+        ([""], "'' cannot be a profile name"),
+        (["mine", "--from", "other"], "Choose from: default, general"),
+    ],
+)
+def test_profiles_new_refuses_what_the_loader_would_not_take(args: list[str], message: str) -> None:
+    result = _run("profiles", "new", *args)
+    assert result.exit_code == common.USAGE
+    assert message in result.stderr
+    assert not (paths.user_config_dir() / "profiles").exists()
+
+
+def test_profiles_new_never_overwrites(monkeypatch: pytest.MonkeyPatch) -> None:
+    from promptmend import profile_service
+
+    folder = paths.user_config_dir() / "profiles"
+    folder.mkdir(parents=True)
+    path = folder / "mine.md"
+    path.write_text("my own", "utf-8")
+    result = _run("profiles", "new", "mine")
+    assert result.exit_code == common.FAILED
+    assert "exists already; nothing was changed" in result.stderr
+    # Nor a file saved there between the first look and the write.
+    looks = iter([False, True])
+    monkeypatch.setattr(profile_service, "lexists", lambda _: next(looks))
+    assert _run("profiles", "new", "mine").exit_code == common.FAILED
+    assert path.read_text("utf-8") == "my own"
+    assert list(folder.iterdir()) == [path]
 
 
 # --- espanso deploy --dry-run -------------------------------------------------------------

@@ -69,11 +69,17 @@ in the [config folder](configuration.md#files-and-folders), for example
 `~/.config/promptmend/profiles/<name>.md` (`%APPDATA%\promptmend\profiles\<name>.md` on
 Windows).
 
-1. Create `<name>.md` holding the system prompt as plain text. It may use `{{PERSONA_RULE}}`,
-   like the built-ins, where your persona should be applied.
-2. Select it by its name: `--profile <name>`, `PROMPT_PROFILE`, `PROMPT_PRO_PROFILE` or
-   `PROMPT_LOCAL_PROFILE`.
-3. Check it with `promptmend profiles list`.
+1. Run `promptmend profiles new <name>`, which copies `default` (or `general`, with
+   `--from general`) into that folder and never overwrites a file; the Profiles tab's New
+   button does the same and opens the copy in your editor. Or write `<name>.md` yourself.
+2. Edit it: the file is the system prompt as plain text. `{{PERSONA_RULE}}` marks where your
+   persona is applied, as in `default`.
+3. Select it by its name: `--profile <name>`, `PROMPT_PROFILE`, `PROMPT_PRO_PROFILE` or
+   `PROMPT_LOCAL_PROFILE` (the Profiles tab's Set default asks which).
+4. Check it with `promptmend profiles list`.
+
+A copy works like its original until you edit it, but upgrades do not change it and the
+[benchmark](benchmark.md) scores only the built-in.
 
 If your profile lists its sections in an `<output_template>` block, as `default` does, a reply
 that lacks one of them ends with a [note](troubleshooting.md#output-problems). A section is a

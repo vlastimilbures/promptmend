@@ -6,10 +6,10 @@ A destructive action always goes through one of them: nothing is deleted, overwr
 deployed until its button is pressed, and Cancel (or Escape, or n) is the focused default.
 The confirmation always opens on Cancel. A form does too, unless its caller names a field to
 focus (``focus=``), which only a form whose first Enter destroys nothing does: Test call,
-Export, the default profile, the days to prune (a confirmation on Cancel follows it), and
-Set key, where Enter on the empty value changes nothing and a saved key is replaced only by
-a value typed there, as `secrets set` does. The pick list and the edit dialog, which change
-nothing until a value is picked or saved, focus their list or field.
+Export, a new profile, the default profile, the days to prune (a confirmation on Cancel
+follows it), and Set key, where Enter on the empty value changes nothing and a saved key is
+replaced only by a value typed there, as `secrets set` does. The pick list and the edit
+dialog, which change nothing until a value is picked or saved, focus their list or field.
 """
 
 from __future__ import annotations

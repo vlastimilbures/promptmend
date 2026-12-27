@@ -2,27 +2,29 @@
 doctor check, and the Test call under the routes: `improve` on a provider the person picks
 against a stub on 127.0.0.1 with a placeholder key (smoke.run(), as setup's Test step), never
 a real provider or the real key (#396: moved here from the Settings tab). The interface's
-other stub runs are setup's Test step and the Try tab's Dry run; outside it, `doctor
---timing` runs a stub improve too, to time it. It needs only the settings, so it works on the
-quick State too."""
+other stub runs are setup's Test step, the Try tab's Dry run and Time start-up beside it, which
+measures what `doctor --timing` does. Both need only the settings, so they work on the quick
+State too."""
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Sequence
 
 from rich.text import Text
-from textual import on
+from textual import on, work
 from textual.app import ComposeResult
 from textual.widgets import Button, DataTable, Static
 
-from .. import doctor, smoke
+from .. import doctor, smoke, timing
 from ..commands import common
 from ..commands import doctor as doctor_cmd
 from ..commands import settings as settings_cmd
 from ..factory import PROVIDER_NAMES, key_state, routes
+from . import teach
 from .base import Pane, add_row, button_row
 from .modals import Field, FormModal
-from .state import State
+from .state import State, Target, _beside
 
 
 def _status(check: doctor.Check) -> Text:
@@ -77,12 +79,26 @@ def show_routes(pane: Pane, state: State) -> None:
         )
 
 
+def _measure(target: Target) -> timing.Timing:
+    """What `doctor --timing --no-clipboard` measures for ``target``: every check, then the
+    commands against the stub."""
+    durations: dict[str, float] = {}
+    report = doctor.run(
+        espanso_dir=target.given_folder(),
+        launcher=target.launcher,
+        clipboard=False,
+        durations=durations,
+    )
+    return timing.timing(report, durations)
+
+
 class DiagnosticsPane(Pane):
     def compose(self) -> ComposeResult:
         yield Static("", markup=False, id="policy")
         yield DataTable(id="routes", cursor_type="none", zebra_stripes=True)
-        yield button_row(("smoke", "Test call (local stub)"))
+        yield button_row(("smoke", "Test call (local stub)"), ("time-startup", "Time start-up"))
         yield self.result()
+        yield Static("", markup=False, id="timing")
         yield Static("", markup=False, id="layers")
         yield Static("", markup=False, id="findings")
         yield Static("", markup=False, id="all-checks")
@@ -154,3 +170,36 @@ class DiagnosticsPane(Pane):
         result = smoke.run(provider)
         message = f"{'ok' if result.ok else 'failed'}: {result.message}"
         self.app.call_from_thread(self.report, message, error=not result.ok)
+
+    @on(Button.Pressed, "#time-startup")
+    def _time_startup(self, event: Button.Pressed) -> None:
+        if event.button.disabled:  # a second press queued before the first was handled
+            return
+        event.button.disabled = True
+        self.report("Timing start-up against the local stub; this can take a minute…")
+        self._time_now(event.button)
+
+    @work(group="action", exit_on_error=False)
+    async def _time_now(self, button: Button) -> None:
+        """Measure in a daemon thread, so quitting meanwhile never waits for it."""
+        target = self.manage.target
+        try:
+            timed = await asyncio.wrap_future(
+                _beside(lambda: _measure(target), "promptmend-timing")
+            )
+        except Exception as exc:
+            self.failed(exc)
+            return
+        finally:
+            button.disabled = False
+        failed = sum(run.status == timing.TIMED_FAILED for run in timed.runs)
+        shown = self.query_one("#timing", Static)
+        shown.update("\n".join(doctor_cmd.timing_lines(timed)))
+        self.report(
+            f"Timed start-up; {failed} failed, see the table below."
+            if failed
+            else "Timed start-up; the table is below.",
+            error=failed > 0,
+            command=teach.equivalent("doctor", "--timing", "--no-clipboard", *target.options()),
+        )
+        self.call_after_refresh(shown.scroll_visible)

@@ -10,7 +10,7 @@ espanso Deploy the match files into Espanso, check them, or remove them.
 setup First run: settings, key, match files, and a smoke test on a local stub.
 config Show, check and change the settings (config.toml).
 secrets Save, check or remove API keys in the secrets file. Keys are never arguments.
-profiles List the rewrite profiles: the built-in ones and yours.
+profiles List the rewrite profiles, the built-in ones and yours, or create one.
 stats Calls, latency, tokens and costs from the local usage history.
 history List, export, prune or reset the local usage history (metadata only, this device only).
 doctor Check the install, settings, keys, Espanso, matches and history.

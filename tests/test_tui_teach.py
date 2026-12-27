@@ -16,6 +16,8 @@ from promptmend.tui import teach
 EXAMPLES = {
     "<NAME>": "PROMPT_PROFILE",
     "<VALUE>": "general",
+    "<PROFILE>": "mine",
+    "<SOURCE>": "general",
     "<FILE>": "usage.json",
     "<DAYS>": "30",
     "<PROVIDER>": "openrouter",

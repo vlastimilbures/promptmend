@@ -87,7 +87,8 @@ def doctor(
         if timing:
             # The checks are on screen first; the children take a few seconds.
             typer.echo("timing...", err=True)
-            _print_timing(timing_service.timing(report, durations or {}, warm))
+            timed = timing_service.timing(report, durations or {}, warm)
+            typer.echo("\n" + "\n".join(timing_lines(timed)))
         # The last line: how many problems, and what to do first (#402).
         typer.echo("")
         typer.echo(service.verdict(report).line)
@@ -99,27 +100,28 @@ def _cell(ms: float | None) -> str:
     return "-" if ms is None else f"{ms:.0f}"
 
 
-def _print_timing(timed: timing_service.Timing) -> None:
-    """The timing table: ms per run, the first one cold, then the median of the warm ones."""
-    typer.echo("")
-    typer.echo(
+def timing_lines(timed: timing_service.Timing) -> list[str]:
+    """The timing table, for the command and the Checks tab: ms per run, the first one cold,
+    then the median of the warm ones."""
+    lines = [
         f"Timing against a local stub (no provider call), ms: the first run, then the median "
-        f"of {timed.warm_runs} warm"
-    )
-    typer.echo(f"  launcher:    {timed.launcher or timed.launcher_note}")
+        f"of {timed.warm_runs} warm",
+        f"  launcher:    {timed.launcher or timed.launcher_note}",
+    ]
     if timed.drift_note:
-        typer.echo(f"  note:        {timed.drift_note}")
-    typer.echo(f"  interpreter: {' '.join(timed.interpreter)}")
+        lines.append(f"  note:        {timed.drift_note}")
+    lines.append(f"  interpreter: {' '.join(timed.interpreter)}")
     width = max(len(r.command) for r in timed.runs)
-    typer.echo(f"  {'command':<{width}}  {'via':<11}  {'cold':>6}  {'warm':>6}")
+    lines.append(f"  {'command':<{width}}  {'via':<11}  {'cold':>6}  {'warm':>6}")
     for run in timed.runs:
         row = f"  {run.command:<{width}}  {run.via:<11}  {_cell(_ms(run.cold)):>6}  "
         row += f"{_cell(_ms(run.warm)):>6}"
         if run.status != timing_service.TIMED_OK:
             row += f"  {run.status}: {run.message}"
-        typer.echo(row)
+        lines.append(row)
     checks = ", ".join(f"{k} {_cell(_ms(v))}" for k, v in timed.checks.items())
-    typer.echo(f"  doctor's checks: {checks}")
+    lines.append(f"  doctor's checks: {checks}")
+    return lines
 
 
 def _ms(seconds: float | None) -> float | None:

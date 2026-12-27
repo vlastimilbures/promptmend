@@ -1,5 +1,5 @@
-"""The Profiles tab: the built-in and your own profiles, the default, and editing one of
-yours in $EDITOR."""
+"""The Profiles tab: the built-in and your own profiles, the default of each tier, creating a
+profile and editing one of yours in $EDITOR."""
 
 from __future__ import annotations
 
@@ -14,10 +14,30 @@ from textual import on
 from textual.app import ComposeResult
 from textual.widgets import Button, DataTable, Static
 
+from ..config import Settings
+from ..profile_service import create_profile
 from ..prompt_builder import ADDED, OVERRIDES, PROFILES, user_profiles_dir
-from .base import Pane, add_row, button_row
+from ..redaction import looks_like_a_key
+from . import teach
+from .base import Pane, add_row, button_row, error_message
 from .modals import Field, FormModal
 from .state import State
+
+# What Set default offers: each tier and the setting that names its profile.
+TIER_SETTINGS = {
+    "standard": "PROMPT_PROFILE",
+    "pro": "PROMPT_PRO_PROFILE",
+    "local": "PROMPT_LOCAL_PROFILE",
+}
+
+
+def tier_profiles(cfg: Settings) -> dict[str, str]:
+    """The profile each tier sends: an empty pro or local setting follows PROMPT_PROFILE."""
+    return {
+        "standard": cfg.profile,
+        "pro": cfg.pro_profile or cfg.profile,
+        "local": cfg.local_profile or cfg.profile,
+    }
 
 
 def editor_command(
@@ -47,34 +67,51 @@ def run_editor(path: Path) -> int:
 
 
 class ProfilesPane(Pane):
+    # The row of a profile just created, for the cursor once a State lists it.
+    _created = ""
+
     def compose(self) -> ComposeResult:
         yield Static("", markup=False, id="profile-settings")
         yield DataTable(id="profiles", cursor_type="row", zebra_stripes=True)
         yield button_row(
+            ("new-profile", "New"),
             ("set-profile", "Set default"),
             ("edit-profile", "Edit in $EDITOR"),
         )
         yield self.result()
 
     def setup(self) -> None:
-        self.query_one("#profiles", DataTable).add_columns("Profile", "Where", "State")
+        self.query_one("#profiles", DataTable).add_columns(
+            "Profile", "Where", "State", "Default for"
+        )
 
     def show(self, state: State) -> None:
         cfg = state.settings
+        in_use = tier_profiles(cfg)
+        follows = " is empty: PROMPT_PROFILE"
         self.query_one("#profile-settings", Static).update(
-            f"PROMPT_PROFILE: {cfg.profile}\n"
-            f"PROMPT_PRO_PROFILE: {cfg.pro_profile or '(empty: PROMPT_PROFILE)'}\n"
-            f"PROMPT_LOCAL_PROFILE: {cfg.local_profile or '(empty: PROMPT_PROFILE)'}\n"
+            f"Standard: {cfg.profile} (PROMPT_PROFILE)\n"
+            f"Pro: {in_use['pro']} (PROMPT_PRO_PROFILE{'' if cfg.pro_profile else follows})\n"
+            f"Local: {in_use['local']} "
+            f"(PROMPT_LOCAL_PROFILE{'' if cfg.local_profile else follows})\n"
             f"Your profiles: {user_profiles_dir()}"
         )
         table = self.query_one("#profiles", DataTable)
         # Each stage of a reload refills the table: the cursor stays on its profile.
         kept = self._cursor_key()
         table.clear()
+        overridden = {p.name for p in state.profiles if p.status == OVERRIDES}
+
+        def tiers(name: str, *, used: bool) -> str:
+            return ", ".join(t for t, profile in in_use.items() if used and profile == name)
+
         for name in PROFILES:
-            add_row(table, name, "built in", "default" if name == cfg.profile else "", key=name)
+            add_row(table, name, "built in", "", tiers(name, used=name not in overridden), key=name)
         for profile in state.profiles:
-            add_row(table, profile.name, "yours", profile.status, key=f"user:{profile.name}")
+            used = tiers(profile.name, used=profile.status in (ADDED, OVERRIDES))
+            add_row(table, profile.name, "yours", profile.status, used, key=f"user:{profile.name}")
+        if self._created in table.rows:
+            kept, self._created = self._created, ""
         if kept in table.rows:
             table.move_cursor(row=table.get_row_index(kept), animate=False)
 
@@ -92,10 +129,13 @@ class ProfilesPane(Pane):
             return
         own = [p.name for p in self.state.profiles if p.status == ADDED]
         value = self.highlighted(self.state)
-        fields = [Field("profile", "PROMPT_PROFILE", [*PROFILES, *own], value=value)]
-        self.app.push_screen(
-            FormModal("Default profile", fields, focus="profile"), self._save_profile
-        )
+        fields = [
+            Field(
+                "tier", "Default for (pro: -ip-; local: Ollama and LM Studio)", list(TIER_SETTINGS)
+            ),
+            Field("profile", "Profile", [*PROFILES, *own], value=value),
+        ]
+        self.app.push_screen(FormModal("Default profile", fields, focus="tier"), self._save_profile)
 
     def highlighted(self, state: State) -> str:
         """The profile the highlighted row names: a built-in one, or one of yours that a
@@ -112,7 +152,33 @@ class ProfilesPane(Pane):
 
     def _save_profile(self, values: dict[str, str] | None) -> None:
         if values is not None:
-            self.save_setting("PROMPT_PROFILE", values["profile"])
+            self.save_setting(TIER_SETTINGS[values["tier"]], values["profile"])
+
+    @on(Button.Pressed, "#new-profile")
+    def _new(self) -> None:
+        fields = [
+            Field("name", "Name (lower-case letters, digits, - and _)"),
+            Field("source", "Start from a copy of", list(PROFILES)),
+        ]
+        self.app.push_screen(
+            FormModal("New profile", fields, submit="Create", focus="name"), self._create
+        )
+
+    def _create(self, values: dict[str, str] | None) -> None:
+        if values is None:
+            return
+        name, source = values["name"], values["source"]
+        shown = teach.WITHHELD if looks_like_a_key(name) else name
+        command = teach.equivalent("profiles", "new", shown, "--from", source)
+        try:
+            path = create_profile(name, source)
+        except Exception as exc:
+            self.report(error_message(exc), error=True, command=command)
+            return
+        self.report(f"Created {path}, a copy of {source}.", command=command)
+        self._created = f"user:{name}"
+        self._open_editor(path)
+        self.manage.reload()
 
     def selected(self) -> Path | None:
         if self.state is None:
@@ -124,8 +190,6 @@ class ProfilesPane(Pane):
 
     @on(Button.Pressed, "#edit-profile")
     def _edit(self) -> None:
-        from textual.app import SuspendNotSupported
-
         path = self.selected()
         if path is None:
             self.report(
@@ -134,6 +198,13 @@ class ProfilesPane(Pane):
                 error=True,
             )
             return
+        self._open_editor(path)
+        self.manage.reload()
+
+    def _open_editor(self, path: Path) -> None:
+        """Hand the terminal to the editor for ``path`` and report how it ended."""
+        from textual.app import SuspendNotSupported
+
         problem: Exception | None = None
         try:
             with self.app.suspend():
@@ -152,4 +223,3 @@ class ProfilesPane(Pane):
             )
             return
         self.report(f"{path.name}: the editor exited with {code}", error=code != 0)
-        self.manage.reload()

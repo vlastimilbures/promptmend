@@ -234,6 +234,7 @@ More: [docs/usage.md](https://github.com/vlastimilbures/promptmend/blob/main/doc
 | `promptmend config set NAME VALUE` | Saves a setting after checking it |
 | `promptmend secrets set NAME` | Saves an API key from a hidden prompt |
 | `promptmend profiles list` | Lists the built-in and your own profiles |
+| `promptmend profiles new NAME` | Copies a built-in profile for you to edit |
 | `promptmend espanso status` | Shows whether the deployed match files are up to date |
 | `promptmend espanso deploy` | Writes or updates the match files, after a preview |
 | `promptmend stats` | Calls, latency, tokens and costs from the local usage history |
