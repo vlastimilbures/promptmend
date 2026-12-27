@@ -56,6 +56,10 @@ To run the code from a git checkout instead, see
 
 ## macOS
 
+Install Espanso first (`brew install espanso`, or the disk image from
+[espanso.org](https://espanso.org/install/)), open it once and allow it under System Settings →
+Privacy & Security → Accessibility. Without that permission no trigger expands.
+
 ### Homebrew (recommended)
 
 ```bash
@@ -207,11 +211,16 @@ refused. If uv fails with `Failed to persist temporary file … Access is denied
 
 ```powershell
 winget install --id astral-sh.uv -e
+```
+
+Close every Windows Terminal window and open a new one, so it finds `uv`, then:
+
+```powershell
 uv tool install --python ">=3.13" promptmend -c https://github.com/vlastimilbures/promptmend/releases/latest/download/constraints.txt
 uv tool update-shell
 ```
 
-Then close every Windows Terminal window and open a new one, so it finds `promptmend` (see
+Do the same once more, so it finds `promptmend` (see
 [Espanso on Windows](#espanso-on-windows)). If uv fails with
 `Failed to persist temporary file … Access is denied`, add `--no-cache` (see
 [Troubleshooting](troubleshooting.md#uv-fails-with-access-is-denied-in-its-cache)).
@@ -320,6 +329,9 @@ In a script, pass the key on stdin and nothing is asked:
 promptmend setup --non-interactive --api-key-stdin --deploy < key.txt
 promptmend setup --non-interactive --use local --output clipboard --deploy   # no key
 ```
+
+PowerShell has no `<`: pipe the file instead, `Get-Content key.txt | promptmend setup
+--non-interactive --api-key-stdin --deploy`.
 
 `--use cloud|local|both` and `--output paste|clipboard` answer those steps; without them what
 `config.toml` holds stays (a value set only in your shell is not written, and setup says

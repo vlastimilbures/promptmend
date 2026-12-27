@@ -133,6 +133,9 @@ promptmend secrets status                            # set or not set, and where
 promptmend secrets remove OPENROUTER_API_KEY
 ```
 
+In PowerShell, which has no `<`: `Get-Content key.txt | promptmend secrets set
+OPENROUTER_API_KEY --stdin`.
+
 A key saved by hand in `config.toml` still works, but `config validate` and `doctor` report
 it and nothing more is saved there until it is gone: remove it with
 `promptmend config unset OPENROUTER_API_KEY` (it is not shown or moved) and save it again
@@ -381,7 +384,7 @@ Read from the real environment only, never from a file.
 The context window must hold the profile, the draft and the reply. Ollama's default window
 depends on its version, the model and the available memory, and can be as small as 4,096
 tokens. The `default` profile alone takes about 4,000 tokens; `general`, which the local
-triggers use, about 300.
+triggers use by default, about 300.
 
 A draft that does not fit gives `[promptmend: Ollama: the draft does not fit the model's
 context window; raise OLLAMA_NUM_CTX]`. A reply that fills the window ends there, with the

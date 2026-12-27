@@ -49,9 +49,9 @@ All notable changes to this project are documented here. The format follows
   without the year, `(none)` for a direct call), and docs/troubleshooting.md ("The trigger
   stays and nothing happens") points there.
 - Setup ends with one optional sentence on the persona (#526), the command that lets your role
-  open every rewrite, in the wizard and in `setup --non-interactive`. It shows only while
-  `PROMPT_PERSONA` is empty and the chosen profile uses it, and not with `PROMPTMEND_ENV` set,
-  where setup cannot save.
+  open each golden-template rewrite, in the wizard and in `setup --non-interactive`. It shows
+  only while `PROMPT_PERSONA` is empty and the chosen profile uses it, and not with
+  `PROMPTMEND_ENV` set, where setup cannot save.
 - `promptmend espanso detach --dry-run` (#405), as `deploy --dry-run`: it lists what a
   detach would remove, keep or forget, with the same decisions, then stops. No file is
   removed, the deploy record is not changed and Espanso is not restarted.
@@ -306,8 +306,6 @@ All notable changes to this project are documented here. The format follows
   already gives it; a choice at its built-in default removes the entry instead of pinning
   it. Where an environment variable makes a choice differ, setup says so next to the value,
   and a `PROMPT_LOCAL_ONLY` set only in the shell is reported as a mismatch, not as local.
-- `setup --plain` is hidden from the help and the docs (#405); it still works, as
-  `--non-interactive`, and 0.30.0 removes it.
 - Help wording (#405): `espanso status --launcher` now says it is the CLI path the matches
   are compared against (it said "to write into the matches"; `status` writes nothing), and
   `improve --output` and `--copy` say which one a script uses: `--output clipboard` to get
@@ -359,6 +357,8 @@ All notable changes to this project are documented here. The format follows
   PROMPT_PROVIDER <name>` saves it, and without `--use` the Cloud or local step starts on
   local for Ollama or LM Studio and on cloud otherwise (a highlight; Next saves it). 0.30.0
   removes it, as its note and its help now say.
+- `setup --plain` is hidden from the help and the docs (#405); it still works, as
+  `--non-interactive`, and 0.30.0 removes it.
 - `history export --output FILE` is now `history export --file FILE` (#405), since
   `--output` elsewhere (`improve`, `setup`) says where the rewrite goes; `-o` stays. `--output`
   is still accepted, hidden from the help, and 0.30.0 removes it. Passing both with
@@ -418,9 +418,6 @@ All notable changes to this project are documented here. The format follows
   record the database refuses is counted as lost instead of holding up the others.
 - `history prune` also deletes old records that were still waiting to be written (#543); they
   came back afterwards.
-- An old setting name (such as `ANTHROPIC_EFFORT`) whose value in `config.toml` is of the wrong
-  type no longer stops the triggers when the new name is set too, and `config set` and
-  `config unset` really remove it (#543).
 - A setting with an extremely large whole number gets the usual message that names it (#543).
 - Claude's thinking tokens are recorded in the usage history, as the part of the output they are,
   and a Claude reply that stops because the context window is full gets the cut-off note (#543).
@@ -469,13 +466,11 @@ All notable changes to this project are documented here. The format follows
 - A `PROMPT_PERSONA` without a full stop no longer runs into the next sentence of the `default`
   system prompt and its examples (#525): the prompt adds the full stop. `-p-` still pastes the
   persona as it is saved.
-- Setup no longer looks finished after the answer local or both while no local model can run
-  (#523). Done (a new Local model row) and `setup --non-interactive` list it as left to do when
-  neither Ollama nor LM Studio answers, or Ollama does not have `OLLAMA_MODEL`. `doctor`
-  names the missing model too (`local_servers`, with the new key `missing_model` in `--json`)
-  and says how to get a server that does not answer; a trigger's marker for Ollama's 404 gives
-  the `ollama pull` command. Exit codes stay the same. Cloud models and servers on another
-  computer are not checked.
+- A missing local model is named with its remedy (#523): `doctor` says when Ollama does not have
+  `OLLAMA_MODEL` (`local_servers`, with the new key `missing_model` in `--json`) and how to get
+  a server that does not answer, and a trigger's marker for Ollama's 404 gives the
+  `ollama pull` command. Models in Ollama's cloud and servers on another computer are not
+  checked.
 - With saved settings (`config.toml` or `secrets.toml`), a trigger no longer loads `hashlib`
   before the call (#506): on Windows that is a native module, which antivirus software may scan
   each time.
@@ -562,18 +557,6 @@ All notable changes to this project are documented here. The format follows
 - `promptmend history prune --older-than` takes ASCII digits only (#455), as `history last
   -n` does: `١٢` or a fullwidth `３` is now a usage error (exit 2), not 12 or 3 days. The
   History tab's Prune form reads the same way.
-- Interface: the History tab's "Last runs" table fits an 80-column terminal with no sideways
-  scroll (#455; it took 96 cells with the default model). It shows the time to the minute,
-  leaves out the provider column and shows the model as its last path segment
-  (`gemini-3.5-flash-lite`; the whole id when it ends in `/`). A value too long for its
-  column, measured in terminal cells, is cut with `…`, as are the longest outcomes
-  (`validation_failed`, `clipboard_failed`, `concealed_refused`, `unexpected_error`) and
-  the error kind `invalid_header`.
-  `promptmend history last` is unchanged and shows every value whole.
-- Setup's wizard and `setup --non-interactive` agree on a test with nothing to run (#456):
-  with the answer local and no trigger that stays on this computer, the wizard's Done step
-  said `✗ Test: failed`; it now says `– Test: not run`, as headless setup lists it as left to
-  do, and the Test step's line is no longer shown as an error.
 - An empty key in the environment no longer hides a saved key without a word (#456). With
   `OPENROUTER_API_KEY=` set but empty (or only spaces or tabs), the environment still wins
   over the secrets file (or the `.env` `PROMPTMEND_ENV` names), but the trigger's marker and
@@ -588,13 +571,8 @@ All notable changes to this project are documented here. The format follows
 - `doctor` no longer reports a key of only spaces as set (#456): the key setting strips it,
   so every trigger that needs it failed while the `keys` check could pass. It is now not
   set, as a missing key.
-- The interface's header and `doctor`'s verdict count problems and warnings with one
-  builder and one wording (#456): warnings alone read `2 warnings. Check first: …` on every
-  verdict line, never `No problems, 2 warnings`.
 - The refusal `PROMPTMEND_ENV is set (<path>), so … would not be read` describes a key typed
   into that path as `<redacted, N chars>` instead of repeating it (#456).
-- `python -m promptmend.cli` no longer exits 0 with nothing printed (#456): it says on stderr
-  to run `promptmend` or `python -m promptmend.entry` instead, and exits 2.
 - A key save can now be refused as stale (#413). When the interface and `secrets set` (or
   setup) saved two keys at the same moment, the later write replaced the file the other had
   just written and that key was lost without a message. A save or removal whose secrets file
@@ -605,11 +583,8 @@ All notable changes to this project are documented here. The format follows
   `history export` and `doctor` delete those older than a minute (a write killed between
   writing the file and putting it in place left one). The trigger path does not look for
   them.
-- History: two processes can no longer both hold the sidecar lock after one breaks a lock a
-  killed process left (#413). A process that found the lock stale could move aside the fresh
-  lock another one had just taken, and a third process could take the lock in that moment:
-  both went on writing the spool or the lost-write count at once, and a record or a count
-  could be lost. The lock is gone (#487, see *Changed*).
+- History: a lock left by a killed process can no longer cost a record or a count (#413). There
+  is no lock any more (#487, see *Changed*).
 - Interface: a digit pressed for another tab no longer bounces back to the tab you were on
   (#428). It did with the focus on one of Profiles' two buttons, Triggers' three buttons,
   History's picker, table or buttons, or the Try tab's result box: the digit of any tab but
@@ -675,8 +650,9 @@ All notable changes to this project are documented here. The format follows
   name their provider (it runs on `PROMPT_PRO_PROVIDER`); the Settings tab says that
   `PROMPT_PROFILE` is for the cloud triggers; and setup says that `general` writes in the
   language of your request.
-- Docs (#547): the note of a reply the model stopped early, the Linux and Wayland builds of
-  Espanso, and the WinGet and OpenAI key steps of uninstalling were missing.
+- Docs (#547): the note of a reply the model stopped early, the X11 and Wayland builds of
+  Espanso on Linux, the macOS permission Espanso needs, and the WinGet and OpenAI key steps of
+  uninstalling were missing.
 
 ## 0.27.0 - 2026-11-17
 

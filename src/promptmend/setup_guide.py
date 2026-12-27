@@ -544,7 +544,7 @@ def persona_hint(use: str, settings: Settings, legacy: str | None) -> str | None
     ):
         return None
     return (
-        "Optional: your role can open every rewrite: "
+        "Optional: your role can open each golden-template rewrite: "
         '`promptmend config set PROMPT_PERSONA "I am working as [role]"`.'
     )
 
