@@ -120,6 +120,9 @@ class _Fake:
     def set_clipboard(self, text: str | None, *, concealed: bool = False) -> None:
         return
 
+    def clipboard(self) -> str | None:
+        return None
+
     def type_text(self, text: str) -> None:
         self.keys.append(text)
         self._typed = self._clock.now
@@ -148,19 +151,25 @@ def _done(text: str) -> bool:
 
 
 def test_expand(driver: Callable[..., "e2e.Driver"]) -> None:
-    driver("a\r\nb").expand("-p-", _done)
+    assert driver("a\nb").expand("-p-", _done) == "a\nb"
+
+
+# What the CLI prints must arrive with Windows line breaks; Espanso's own snippets do not.
+def test_rewrite_checks_the_line_breaks(driver: Callable[..., "e2e.Driver"]) -> None:
+    driver("a\r\nb").rewrite("-i-", "x", _done, requests=0, clipboard=None)
+    with pytest.raises(e2e.CaseFailed, match=r"1 line break\(s\) are not CRLF"):
+        driver("a\nb").rewrite("-i-", "x", _done, requests=0, clipboard=None)
 
 
 @pytest.mark.parametrize(
     ("pastes", "reason"),
     [
         (["a\r\nb", "a\r\nba\r\nb"], "the text was right, then became"),
-        (["a\nb"], "1 line break(s) are not CRLF"),
         (["-p-"], "Espanso did not react"),
         (["[Espanso]: error"], "gave '[Espanso]: error'"),
         ([""], "gave ''"),
     ],
-    ids=["pasted-twice", "bare-line-feed", "no-reaction", "wrong-text", "nothing"],
+    ids=["pasted-twice", "no-reaction", "wrong-text", "nothing"],
 )
 def test_expand_fails(driver: Callable[..., "e2e.Driver"], pastes: list[str], reason: str) -> None:
     with pytest.raises(e2e.CaseFailed) as failed:

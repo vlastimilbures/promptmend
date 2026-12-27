@@ -112,18 +112,18 @@ uv run pytest -m live
 ### Espanso end to end on Windows
 
 `.github/workflows/e2e-windows.yml` runs on pull requests that touch the match files, the
-deploy code or the trigger path (its `paths:` list), and by hand with
-`gh workflow run e2e-windows.yml --ref <branch>`. On GitHub's Windows machines it installs
-Espanso (pinned by hash) and the built exe, deploys, and `scripts/e2e_windows.py` types the
-triggers into a text box, against a stub on 127.0.0.1. Green means that every trigger, the
-`-if-` form included, was typed and expanded once; that the text arrived unchanged (Czech,
-Vietnamese, emoji, CRLF line breaks); that the clipboard was restored; and that
-`espanso deploy`, `status` and `detach` work on a real install. It does not cover a physical
-keyboard, Office or browser windows, endpoint protection or a real provider. A control match
-that does not expand stops the run. The table of cases is in the job summary and at the end of
-the step's log; the logs, screenshots and texts are in the `e2e-evidence-…` artifacts. The
-script refuses to run anywhere but on a GitHub-hosted runner, since it rewrites the live
-Espanso settings.
+deploy code or the trigger path (its `paths:` list), and by hand with `gh workflow run
+e2e-windows.yml --ref <branch>`. On GitHub's Windows machines it installs Espanso (pinned by
+hash) and the built exe, deploys, and `scripts/e2e_windows.py` types the triggers into a
+text box, against a stub on 127.0.0.1. Green means that every trigger, the `-if-` form
+included, was typed and expanded once; that the text arrived unchanged (Czech, Vietnamese,
+emoji, and CRLF line breaks in what the CLI prints); that the clipboard was restored; and
+that `espanso deploy`, `status` and `detach` work on a real install. It does not cover a
+physical keyboard, Office or browser windows, endpoint protection or a real provider. A
+control match that does not expand stops the run. The table of cases is in the job summary
+and at the end of the step's log; the logs, screenshots and texts are in the
+`e2e-evidence-…` artifacts. The script refuses to run anywhere but on a GitHub-hosted
+runner, since it rewrites the live Espanso settings.
 
 ## Ground rules
 

@@ -603,9 +603,10 @@ class Driver:
 
     def expand(
         self, trigger: str, done: Callable[[str], bool], typed: Callable[[], None] | None = None
-    ) -> None:
+    ) -> str:
         """Type ``trigger`` and wait until ``done(window text)``, line breaks as \\n. It must
-        still hold after a pause, so a second paste is seen. ``typed`` runs after the typing."""
+        still hold after a pause, so a second paste is seen. ``typed`` runs after the typing.
+        Returns the text with its own line breaks."""
         self.desktop.bring_front(self.window.form)
         self.window.set_text("")
         before = len(self.stub.requests)
@@ -637,8 +638,7 @@ class Driver:
         log(f"  window, raw UTF-8: {raw.encode('utf-8')!r}")
         if not done(normalised(raw)):
             raise CaseFailed(f"typed {trigger}: the text was right, then became {raw!a}")
-        if count := bare_breaks(raw):
-            raise CaseFailed(f"typed {trigger}: {count} line break(s) are not CRLF")
+        return raw
 
     def rewrite(
         self,
@@ -660,10 +660,13 @@ class Driver:
         def done(text: str) -> bool:
             return expected(text) and len(self.stub.requests) - before >= requests
 
-        self.expand(trigger, done, typed)
+        raw = self.expand(trigger, done, typed)
         after = self.desktop.clipboard()
         log(f"  clipboard afterwards: {after!a}")
         problems = []
+        # What the CLI printed. A static snippet such as -p- arrives with Espanso's own LF.
+        if count := bare_breaks(raw):
+            problems.append(f"{count} line break(s) are not CRLF")
         if clipboard is not None and normalised(after or "") != clipboard:
             problems.append(f"the clipboard holds {after!a}, not {clipboard!a}")
         sent = self.stub.requests[before:]
@@ -940,17 +943,6 @@ def collect(driver: Driver, evidence: Path) -> None:
         log(f"  espanso: {line}")
 
 
-def close_account_window(desktop: Desktop) -> None:
-    """GitHub's windows-11-arm machine only: its "Microsoft account" window stays in front of
-    everything. End the program that owns it."""
-    front = desktop.front()
-    log(f"in front at the start: {front}")
-    if front.title == "Microsoft account":
-        run(["taskkill.exe", "/F", "/PID", str(front.pid)], None, 20)
-        time.sleep(2)
-        log(f"in front after ending process {front.pid}: {desktop.front()}")
-
-
 def report(results: Sequence[Result]) -> int:
     """The table in the log and in the job summary; the exit code."""
     headline, code = verdict(results)
@@ -998,7 +990,6 @@ def main() -> int:
         folder = evidence / "window"
         folder.mkdir(exist_ok=True)
         desktop = Desktop()
-        close_account_window(desktop)
         window = Window(folder)
         env = child_env(stub.server_port)
         driver = Driver(exe, evidence, stub, env, desktop, window, espansod, results=results)
