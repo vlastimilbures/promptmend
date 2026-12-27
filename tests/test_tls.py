@@ -227,10 +227,11 @@ def test_a_plain_http_call_ignores_a_bad_ca_file(
 ) -> None:
     monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "missing.pem"))
     with socket.socket() as unused:
-        unused.bind(("127.0.0.1", 0))  # bound but not listening: a connection is refused
+        unused.bind(("127.0.0.1", 0))
         port = unused.getsockname()[1]
-        with pytest.raises(ProviderError, match="no server is running on"):
-            post_json("Ollama", f"http://127.0.0.1:{port}/api/chat", 5, json={})
+    # Closed by now: macOS leaves a call to a bound port that does not listen unanswered.
+    with pytest.raises(ProviderError, match="no server is running on"):
+        post_json("Ollama", f"http://127.0.0.1:{port}/api/chat", 5, json={})
 
 
 # --- Source checks: where an HTTP client may be built, and how. ------------------------------
