@@ -116,7 +116,11 @@ def _shoot(
                 await pilot.press(pressed)
                 await pilot.pause()
             if press:
-                app.screen.query_one(press, Button).action_press()
+                button = app.screen.query_one(press, Button)
+                # No pressed look: it lasts a moment, so the shot would depend on the
+                # runner's speed.
+                button.active_effect_duration = 0
+                button.action_press()
                 await pilot.pause()
             for _ in range(setup or 0):
                 # The action, not Button.press(): a pressed button keeps its active style
