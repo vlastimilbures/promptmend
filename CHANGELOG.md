@@ -670,6 +670,13 @@ All notable changes to this project are documented here. The format follows
   password manager's item; the next trigger now says to copy your draft.
 - Windows: a deploy or a save no longer fails when a virus scanner holds the file for a moment
   (#542); it tries again for about 2 seconds.
+- Help texts that said less or other than what happens (#547): `improve --timeout` is the time
+  limit of the whole call, retry included; `stats` no longer lists `-ip-` among the triggers that
+  name their provider (it runs on `PROMPT_PRO_PROVIDER`); the Settings tab says that
+  `PROMPT_PROFILE` is for the cloud triggers; and setup says that `general` writes in the
+  language of your request.
+- Docs (#547): the note of a reply the model stopped early, the Linux and Wayland builds of
+  Espanso, and the WinGet and OpenAI key steps of uninstalling were missing.
 
 ## 0.27.0 - 2026-11-17
 

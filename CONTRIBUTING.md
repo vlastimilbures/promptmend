@@ -173,7 +173,8 @@ Releases are cut by `.github/workflows/release.yml`, never by hand-made tags.
 1. Open a `chore(release): X.Y.Z` pull request that sets `version` in `pyproject.toml`, runs
    `uv lock` (which updates the project's version in `uv.lock`), and renames `## Unreleased` in
    CHANGELOG.md to `## X.Y.Z - YYYY-MM-DD` (the release date), with an empty `## Unreleased`
-   above it for the next change. `tests/test_release.py` fails unless the newest
+   above it for the next change. Delete the line in `docs/README.md` that says the version is
+   not released yet. `tests/test_release.py` fails unless the newest
    CHANGELOG version is the `pyproject.toml` version and every version heading is dated.
 2. Merge it, then run the **release** workflow on `main` (Actions tab, or
    `gh workflow run release.yml --ref main -f dry-run=false`). It builds the sdist, the wheel and
@@ -569,6 +570,7 @@ promptmend/
 │       ├── anthropic.py          Anthropic Messages API
 │       └── ollama.py             Ollama /api/chat
 ├── packaging/windows/            PyInstaller spec and entry script of the Windows zip (#185)
+├── packaging/winget/             templates of the WinGet manifests (#185)
 ├── scripts/
 │   ├── install_macos.sh          contributor install pinned to uv.lock, then espanso deploy
 │   ├── install_windows.ps1       the same for Windows
@@ -583,6 +585,7 @@ promptmend/
 │   ├── check_wheel.py            CI: what an installed wheel really contains
 │   ├── e2e_windows.py            CI: the triggers typed on Windows with the real Espanso (#541)
 │   ├── brew_formula.py           release: the tap's Homebrew formula from uv.lock
+│   ├── winget_manifest.py        release: the WinGet manifests for the Windows zip
 │   ├── render_diagram.py         docs/flow.mmd to README's light and dark SVGs
 │   └── release_notes.py          release: the version and its CHANGELOG notes
 ├── tests/                        unit tests, no network (fake_http in conftest.py)
@@ -708,15 +711,17 @@ Snippets that need no model go in `espanso/match/prompts-core.yml`, as plain Esp
 
 ### Improve the redaction gate
 
-Add a pattern to `_PATTERNS` in `src/promptmend/redaction.py`, with a validator in
-`_VALIDATORS` if the raw regex is too broad. Bound every repeat that can run over ordinary text
-and match a value only for its existence (`{8}`, not `{8,}`), then add an input to
+Add a `_Rule` to `_RULES` in `src/promptmend/redaction.py` (its name, what a marker calls the
+finding, the pattern, and its pack if it has one), with a validator in `_VALIDATORS` if the raw
+regex is too broad. Bound every repeat that can run over ordinary text and match a value only
+for its existence (`{8}`, not `{8,}`), then add an input to
 `test_scan_is_fast_on_adversarial_input`. Add a row to the `MUST_DETECT` corpus and a near-miss
-row to `MUST_PASS` in `tests/gate_corpus.py`; every bench draft must still scan clean. Rules
-about the whole draft (like `bare_token`) belong in `scan_draft()`, which only the gate calls:
-`safe_repr()` uses `scan()` and must keep quoting short setting values. Build fake keys at runtime (`"sk-ant-" + body`) so no key-shaped
-literal lands in the repo. Patterns specific to one organisation belong in the user's
-`PROMPT_EXTRA_PATTERNS`, not in the code.
+row to `MUST_PASS` in `tests/gate_corpus.py`; every bench draft must still scan clean. List the
+finding in docs/troubleshooting.md ("What the gate finds") and docs/privacy.md ("What it
+blocks"). Rules about the whole draft (like `bare_token`) belong in `scan_draft()`, which only
+the gate calls: `safe_repr()` uses `scan()` and must keep quoting short setting values. Build
+fake keys at runtime (`"sk-ant-" + body`) so no key-shaped literal lands in the repo. Patterns
+specific to one organisation belong in the user's `PROMPT_EXTRA_PATTERNS`, not in the code.
 
 ### Change the default prompt
 

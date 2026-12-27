@@ -75,10 +75,10 @@ A tap is a third-party repository: Homebrew runs its formulas with your user's r
 updates them on every `brew update`. Only add a tap you trust; `brew untap vlastimilbures/tap`
 removes it.
 
-Recent Homebrew also refuses to load a formula from a third-party tap until you trust it
-(`Refusing to load formula … from untrusted tap`). `brew trust --formula` trusts this one
-formula only; `brew trust vlastimilbures/tap` would trust everything the tap adds later too.
-On a Homebrew without tap trust, skip that line. See
+Homebrew 6.0.0 and later also refuses to load a formula from a third-party tap until you trust
+it (`Refusing to load formula … from untrusted tap`). `brew trust --formula` trusts this one
+formula only, as installing it by its full name does; `brew trust vlastimilbures/tap` would
+trust everything the tap adds later too. On an older Homebrew, skip that line. See
 [Tap trust](https://docs.brew.sh/Tap-Trust).
 
 ### uv
@@ -112,9 +112,9 @@ If a new terminal does not find `promptmend`, run `uv tool update-shell` once.
 Install Espanso before PromptMend, either from [espanso.org](https://espanso.org/install/) or
 with `winget install -e --id Espanso.Espanso`. Either way, it is not ready yet:
 
-1. Open Espanso once from the Start menu and accept its first-run wizard, which adds Espanso to
-   PATH and starts it with Windows. Until then, `espanso` is not on PATH and Espanso is not
-   running.
+1. Open Espanso once from the Start menu, unless its installer already did (winget does not),
+   and accept its first-run wizard, which adds Espanso to PATH and starts it with Windows.
+   Until then, `espanso` is not on PATH and Espanso is not running.
 2. Close every Windows Terminal window, or sign out and in again. A new tab or window keeps
    the environment Windows Terminal started with, so it does not see a PATH that an install
    (Espanso, uv, or uv's `update-shell`) changed since. Do the same after installing
@@ -126,7 +126,7 @@ the `.espanso` folder next to `espansod.exe`; an installed one uses `%USERPROFIL
 `ESPANSO_CONFIG_DIR` goes before all of them.
 PromptMend deploys to the portable folder while that Espanso is the one running, so start it
 before `promptmend setup` or `promptmend espanso deploy`. `promptmend espanso status` names
-the folder PromptMend uses; `espanso path config`, run from the portable folder, shows
+the folder PromptMend uses; `.\espanso path config`, run from the portable folder, shows
 Espanso's own answer.
 
 Keep only one Espanso. A portable copy usually starts from its own `espanso.lnk` in your
@@ -191,18 +191,19 @@ $env:PROMPTMEND_CHANNEL = "uv"
 $env:PROMPTMEND_VERSION = "<version>"   # optional: another release than the newest
 ```
 
-It then installs uv if it is missing (`winget install --id astral-sh.uv -e`, or uv's
-official installer where there is no winget), installs the wheel attached to the same Release
-with its `constraints.txt` and `--force` (PyPI is not used) on Python 3.13 or later (from
-0.27.0 on; see [uv](#windows) below), and runs `uv tool update-shell`
-and `promptmend doctor --no-clipboard --json`, of which it prints the verdict line only. It
-says so when it replaces an editable install from a checkout. While a `promptmend` from uv's tool folder runs (the interface, or a trigger), or
-uv's `promptmend.exe` launcher, it stops before uv runs and changes nothing (see
-[Update](#update)). A `PROMPTMEND_CHANNEL` other than `exe` or `uv` is refused. If uv fails with
-`Failed to persist temporary file … Access is denied`, see
-[Troubleshooting](troubleshooting.md#uv-fails-with-access-is-denied-in-its-cache) (`$env:UV_NO_CACHE = "1"`).
+It then installs uv if it is missing (`winget install --id astral-sh.uv -e`, or uv's official
+installer where there is no winget), installs the wheel attached to the same Release with its
+`constraints.txt` and `--force` (PyPI is not used) on Python 3.13 or later (from 0.27.0 on; see
+[uv on Windows](#uv-on-windows)), and runs `uv tool update-shell` and `promptmend doctor
+--no-clipboard --json`, of which it prints the verdict line only. It says so when it replaces
+an editable install from a checkout. While a `promptmend` from uv's tool folder runs (the
+interface, or a trigger), or uv's `promptmend.exe` launcher, it stops before uv runs and
+changes nothing (see [Update](#update)). A `PROMPTMEND_CHANNEL` other than `exe` or `uv` is
+refused. If uv fails with `Failed to persist temporary file … Access is denied`, see
+[Troubleshooting](troubleshooting.md#uv-fails-with-access-is-denied-in-its-cache)
+(`$env:UV_NO_CACHE = "1"`).
 
-### uv
+### uv on Windows
 
 ```powershell
 winget install --id astral-sh.uv -e
@@ -251,7 +252,13 @@ updates a WinGet install, and `doctor` names that command.
 
 ## Linux
 
+Espanso has separate builds for X11 and Wayland (`echo $XDG_SESSION_TYPE` shows which session
+you have) and calls its Wayland support experimental. Install the right one and start it as
+[Espanso's Linux page](https://espanso.org/docs/install/linux/) says.
+
 ### uv (recommended)
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then:
 
 ```bash
 uv tool install promptmend -c https://github.com/vlastimilbures/promptmend/releases/latest/download/constraints.txt
@@ -352,7 +359,7 @@ uv tool install --force promptmend -c https://github.com/vlastimilbures/promptme
 promptmend doctor
 ```
 
-On Windows, ask for Python 3.13 or later (see [uv](#windows) above):
+On Windows, ask for Python 3.13 or later (see [uv on Windows](#uv-on-windows)):
 
 ```powershell
 uv tool install --force --python ">=3.13" promptmend -c https://github.com/vlastimilbures/promptmend/releases/latest/download/constraints.txt
@@ -442,8 +449,8 @@ Espanso's rendering error.
 
    Do not uninstall while one of these files is left.
 3. Optionally, and only if you want them gone: `promptmend history reset` deletes the usage
-   history, and `promptmend secrets remove OPENROUTER_API_KEY` (or `ANTHROPIC_API_KEY`)
-   deletes a saved key. The config folder (`config.toml`, `profiles/`) and the
+   history, and `promptmend secrets remove OPENROUTER_API_KEY` (or `ANTHROPIC_API_KEY`,
+   `OPENAI_API_KEY`) deletes a saved key. The config folder (`config.toml`, `profiles/`) and the
    data folder stay until you delete them (see
    [Files and folders](configuration.md#files-and-folders)).
 4. Uninstall through the channel you installed with:
@@ -453,6 +460,7 @@ Espanso's rendering error.
    - uv, including the one-command install with `PROMPTMEND_CHANNEL=uv`: `uv tool uninstall
      promptmend`. uv stays; `winget uninstall --id astral-sh.uv -e` removes it if winget
      installed it.
+   - WinGet (once published): `winget uninstall vlastimilbures.PromptMend`.
    - Homebrew: `brew uninstall promptmend`, and `brew untap vlastimilbures/tap` if nothing
      else from the tap is installed.
 

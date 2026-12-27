@@ -92,7 +92,7 @@ _BASIC: tuple[Meta, ...] = (
         _OUT,
         "PROMPT_PROFILE",
         CHOICE,
-        "The profile (system prompt) a rewrite uses.",
+        "The profile (system prompt) of the cloud triggers; the local ones: PROMPT_LOCAL_PROFILE.",
         PROFILE_CHOICES,
         empty=BROKEN,
     ),

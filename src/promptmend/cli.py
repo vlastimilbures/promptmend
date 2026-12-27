@@ -179,7 +179,9 @@ def improve(
         help=f"Reasoning effort for this call (OpenRouter, OpenAI): {', '.join((KEEP, *EFFORTS))}",
     ),
     max_tokens: str | None = typer.Option(None, help=f"Output cap for this call, or {KEEP}"),
-    timeout: str | None = typer.Option(None, help=f"Request timeout in seconds, or {KEEP}"),
+    timeout: str | None = typer.Option(
+        None, help=f"Time limit in seconds for this call, retry included, or {KEEP}"
+    ),
     source: str | None = typer.Option(
         None,
         help="clipboard, stdin, or argument; default: argument with --text, else stdin when "

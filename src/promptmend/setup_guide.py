@@ -77,7 +77,7 @@ def provider_not_saved(provider: str) -> str:
 # What each built-in profile does, for the Profile step.
 PROFILE_HELP = {
     "default": "rewrites into the CONTEXT / GOAL / … template, always in English",
-    "general": "a short clean-up in the language of your draft",
+    "general": "a short clean-up in the language of your request",
 }
 # The setting the Profile step sets (profile_setting()): PROMPT_PROFILE for the cloud
 # triggers, PROMPT_LOCAL_PROFILE for the local ones (Ollama, LM Studio).

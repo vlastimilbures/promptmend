@@ -200,7 +200,7 @@ The interface works around it, but the fix is a newer Python:
 - the exe (the one-command install's default) brings Python 3.14 from 0.27.0 on;
 - a uv install picks its Python at install, so run
   `uv tool install --force --python ">=3.13" …` with the same arguments (see
-  [Windows](install.md#windows)).
+  [uv on Windows](install.md#uv-on-windows)).
 
 `promptmend doctor --json` shows the Python in use (`checks.version.data.python`).
 
@@ -244,7 +244,7 @@ The text after each hint is the provider's own reason.
 | ``[promptmend: …: the server's certificate is not trusted by this computer (TLS verification failed: …); see `promptmend doctor`]`` | The endpoint's TLS certificate is not trusted, often because a company proxy inspects HTTPS with a root that is not in the store it is checked against. The reason after the colon is the operating system's or OpenSSL's, shortened. It is not retried. Run `promptmend doctor`: `tls` says what certificates are checked against. If `SSL_CERT_FILE` or `SSL_CERT_DIR` is set, the bundle it names lacks your company's CA (or is not there: `tls` warns): fix or unset it. Otherwise ask IT to install the company root in the system store, or point `SSL_CERT_FILE` at a CA bundle that includes it, set where Espanso sees it (see [Certificates](configuration.md#certificates)) |
 | `[promptmend: …: SSL_CERT_FILE does not name a usable CA bundle: correct it or unset it]` | The file `SSL_CERT_FILE` names is missing, cannot be read or holds no certificate. Point it at a PEM file, or unset it where Espanso starts (see [Certificates](configuration.md#certificates)) |
 | The same certificate error for every public site, with `tls` reporting `os_trust_store` | The trust store loads but cannot validate the chain: a Linux system without CA files at OpenSSL's default paths (install your distribution's `ca-certificates`), or a Windows machine whose store lacks the public root and cannot fetch it (a locked-down network). Point `SSL_CERT_FILE` at a CA bundle (such as certifi's `cacert.pem` plus your company's CA), set where Espanso sees it (see [Certificates](configuration.md#certificates)) |
-| `[promptmend: … HTTP 400: bad request…]` or `… HTTP 404: not found…` | Check the model slug, the endpoint pin and the base URL. A 400 that names `temperature` means the model takes none: leave `ANTHROPIC_TEMPERATURE` empty, or set `PROMPT_TEMPERATURE=` (empty) for the other providers. With `OPENROUTER_DATA_COLLECTION=deny`, a 404 can also mean no endpoint for that model meets the data policy (see [Data collection preference](privacy.md#data-collection-preference)) |
+| `[promptmend: … HTTP 400: bad request…]` or `… HTTP 404: not found…` | Check the model slug, the endpoint pin and the base URL. A 400 that names `temperature` means the model takes none: leave `ANTHROPIC_TEMPERATURE` or `OPENAI_TEMPERATURE` empty for those two, or set `PROMPT_TEMPERATURE=` (empty) for OpenRouter, Ollama and LM Studio. With `OPENROUTER_DATA_COLLECTION=deny`, a 404 can also mean no endpoint for that model meets the data policy (see [Data collection preference](privacy.md#data-collection-preference)) |
 | `… the model stopped early (content_filter)]` at the end, or `… declined the request (refusal)` | A content filter or the model's safety policy stopped the rewrite. Rephrase the draft or use another model |
 
 ## Gate and blocked calls

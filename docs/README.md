@@ -4,6 +4,8 @@ These pages hold the details behind the [project README](../README.md): every op
 setting and every edge case. Each page covers one question; start with the one that matches
 what you want to do.
 
+These pages describe 0.28.0, which is not released yet; the latest release is 0.27.0.
+
 | Page | What you find there |
 |------|---------------------|
 | [Install](install.md) | Installing on macOS, Windows and Linux, verifying a download, updating, switching channel, uninstalling, and upgrading from older versions |

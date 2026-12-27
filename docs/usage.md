@@ -57,10 +57,10 @@ pastes an error marker. `promptmend doctor` (`local_servers`) and the interface'
 setup also say when Ollama does not have `OLLAMA_MODEL`, with the `ollama pull` command.
 `doctor`'s `keys` check names the deployed triggers that need each missing key.
 
-For a draft that pastes an email, a thread or a document to work on, use `-ip-`. The pro
-tier copies the pasted material into `INPUTS` word for word (up to about 60 lines), while
-`-i-`'s faster model often summarises a short pasted email instead (CONTRIBUTING, "Known gaps
-in the default prompt", #42).
+For a draft that pastes an email, a thread or a document to work on, prefer `-ip-`. Both
+tiers copy pasted material up to about 60 lines into `INPUTS` word for word, but `-i-`'s
+faster model more often picks the wrong review step or output format for it (CONTRIBUTING,
+"Known gaps in the default prompt", #42).
 
 ### The pro tier
 
@@ -77,7 +77,8 @@ names OpenRouter):
   model) at `OPENAI_REASONING_EFFORT`, capped at `OPENAI_MAX_TOKENS`. Needs `OPENAI_API_KEY`.
 - `anthropic`: Anthropic's own API with `ANTHROPIC_MODEL` and its own settings. Needs
   `ANTHROPIC_API_KEY`. It sends the `default` profile (or `PROMPT_PRO_PROFILE`), which was
-  scored on Claude only in [trials outside the provider](benchmark.md#claude-models-indicative-prompt-of-v0190).
+  scored on Claude only in
+  [trials outside the provider](benchmark.md#claude-models-indicative-prompt-of-v0190).
 
 On every provider the pro tier takes `PROMPT_PRO_TIMEOUT_SECONDS` and `PROMPT_PRO_PROFILE`, and
 the draft goes through the [gate](privacy.md#the-data-protection-gate) as for any cloud call;
@@ -165,7 +166,8 @@ promptmend config set PROMPT_OUTPUT paste       # back to pasting
 ```
 
 In the [interface](interface.md#settings-tab), press `2` for Settings: `PROMPT_OUTPUT` is the
-first row; Enter picks paste or clipboard. Home's Output row shows the current mode.
+first row of the Output group (or type `/output`); Enter picks paste or clipboard. Home's
+Output row shows the current mode.
 
 It applies to every improve trigger at once, with no redeploy. Type the trigger as usual:
 after the wait the trigger text vanishes, nothing is pasted, and the rewrite is on the
@@ -178,6 +180,7 @@ Everything that is not the rewrite still pastes, so you see it where you typed:
   rewrite, without the note);
 - the cut-off note of a reply that hit its output limit (the clipboard holds the partial
   rewrite);
+- the note of a reply the model stopped early (the clipboard holds the partial rewrite);
 - the note of a reply that does not follow the template (the clipboard holds the reply).
 
 If the clipboard cannot be written, the rewrite is pasted after a

@@ -27,6 +27,7 @@ Most people change only these. Everything else has a working default.
 - [Settings in a .env](#settings-in-a-env)
 - [Value syntax](#value-syntax)
 - [Proxies](#proxies)
+- [Certificates](#certificates)
 - [Settings reference](#settings-reference)
 - [Ollama context window](#ollama-context-window)
 - [Renamed settings](#renamed-settings)
@@ -280,8 +281,9 @@ effort and cap ([Anthropic](#anthropic), [OpenAI](#openai): `OPENAI_MODEL` is al
 model). Every provider takes the two `PROMPT_PRO_*` rows below. Ollama and LM Studio have no
 pro tier. On Anthropic the pro tier sends `PROMPT_PRO_PROFILE` (empty: `PROMPT_PROFILE`, the
 `default` profile) as everywhere; that combination was scored only in
-[trials outside the provider](benchmark.md#claude-models-indicative-prompt-of-v0190). With every setting left as shipped, the pro tier runs exactly as before this choice
-existed: OpenRouter, `openai/gpt-6-luna` on the `openai` endpoint at effort `low`.
+[trials outside the provider](benchmark.md#claude-models-indicative-prompt-of-v0190). With
+every setting left as shipped, the pro tier runs exactly as before this choice existed: OpenRouter,
+`openai/gpt-6-luna` on the `openai` endpoint at effort `low`.
 
 | Setting | Default | Purpose |
 |---------|---------|---------|
@@ -400,7 +402,7 @@ that makes a too-long prompt fail, so PromptMend cannot tell when LM Studio shor
 
 ## Renamed settings
 
-Four settings have new names. The old names still work until 0.30.0.
+Four settings have new names from 0.28.0 on. The old names still work until 0.30.0.
 
 | Old name | New name | Works until |
 |----------|----------|-------------|
