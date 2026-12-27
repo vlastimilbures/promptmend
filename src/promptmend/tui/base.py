@@ -134,7 +134,8 @@ class Pane(Reports, VerticalScroll):
     on the pane and as a notification."""
 
     ready = False
-    # A deploy or detach dialog is open or running (TriggersPane).
+    # A deploy or detach dialog is open or running (TriggersPane), or start-up is being timed
+    # (DiagnosticsPane).
     busy = False
     # The buttons whose action reads, or acts on, what only the full State holds (the plan,
     # the doctor report, the stats): disabled until it is shown. Each action checks

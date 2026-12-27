@@ -73,7 +73,8 @@ Windows).
    `--from general`) into that folder and never overwrites a file; the Profiles tab's New
    button does the same and opens the copy in your editor. Or write `<name>.md` yourself.
 2. Edit it: the file is the system prompt as plain text. `{{PERSONA_RULE}}` marks where your
-   persona is applied, as in `default`.
+   persona is applied, and a copy of `default` also has `{{PERSONA_OPENING}}` in its examples,
+   which your persona replaces.
 3. Select it by its name: `--profile <name>`, `PROMPT_PROFILE`, `PROMPT_PRO_PROFILE` or
    `PROMPT_LOCAL_PROFILE` (the Profiles tab's Set default asks which).
 4. Check it with `promptmend profiles list`.

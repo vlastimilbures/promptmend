@@ -172,15 +172,17 @@ class DiagnosticsPane(Pane):
         self.app.call_from_thread(self.report, message, error=not result.ok)
 
     @on(Button.Pressed, "#time-startup")
-    def _time_startup(self, event: Button.Pressed) -> None:
-        if event.button.disabled:  # a second press queued before the first was handled
+    def _time_startup(self) -> None:
+        # Not a disabled button: that would move the focus, and a second Enter, to Test call.
+        if self.busy:
+            self.report("Still timing start-up; this can take a minute.")
             return
-        event.button.disabled = True
+        self.busy = True
         self.report("Timing start-up against the local stub; this can take a minute…")
-        self._time_now(event.button)
+        self._time_now()
 
     @work(group="action", exit_on_error=False)
-    async def _time_now(self, button: Button) -> None:
+    async def _time_now(self) -> None:
         """Measure in a daemon thread, so quitting meanwhile never waits for it."""
         target = self.manage.target
         try:
@@ -191,7 +193,7 @@ class DiagnosticsPane(Pane):
             self.failed(exc)
             return
         finally:
-            button.disabled = False
+            self.busy = False
         failed = sum(run.status == timing.TIMED_FAILED for run in timed.runs)
         shown = self.query_one("#timing", Static)
         shown.update("\n".join(doctor_cmd.timing_lines(timed)))

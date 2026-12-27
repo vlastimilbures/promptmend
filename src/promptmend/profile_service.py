@@ -4,9 +4,10 @@ Never on the trigger path."""
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 
-from .config_files import lexists, write_atomic
+from .config_files import lexists, make_private_dir
 from .prompt_builder import PROFILE_NAME, PROFILES, user_profiles_dir
 from .redaction import safe_repr
 from .settings_service import ServiceError, refuse_key
@@ -32,13 +33,19 @@ def create_profile(name: str, source: str) -> Path:
             f"{safe_repr(source)} is no built-in profile. Choose from: {known}", usage=True
         )
     path = user_profiles_dir() / f"{name}.md"
-
-    def refuse_existing() -> None:
-        if lexists(path):
-            raise ServiceError(f"{path} exists already; nothing was changed")
-
-    refuse_existing()
-    # Asked again right before the write, for a file saved there meanwhile.
-    data = f"{PROFILES[source]}\n".encode()
-    write_atomic(path, data, private=False, before_replace=refuse_existing)
+    make_private_dir(path.parent)
+    try:
+        if lexists(path):  # a link to a missing file too, whatever "x" makes of one
+            raise FileExistsError
+        # Not write_atomic(), which replaces: of two creators at once only one gets the name.
+        out = path.open("x", encoding="utf-8", newline="")
+    except FileExistsError:
+        raise ServiceError(f"{path} exists already; nothing was changed") from None
+    try:
+        with out:
+            out.write(f"{PROFILES[source]}\n")
+    except BaseException:
+        with contextlib.suppress(OSError):
+            path.unlink()
+        raise
     return path

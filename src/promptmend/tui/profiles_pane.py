@@ -131,7 +131,9 @@ class ProfilesPane(Pane):
         value = self.highlighted(self.state)
         fields = [
             Field(
-                "tier", "Default for (pro: -ip-; local: Ollama and LM Studio)", list(TIER_SETTINGS)
+                "tier",
+                "Default for (pro: -ip- and -if-; local: Ollama and LM Studio)",
+                list(TIER_SETTINGS),
             ),
             Field("profile", "Profile", [*PROFILES, *own], value=value),
         ]

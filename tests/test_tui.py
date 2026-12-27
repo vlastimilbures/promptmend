@@ -3259,16 +3259,24 @@ def test_checks_time_startup_shows_the_table(
         await settle(pilot)
         checks = pane(app, "diagnostics")
         button = checks.query_one("#time-startup", Button)
-        button.press()
-        button.press()  # a double press times once
-        await until(pilot, lambda: button.disabled)
+        button.focus()
+        await pilot.press("enter")
+        await until(pilot, lambda: checks.busy)
         assert "Timing start-up" in checks.last_message
-        app.reload()  # a reload meanwhile leaves the button disabled
+        # A button takes no Enter while its press effect shows; the next one times nothing more
+        # and opens nothing.
+        await until(pilot, lambda: not button.has_class("-active"))
+        await pilot.press("enter")
+        await until(pilot, lambda: "Still timing" in checks.last_message)
+        app.reload()  # nor does a reload meanwhile allow a second one
         await pilot.pause()
-        assert button.disabled
+        assert checks.busy
+        assert app.screen is app.main
+        assert app.focused is button
         release.set()
         await settle(pilot)
-        assert not button.disabled
+        assert not checks.busy
+        assert app.focused is button
         assert checks.last_message == "Timed start-up; the table is below."
         assert app.session[-1].command == "promptmend doctor --timing --no-clipboard"
         text = _rendered(checks, "#timing")
@@ -3329,9 +3337,45 @@ def test_checks_time_startup_reports_a_failure(
         monkeypatch.setattr(timing, "timing", bug)
         await press(app, pilot, "#time-startup")
         assert checks.last_message == "error: unexpected RuntimeError: kaput"
-        assert not checks.query_one("#time-startup", Button).disabled
+        assert not checks.busy
 
     drive(scenario)
+
+
+def test_checks_time_startup_keeps_the_folder_and_launcher_setup_gave(
+    espanso: FakeRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import shlex
+
+    from promptmend import doctor
+    from promptmend.tui.setup_wizard import SetupOptions
+
+    folder, launcher = str(tmp_path / "my espanso"), str(tmp_path / "other")
+    given: list[dict[str, Any]] = []
+    real_run = doctor.run
+
+    def run(**kwargs: Any) -> doctor.Report:
+        if "durations" in kwargs:  # the timing's own run, not a reload's
+            given.append(kwargs)
+        return real_run(**kwargs)
+
+    monkeypatch.setattr(doctor, "run", run)
+    monkeypatch.setattr(smoke, "time_runs", lambda *_: ([0.1, 0.1], None))
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        app.pop_screen()  # the wizard
+        await settle(pilot)
+        await pilot.press("6")
+        await press(app, pilot, "#time-startup")
+        assert app.session[-1].command == (
+            "promptmend doctor --timing --no-clipboard "
+            f"--espanso-dir {shlex.quote(folder)} --launcher {shlex.quote(launcher)}"
+        )
+
+    drive(scenario, setup=SetupOptions(espanso_dir=folder, launcher=launcher))
+    assert len(given) == 1
+    assert (given[0]["espanso_dir"], given[0]["launcher"]) == (Path(folder), launcher)
+    assert given[0]["clipboard"] is False
 
 
 # --- Profiles -----------------------------------------------------------------------------

@@ -52,4 +52,7 @@ def profiles_new(
     never overwritten."""
     path = profile_service.create_profile(name, source)
     typer.echo(f"Created {path}, a copy of {source}.")
-    typer.echo(f"Edit it, then use it: `promptmend config set PROMPT_PROFILE {name}`")
+    typer.echo(
+        f"Edit it, then use it: `promptmend config set PROMPT_PROFILE {name}` "
+        "(PROMPT_LOCAL_PROFILE for local models)"
+    )

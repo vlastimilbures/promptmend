@@ -1691,6 +1691,8 @@ def test_profiles_new_copies_a_built_in(source: str) -> None:
     path = paths.user_config_dir() / "profiles" / "mine.md"
     assert (result.exit_code, result.stderr) == (0, "")
     assert f"Created {path}, a copy of {source}." in result.stdout
+    assert "`promptmend config set PROMPT_PROFILE mine`" in result.stdout
+    assert "PROMPT_LOCAL_PROFILE for local models" in result.stdout
     assert path.read_bytes() == f"{PROFILES[source]}\n".encode()
     assert system_prompt("mine", "I am me.") == system_prompt(source, "I am me.")
 
@@ -1723,12 +1725,35 @@ def test_profiles_new_never_overwrites(monkeypatch: pytest.MonkeyPatch) -> None:
     result = _run("profiles", "new", "mine")
     assert result.exit_code == common.FAILED
     assert "exists already; nothing was changed" in result.stderr
-    # Nor a file saved there between the first look and the write.
-    looks = iter([False, True])
-    monkeypatch.setattr(profile_service, "lexists", lambda _: next(looks))
-    assert _run("profiles", "new", "mine").exit_code == common.FAILED
+    # Nor a file another creator saves right after the look: only one of two gets the name.
+    monkeypatch.setattr(profile_service, "lexists", lambda _: False)
+    result = _run("profiles", "new", "mine")
+    assert result.exit_code == common.FAILED
+    assert "exists already; nothing was changed" in result.stderr
     assert path.read_text("utf-8") == "my own"
     assert list(folder.iterdir()) == [path]
+
+
+def test_profiles_new_refuses_a_link_to_a_missing_file(tmp_path: Path) -> None:
+    folder = paths.user_config_dir() / "profiles"
+    folder.mkdir(parents=True)
+    try:
+        (folder / "mine.md").symlink_to(tmp_path / "gone.md")
+    except OSError:
+        pytest.skip("no symlinks here")
+    result = _run("profiles", "new", "mine")
+    assert result.exit_code == common.FAILED
+    assert "exists already; nothing was changed" in result.stderr
+    assert not (tmp_path / "gone.md").exists()
+
+
+def test_profiles_new_leaves_no_partial_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    from promptmend import profile_service
+
+    # Text that cannot be encoded fails in the write, after the file was created.
+    monkeypatch.setattr(profile_service, "PROFILES", {"default": "\ud800"})
+    assert _run("profiles", "new", "mine").exit_code == common.FAILED
+    assert list((paths.user_config_dir() / "profiles").iterdir()) == []
 
 
 # --- espanso deploy --dry-run -------------------------------------------------------------
