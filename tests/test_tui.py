@@ -29,6 +29,7 @@ from tui_module import (
     KEY,
     BlockedLoad,
     _with_env,
+    double_click,
     drive,
     landed,
     on_screen,
@@ -2119,6 +2120,53 @@ def test_settings_turning_the_gate_off_asks_first(
     drive(scenario)
 
 
+def test_home_shows_its_headline_again_after_a_change_at_80x24(
+    saved: Path, espanso: FakeRunner
+) -> None:
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        assert on_screen(app, "#home-headline")
+        await on_row(app, pilot, "PROMPT_HISTORY", "space")
+        await settle(pilot)
+        await pilot.press("1")
+        await settle(pilot)
+        assert app.focused is app.main.query_one("#home-rows")
+        assert app.main.query_one("#home-pane", VerticalScroll).max_scroll_y > 0
+        assert on_screen(app, "#home-headline")
+
+    drive(scenario, size=(80, 24))
+
+
+def test_a_double_click_on_the_gate_row_does_not_answer_its_dialog(
+    saved: Path, espanso: FakeRunner
+) -> None:
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await on_row(app, pilot, "PROMPT_GATE_OVERRIDE", "enter")
+        button = app.screen.query_one("#confirm").region
+        await pilot.press("escape")
+        await settle(pilot)
+        listing = settings_tab(app).query_one(settings_pane.SettingsList)
+
+        def row_y() -> int:
+            line = listing._index_to_line[listing.get_option_index("PROMPT_GATE_OVERRIDE")]
+            return line - listing.scroll_offset.y + listing.content_region.y
+
+        # Scrolled so that the row is where the dialog's button will be (as it can be at 80x24).
+        listing.scroll_to(y=listing.scroll_offset.y + row_y() - button.y - 1, animate=False)
+        await settle(pilot)
+        y = row_y()
+        assert button.y <= y < button.bottom
+        await double_click(app, pilot, button.x + 3, y)
+        assert isinstance(app.screen, ConfirmModal)
+        assert not _state(app).settings.gate_override
+        # A click of its own answers it.
+        await pilot.pause(app.CLICK_CHAIN_TIME_THRESHOLD)
+        assert await pilot.click("#confirm")
+        await settle(pilot)
+        assert _state(app).settings.gate_override
+
+    drive(scenario, size=(80, 24))
+
+
 def test_settings_enter_picks_the_output_and_u_resets_it(saved: Path, espanso: FakeRunner) -> None:
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
         await on_row(app, pilot, "PROMPT_OUTPUT", "enter")
@@ -3542,16 +3590,39 @@ def test_the_detach_dialog_says_what_each_mode_removes(espanso: FakeRunner) -> N
         await press(app, pilot, "#deploy")
         await press(app, pilot, "#submit")
         await press(app, pilot, "#detach")
-        default, _, every = _dialog(app).preview.partition("remove-all also removes:")
-        assert "prompts-llm.yml" in default
-        assert "prompts-template.yml" in default
-        assert "prompts-core.yml" not in default
-        assert "prompts-core.yml" in every
-        assert "prompts-llm.yml" not in every
+        default, _, every = _dialog(app).preview.partition("remove-all:")
+        for name in ("prompts-llm.yml", "prompts-template.yml"):
+            assert f"would remove {name}" in default
+            assert f"would remove {name}" in every
+        assert "kept static snippets in prompts-core.yml" in default
+        assert "would remove prompts-core.yml" in every
         await press(app, pilot, "#submit")
 
     drive(scenario)
     assert [p.name for p in (espanso.root / "match").iterdir()] == ["prompts-core.yml"]
+
+
+def test_the_detach_dialog_names_the_files_it_keeps(espanso: FakeRunner) -> None:
+    """An edited file and one already gone are not listed as removed."""
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await pilot.press("4")
+        await press(app, pilot, "#deploy")
+        await press(app, pilot, "#submit")
+        match = espanso.root / "match"
+        with (match / "prompts-llm.yml").open("a", encoding="utf-8") as file:
+            file.write("# mine\n")
+        (match / "prompts-template.yml").unlink()
+        await press(app, pilot, "#detach")
+        for part in _dialog(app).preview.split("remove-all:"):
+            assert "kept prompts-llm.yml: edited since promptmend deployed it" in part
+            assert "would forget prompts-template.yml (already gone)" in part
+            assert "would remove prompts-llm.yml" not in part
+            assert "would remove prompts-template.yml" not in part
+        await press(app, pilot, "#cancel")
+
+    drive(scenario)
+    assert len(deploy.Manifest.load().entries) == 3  # the preview changed nothing
 
 
 def test_triggers_detach_after_confirming(espanso: FakeRunner) -> None:
@@ -3642,8 +3713,15 @@ def test_triggers_report_failures(espanso: FakeRunner, monkeypatch: pytest.Monke
         def fail(*args: Any, **kwargs: Any) -> None:
             raise deploy.DeployError("the disk is full")
 
+        detach = deploy.detach
+
+        def fail_for_real(*args: Any, **kwargs: Any) -> deploy.Outcome:
+            if not kwargs.get("dry_run"):  # the dialog's preview still works
+                fail()
+            return detach(*args, **kwargs)
+
         monkeypatch.setattr(deploy, "apply", fail)
-        monkeypatch.setattr(deploy, "detach", fail)
+        monkeypatch.setattr(deploy, "detach", fail_for_real)
         # Detach removed prompts-llm.yml, so there is something to deploy again.
         await press(app, pilot, "#deploy")
         await press(app, pilot, "#submit")

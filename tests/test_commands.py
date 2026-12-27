@@ -15,6 +15,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import httpx
 import pytest
 import typer
 from conftest import LAUNCHER, FakeRunner, _plain, odd_rows
@@ -31,6 +32,7 @@ from promptmend import (
     deploy,
     doctor,
     history,
+    local_probe,
     paths,
     settings_service,
     setup_guide,
@@ -2465,6 +2467,24 @@ def test_setup_next_step_follows_the_answer_and_the_output(
     assert "type -i- and wait without typing. The rewrite then waits on the clipboard" in (
         result.stdout
     )
+
+
+def test_setup_next_step_names_the_local_trigger_whose_server_answers(
+    saved: Path,
+    espanso: Path,
+    fake_run: FakeRunner,
+    smoke_ok: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def get(url: str) -> httpx.Response:
+        if url.endswith("/api/tags"):
+            raise httpx.ConnectError("refused")
+        return httpx.Response(200, json={"data": [{"id": "a-model"}]})
+
+    monkeypatch.setattr(local_probe, "_get", get)
+    result = _setup(espanso, "--non-interactive", "--no-deploy", "--use", "local")
+    assert "Setup finished. Try it: " in result.stdout
+    assert "type -ilm- " in result.stdout
 
 
 def test_setup_names_a_missing_local_model(

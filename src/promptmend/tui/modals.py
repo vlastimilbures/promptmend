@@ -29,6 +29,7 @@ from textual.widgets import Button, Input, Label, OptionList, Select, Static
 from textual.widgets.option_list import Option
 
 from . import teach
+from .base import FirstClickButton
 
 
 class UseDefault(enum.Enum):
@@ -116,7 +117,7 @@ class ConfirmModal(_Dialog[bool]):
             yield from self.heading()
             with Horizontal(classes="buttons"):
                 yield Button("Cancel", id="cancel")
-                yield Button(self.confirm_label, id="confirm", variant="error")
+                yield FirstClickButton(self.confirm_label, id="confirm", variant="error")
 
     def on_mount(self) -> None:
         self.query_one("#cancel", Button).focus()
@@ -274,7 +275,7 @@ class FormModal(_Dialog[dict[str, str] | None]):
                     yield Input(item.value, password=item.secret, id=item.id)
             with Horizontal(classes="buttons"):
                 yield Button("Cancel", id="cancel")
-                yield Button(self.submit, id="submit", variant="primary")
+                yield FirstClickButton(self.submit, id="submit", variant="primary")
 
     def on_mount(self) -> None:
         # Cancel unless the caller named a field: Enter right after opening changes nothing.

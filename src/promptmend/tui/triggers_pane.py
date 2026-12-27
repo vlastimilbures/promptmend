@@ -10,6 +10,7 @@ columns."""
 from __future__ import annotations
 
 import dataclasses
+import os
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -49,6 +50,11 @@ def hinted(resolved: Resolved, entries: Mapping[str, Entry]) -> Text:
     cell = Text(common.shown_value(resolved.setting, entry))
     cell.append(f"\n{resolved.setting}", style="dim")
     return cell
+
+
+# `espanso detach`'s modes, the default first.
+REMOVE_ALL = "remove-all"
+DETACH_MODES = ("keep-static", REMOVE_ALL)
 
 
 class TriggersPane(Pane):
@@ -238,41 +244,30 @@ class TriggersPane(Pane):
     def ask_detach(self) -> None:
         """Read the deploy record in a worker, then ask (`espanso detach`)."""
         if self.claim():
-            self.background(
-                lambda: self.app.call_from_thread(
-                    self._ask_detach,
-                    deploy.Manifest.load(),
-                    self.manage.target.folder(),
-                )
-            )
+            self.background(self._preview_detach)
 
-    def _ask_detach(self, manifest: deploy.Manifest, root: Path) -> None:
+    def _preview_detach(self) -> None:
+        """What `espanso detach --dry-run` says for each mode, in a worker."""
+        manifest, root = deploy.Manifest.load(), self.manage.target.folder()
+        folder = root / "match"
+        lines = [f"In {folder}:"]
+        for mode in DETACH_MODES:
+            outcome = deploy.detach(manifest, root, remove_all=mode == REMOVE_ALL, dry_run=True)
+            names = (line.replace(f"{folder}{os.sep}", "") for line in outcome.lines)
+            lines += [f"{mode}:", *(f"  {line}" for line in names)]
+        self.app.call_from_thread(self._ask_detach, manifest, root, "\n".join(lines))
+
+    def _ask_detach(self, manifest: deploy.Manifest, root: Path, preview: str) -> None:
         if not manifest.entries:
             self.busy = False
             self.report("Nothing to do: promptmend has no deployed match files on record.")
             return
-        # What deploy.detach() acts on: our files in this folder; keep-static leaves the ones
-        # that call no CLI.
-        match_dir = root / "match"
-        here = [
-            entry
-            for _, entry in sorted(manifest.entries.items())
-            if Path(entry.target).parent.resolve() == match_dir.resolve()
-        ]
-        calls = ", ".join(Path(e.target).name for e in here if e.calls_cli)
-        static = ", ".join(Path(e.target).name for e in here if not e.calls_cli)
-        preview = (
-            f"In {match_dir}:\n"
-            f"keep-static removes: {calls or 'nothing'}\n"
-            f"remove-all also removes: {static or 'nothing'}\n"
-            "A file you edited is always kept."
-        )
         fields = [
             Field(
                 "mode",
                 "keep-static: only the matches that call the CLI; remove-all: every file",
-                ("keep-static", "remove-all"),
-                value="keep-static",
+                DETACH_MODES,
+                value=DETACH_MODES[0],
             )
         ]
 
@@ -280,7 +275,7 @@ class TriggersPane(Pane):
             if values is None:
                 self.busy = False
                 return
-            remove_all = values["mode"] == "remove-all"
+            remove_all = values["mode"] == REMOVE_ALL
             self.background(lambda: self._detach_now(manifest, root, remove_all))
 
         self.app.push_screen(FormModal("Detach", fields, submit="Detach", preview=preview), done)

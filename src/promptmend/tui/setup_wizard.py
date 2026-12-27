@@ -24,7 +24,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, ClassVar, cast
 
 from rich.text import Text
-from textual import events, on, work
+from textual import on, work
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -44,7 +44,7 @@ from textual.widgets.option_list import Option, OptionDoesNotExist
 from .. import config, deploy, paths, settings_service, setup_flow, setup_guide, smoke
 from ..config import secret_names
 from . import teach
-from .base import error_message, result_text
+from .base import FirstClickButton, FirstClickOnly, error_message, result_text
 from .state import State
 
 if TYPE_CHECKING:
@@ -86,13 +86,8 @@ _MARK_STYLES = {
 STILL_READING = "Still reading the match folder; press Deploy again once its files are listed."
 
 
-class ChoiceList(OptionList):
-    """A step's choices. The second click of a double click is dropped: the first one has
-    already moved on, and the next step's list is in the same place."""
-
-    def on_click(self, event: events.Click) -> None:
-        if event.chain > 1:
-            event.prevent_default()
+class ChoiceList(FirstClickOnly, OptionList):
+    """A step's choices: a click moves on, and the next step's list is in the same place."""
 
 
 class SetupScreen(Screen[None]):
@@ -188,7 +183,9 @@ class SetupScreen(Screen[None]):
                 yield Static("", classes="result", markup=False)
                 yield Horizontal(
                     self._button("setup-back", "◀ Back"),
-                    self._button("setup-next-step", "Next ▶"),
+                    FirstClickButton(
+                        "Next ▶", id="setup-next-step", tooltip=teach.tooltip("setup-next-step")
+                    ),
                     id="setup-nav",
                     classes="buttons",
                 )

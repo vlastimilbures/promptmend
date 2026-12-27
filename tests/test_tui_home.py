@@ -13,7 +13,15 @@ from conftest import V0_20_0_BLOCKS
 from rich.text import Text
 from textual.pilot import Pilot
 from textual.widgets import Button, Input, OptionList, TabbedContent, Tabs
-from tui_module import _plan, _report, _with_env, fixed_state, quick_of, ready, tab_changes
+from tui_module import (
+    _plan,
+    _report,
+    _with_env,
+    fixed_state,
+    quick_of,
+    ready,
+    tab_changes,
+)
 
 from promptmend import deploy, doctor, update_check
 from promptmend.config import ConfigLayers, Settings
@@ -914,6 +922,42 @@ def test_the_highlighted_row_and_the_focus_survive_a_reload() -> None:
         assert _fix_buttons(app) == {"home-deploy": "Deploy…"}
 
     _drive(fixed_state, scenario)
+
+
+def test_the_highlight_stays_in_place_when_its_rows_label_changes() -> None:
+    """With PROMPT_LOCAL_ONLY the Rewrites row's label follows the server that answers."""
+    states = [
+        _local_only(_servers(ready(), ollama=UP, lmstudio=UP)),
+        _local_only(_servers(ready(), ollama=DOWN, lmstudio=UP)),
+    ]
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        _on_row(app, "Rewrites (-il-)")
+        states.pop(0)
+        app.reload()
+        await _settle(app, pilot)
+        assert _highlighted(app) == "Rewrites (-ilm-)"
+
+    _drive(lambda: states[0], scenario)
+
+
+def test_settings_has_one_line_when_both_rows_are_about_one_trigger() -> None:
+    """An -ip- edited to a local provider is the trigger that stays local, too."""
+    base = _servers(ready(), ollama=UP, lmstudio=UP)
+    deployed = [
+        dataclasses.replace(t, provider="ollama") if t.trigger == "-ip-" else t
+        for t in base.triggers
+    ]
+    state = _local_only(dataclasses.replace(base, deployed=deployed))
+    assert [r.trigger for r in home_rows(state) if r.trigger] == ["-ip-", "-ip-"]
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await pilot.press("2")
+        await _settle(app, pilot)
+        ids = [o.id for o in app.main.query_one("#settings-list", OptionList).options]
+        assert [i for i in ids if i and i.startswith("summary:")] == ["summary:-ip-"]
+
+    _drive(lambda: state, scenario)
 
 
 # --- What a trigger runs, as the Triggers table shows it (#396) ----------------------------

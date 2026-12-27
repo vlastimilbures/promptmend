@@ -311,10 +311,12 @@ class SettingsPane(Pane):
     @staticmethod
     def _summary(state: State) -> list[Option]:
         """The two lines under Triggers, Home's own rows (home.rewrites_row(),
-        home.pro_row()): never selectable, so the cursor skips them."""
+        home.pro_row()), or one when both are about the same trigger: never selectable, so
+        the cursor skips them."""
+        rows = {row.trigger: row for row in (home.rewrites_row(state), home.pro_row(state))}
         return [
             Option(summary_line(row.trigger, row), id=f"summary:{row.trigger}", disabled=True)
-            for row in (home.rewrites_row(state), home.pro_row(state))
+            for row in rows.values()
         ]
 
     def line(self, option_id: str, *, cursor: bool) -> Table | Text:

@@ -109,7 +109,7 @@ and on cloud otherwise. `--non-interactive` runs without the wizard and asks not
 | `1` | Home | Whether you are ready, the most urgent problem and the session log |
 | `2` | Settings | What the triggers run, then every setting and key in one list, the rarely changed ones behind an Advanced fold: switch, pick or edit a setting or put it back to its default, set or remove a key (see [Settings tab](#settings-tab)) |
 | `3` | Profiles | Built-in and your own profiles; pick the default profile (Set default starts at the highlighted row: one of yours only when a trigger would use it, added or replacing a built-in), edit a profile in `$VISUAL` or `$EDITOR` |
-| `4` | Triggers | Each trigger's provider, tier and profile, as the value a call runs with (a value a setting supplies has that setting's name under it, `openrouter` over `PROMPT_PRO_PROVIDER`; a value the trigger's command line names stands alone; `-if-`'s Profile is what its form's `default` choices run, and a profile picked in the form applies instead), the match files and their states (refreshed as soon as a deploy or detach has written the files; `needs Ollama` or `needs LM Studio` when a local trigger's server does not answer), the diff, deploy and detach (its dialog lists what each mode removes) |
+| `4` | Triggers | Each trigger's provider, tier and profile, as the value a call runs with (a value a setting supplies has that setting's name under it, `openrouter` over `PROMPT_PRO_PROVIDER`; a value the trigger's command line names stands alone; `-if-`'s Profile is what its form's `default` choices run, and a profile picked in the form applies instead), the match files and their states (refreshed as soon as a deploy or detach has written the files; `needs Ollama` or `needs LM Studio` when a local trigger's server does not answer), the diff, deploy and detach (its dialog lists what each mode removes and keeps) |
 | `5` | History | Usage statistics by trigger, provider, model or day (UTC); the last 5 runs in local time (`promptmend history last -n 5`, fitted to 80 columns: the time to the minute, no provider column, the model as its last path segment (`gemini-3.5-flash-lite`) and a value too long for its column cut with `…`, as are the outcomes `validation_failed`, `clipboard_failed`, `concealed_refused` and `unexpected_error` and the error kind `invalid_header`; `history last` shows them all whole; below 80 columns the table scrolls sideways); a note counting the records the stats could not read (see [Reading stats](commands.md#reading-stats)); export, prune, reset |
 | `6` | Checks | Each provider's model, base URL, key and whether the draft leaves this machine; the settings layers and any problem in the settings files; the `doctor` checks; the Test call, `improve` on a provider you pick against a stub on `127.0.0.1` with a placeholder key |
 | `7` | Try | Rewrite a typed draft with a confirmed provider, or check the wiring with a dry run |
@@ -217,7 +217,8 @@ Studio; OpenRouter shows only with the fold open, as its key and models are unde
 Triggers comes first and answers "what do my triggers run": two lines say what `-i-` and
 `-ip-` run (with `PROMPT_LOCAL_ONLY=true` the first is the local trigger Home names; the
 provider · the model, and `key set`, `key not set`, `refused` or another word
-for the key), exactly as Home's Rewrites and Pro rows say it, followed by
+for the key), exactly as Home's Rewrites and Pro rows say it (one line when both are about
+the same trigger), followed by
 `OPENROUTER_MODEL`, `OPENROUTER_PRO_MODEL`, `PROMPT_PRO_PROVIDER` and `OPENROUTER_API_KEY`.
 The two lines are not settings: the cursor skips them.
 

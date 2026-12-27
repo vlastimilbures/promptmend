@@ -14,7 +14,7 @@ from textual import events
 from textual.containers import VerticalScroll
 from textual.pilot import Pilot
 from textual.widgets import Button, Input, OptionList, Static
-from tui_module import KEY, BlockedLoad, drive, on_screen, press, settle, until
+from tui_module import KEY, BlockedLoad, double_click, drive, on_screen, press, settle, until
 
 from promptmend import (
     config,
@@ -1619,7 +1619,9 @@ def test_wizard_folder_and_launcher_hold_for_the_whole_interface(
     other = tmp_path / "other espanso"
     (other / "match").mkdir(parents=True)
     launcher = str(tmp_path / "bin" / "other")
-    options = SetupOptions(espanso_dir=str(other), launcher=launcher, standalone=True)
+    options = SetupOptions(
+        espanso_dir=str(other), launcher=launcher, no_restart=True, standalone=True
+    )
     expected = teach.equivalent(
         "espanso", "deploy", "--espanso-dir", str(other), "--launcher", launcher
     )
@@ -1646,6 +1648,7 @@ def test_wizard_folder_and_launcher_hold_for_the_whole_interface(
         await settle(pilot)
         again = _wizard(app)
         assert (again.options.espanso_dir, again.options.launcher) == (str(other), launcher)
+        assert again.options.no_restart
         assert not again.options.standalone
         again.dismiss()
         await settle(pilot)
@@ -1688,6 +1691,19 @@ def test_wizard_a_double_click_answers_one_step(
 
     drive(scenario, setup=_options(espanso), size=size)
     assert config_store.read_settings().values["PROMPT_PROFILE"] == "general"
+
+
+@pytest.mark.parametrize("size", [(120, 50), (80, 24)])
+def test_wizard_a_double_click_on_next_goes_one_step(
+    saved: Path, espanso: FakeRunner, size: tuple[int, int]
+) -> None:
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        wizard = await _walk(app, pilot, "profile")
+        button = wizard.query_one("#setup-next-step").region
+        await double_click(app, pilot, button.x + 3, button.y + 1)
+        assert wizard.at == "output"
+
+    drive(scenario, setup=_options(espanso), size=size)
 
 
 def test_wizard_done_says_what_its_trigger_still_needs(saved: Path, espanso: FakeRunner) -> None:

@@ -7,7 +7,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from rich.text import Text
-from textual import work
+from textual import events, work
 from textual.containers import Horizontal, VerticalScroll
 from textual.widgets import Button, DataTable, Static
 
@@ -37,6 +37,19 @@ EXPECTED = (
     deploy.DeployError,
     history.HistoryError,
 )
+
+
+class FirstClickOnly(_Mixin):
+    """Before a widget class: the second click of a double click does nothing here, since the
+    first one, here or on what was in this place before, has already changed the screen."""
+
+    def on_click(self, event: events.Click) -> None:
+        if event.chain > 1:
+            event.prevent_default()
+
+
+class FirstClickButton(FirstClickOnly, Button):
+    """A button that goes on to another step, or confirms what a click opened."""
 
 
 def add_row(table: DataTable[Any], *cells: str, key: str | None = None) -> None:

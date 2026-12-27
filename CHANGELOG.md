@@ -421,12 +421,14 @@ All notable changes to this project are documented here. The format follows
   `gate_override` in `--json`; `schema_version` stays 1), Home shows a `Gate` row, the Checks tab
   no longer says that the gate is on, and the Settings tab asks before switching it on.
 - Setup (#544): `--espanso-dir` and `--launcher` now also hold for Home, the Checks tab and the
-  Triggers tab's Deploy and Detach until the interface closes; a double click in a list no longer
-  answers the next step too; Done says what to fix before the trigger it names can work; Deploy
-  pressed before the match folder is read says so; and when one of several keys is refused, setup
-  says which were saved.
-- Interface: the Detach dialog lists what each mode removes, and the arrows, Page Up, Page Down,
-  Home and End scroll a dialog's diff or preview while a button has the focus (#544).
+  Triggers tab's Deploy and Detach until the interface closes; a double click in a list or on
+  Next no longer goes on two steps; Done says what to fix before the trigger it names can work;
+  Deploy pressed before the match folder is read says so; and when one of several keys is
+  refused, setup says which were saved.
+- Interface: at 80x24 Home shows its headline again when you come back to it after a change
+  (#544).
+- Interface: the Detach dialog lists what each mode removes and keeps, and the arrows, Page Up,
+  Page Down, Home and End scroll a dialog's diff or preview while a button has the focus (#544).
 - The interface can be used in an 80x24 window (#533), the default of macOS Terminal. A dialog
   taller than the window scrolls and keeps its buttons in sight, and its preview or list takes a
   part of the window; in setup, the Deploy and Run the test buttons stand above the files and
