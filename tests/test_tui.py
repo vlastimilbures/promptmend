@@ -4927,9 +4927,10 @@ def test_deploy_twice_opens_one_dialog(espanso: FakeRunner) -> None:
         buttons = app.screen.query_one("#deploy", Button), app.screen.query_one("#detach", Button)
         buttons[0].press()
         buttons[0].press()
+        # Textual keeps one widget's messages in order, not two widgets': Detach comes after.
+        await pilot.pause()
         buttons[1].press()
         await settle(pilot)
-        # The message says why, when the dialog did not open (seen on Windows with Python 3.12).
         assert isinstance(app.screen, FormModal), pane(app, "triggers").last_message
         assert "in progress" in pane(app, "triggers").last_message
         await press(app, pilot, "#cancel")

@@ -486,12 +486,21 @@ def test_blocking_name_lookup_in_process(
 
 
 # A run that ends normally cancels its one alarm: it never wakes, even long after the deadline.
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["improve", "--provider", "ollama", "--source", "argument", "--text", "x"],
+        ["persona", "--trigger-id", "p"],
+    ],
+    ids=["improve", "persona"],
+)
 def test_normal_run_cancels_the_alarm(
-    stub_provider: StubProvider, exits: Exits, clock: FakeClock
+    stub_provider: StubProvider, exits: Exits, clock: FakeClock, args: list[str]
 ) -> None:
-    args = ["improve", "--provider", "ollama", "--source", "argument", "--text", "x"]
     result = runner.invoke(app, args)
-    assert (result.exit_code, result.stdout) == (0, "improved")
+    assert result.exit_code == 0
+    if args[0] == "improve":
+        assert result.stdout == "improved"
     (alarm,) = clock.alarms
     assert alarm.cancelled
     clock.advance(LATER)
@@ -1553,7 +1562,8 @@ def test_alarm_cancel_while_sleeping() -> None:
 
 # cancel() returns once the thread has ended, even from inside a wake: one still waking while
 # the interpreter shuts down can crash the process (#554).
-def test_alarm_cancel_waits_for_its_thread() -> None:
+def test_alarm_cancel_waits_for_its_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(trigger, "_ALARM_JOIN", _BOUND)
     waking = threading.Event()
 
     def slow_wake() -> None:

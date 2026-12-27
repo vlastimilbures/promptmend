@@ -102,8 +102,8 @@ class Alarm(Protocol):
         time set before and not yet reached."""
 
     def cancel(self) -> None:
-        """No wake from now on (one already under way still runs), and its thread ended
-        where that takes no real wait. Never called with the watchdog's lock held."""
+        """No wake from now on (one already under way still runs), and a bounded
+        wait for its thread to end. Never called with the watchdog's lock held."""
 
 
 # Makes the watchdog's alarm from its clock and its wake (Watchdog's ``alarms``); raises when
