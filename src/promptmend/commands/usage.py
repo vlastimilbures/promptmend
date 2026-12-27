@@ -27,8 +27,8 @@ from .common import guard
 CAVEATS = (
     "These are local observations on this device, not provider billing.",
     "A call counts once the CLI rendered its output; rendered does not mean pasted.",
-    "Triggers with an explicit provider (-i-, -ip-, -if-, -iok-, -il-, -ilm-) ignore "
-    "PROMPT_PROVIDER.",
+    "Triggers with an explicit provider (-i-, -if-, -iok-, -il-, -ilm-) ignore "
+    "PROMPT_PROVIDER; -ip- runs on PROMPT_PRO_PROVIDER.",
 )
 
 stats_app = typer.Typer(name="stats", add_completion=False)

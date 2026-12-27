@@ -81,10 +81,11 @@ problem rather than a model one. By default a run renders the same fictitious pe
 its outputs in `bench-out/<UTC timestamp>/`. `--persona env` renders your own persona instead;
 keep those outputs to yourself.
 
-Every result below the first table, except the Claude trials, was scored before the persona and "None"/`[REVIEW` checks
-and the `INPUTS`-free `kept` were added (#48, after 0.17.0), so it is not directly comparable
-with a later run: the new checks can only lower a pass count, and `kept` can only drop. Re-run
-both prompts with the same bench before comparing them, as the first table does.
+Every result below the first table, except the Claude trials, was scored before the persona and
+"None"/`[REVIEW` checks and the `INPUTS`-free `kept` were added (#48, after 0.17.0), so it is
+not directly comparable with a later run: the new checks can only lower a pass count, and
+`kept` can only drop. Re-run both prompts with the same bench before comparing them, as the
+first table does.
 
 ## Results
 
@@ -172,9 +173,9 @@ Run on 2026-12-26 with the shipped prompt, unchanged since v0.19.0. The calls di
 through the Anthropic provider: the Claude Code CLI sent each draft with the prompt as its
 system prompt, on a subscription, and added about 900 tokens of its own text. The checks are
 the benchmark's own, but the times are only a guide and a run with an API key can differ. The
-costs are list prices without prompt caching, which the provider does not use. `--suite all` and `--suite holdout`, `--persona
-example`; 3 runs per draft (Haiku above `low`: 2 on core and edge, holdout only at `medium`;
-Sonnet and Opus at `medium`: core and holdout only):
+costs are list prices without prompt caching, which the provider does not use. `--suite all`
+and `--suite holdout`, `--persona example`; 3 runs per draft (Haiku above `low`: 2 on core and
+edge, holdout only at `medium`; Sonnet and Opus at `medium`: core and holdout only):
 
 | Model | Effort | core and edge | holdout | p50 | p95 | $ per rewrite |
 |-------|--------|---------------|---------|-----|-----|---------------|

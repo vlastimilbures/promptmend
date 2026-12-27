@@ -27,6 +27,7 @@ Most people change only these. Everything else has a working default.
 - [Settings in a .env](#settings-in-a-env)
 - [Value syntax](#value-syntax)
 - [Proxies](#proxies)
+- [Certificates](#certificates)
 - [Settings reference](#settings-reference)
 - [Ollama context window](#ollama-context-window)
 - [Renamed settings](#renamed-settings)
@@ -131,6 +132,9 @@ promptmend secrets set OPENROUTER_API_KEY --stdin < key.txt
 promptmend secrets status                            # set or not set, and where from
 promptmend secrets remove OPENROUTER_API_KEY
 ```
+
+In PowerShell, which has no `<`: `Get-Content key.txt | promptmend secrets set
+OPENROUTER_API_KEY --stdin`.
 
 A key saved by hand in `config.toml` still works, but `config validate` and `doctor` report
 it and nothing more is saved there until it is gone: remove it with
@@ -280,8 +284,9 @@ effort and cap ([Anthropic](#anthropic), [OpenAI](#openai): `OPENAI_MODEL` is al
 model). Every provider takes the two `PROMPT_PRO_*` rows below. Ollama and LM Studio have no
 pro tier. On Anthropic the pro tier sends `PROMPT_PRO_PROFILE` (empty: `PROMPT_PROFILE`, the
 `default` profile) as everywhere; that combination was scored only in
-[trials outside the provider](benchmark.md#claude-models-indicative-prompt-of-v0190). With every setting left as shipped, the pro tier runs exactly as before this choice
-existed: OpenRouter, `openai/gpt-6-luna` on the `openai` endpoint at effort `low`.
+[trials outside the provider](benchmark.md#claude-models-indicative-prompt-of-v0190). With
+every setting left as shipped, the pro tier runs exactly as before this choice existed: OpenRouter,
+`openai/gpt-6-luna` on the `openai` endpoint at effort `low`.
 
 | Setting | Default | Purpose |
 |---------|---------|---------|
@@ -379,7 +384,7 @@ Read from the real environment only, never from a file.
 The context window must hold the profile, the draft and the reply. Ollama's default window
 depends on its version, the model and the available memory, and can be as small as 4,096
 tokens. The `default` profile alone takes about 4,000 tokens; `general`, which the local
-triggers use, about 300.
+triggers use by default, about 300.
 
 A draft that does not fit gives `[promptmend: Ollama: the draft does not fit the model's
 context window; raise OLLAMA_NUM_CTX]`. A reply that fills the window ends there, with the
@@ -400,7 +405,7 @@ that makes a too-long prompt fail, so PromptMend cannot tell when LM Studio shor
 
 ## Renamed settings
 
-Four settings have new names. The old names still work until 0.30.0.
+Four settings have new names from 0.28.0 on. The old names still work until 0.30.0.
 
 | Old name | New name | Works until |
 |----------|----------|-------------|

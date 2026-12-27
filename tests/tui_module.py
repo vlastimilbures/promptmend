@@ -35,21 +35,29 @@ _textual_pause, _textual_press = Pilot.pause, Pilot.press
 
 
 async def _delivered(pilot: Pilot[Any]) -> None:
-    """Return once every widget is mounted and every message handled. Textual's own waits end
-    sooner on a stalled runner: pause() waits until the process looks idle, press() for one
-    round of messages, while a pressed button's message is passed on from widget to widget
-    and a tab's pane is still being built (#557)."""
+    """Return once every widget is mounted and laid out and every message handled. Textual's
+    own waits end sooner on a stalled runner: pause() waits until the process looks idle,
+    press() for one round of messages, while a pressed button's message is passed on from
+    widget to widget, a tab's pane is still being built, or the timer that lays the screen out
+    is late (#557)."""
 
     def nodes() -> list[MessagePump]:
         return [pilot.app, *pilot.app.screen.walk_children(with_self=True)]
 
-    # Each round waits for every widget to handle what it has. The last one starts and ends
-    # with nothing waiting and adds no widget. Bounded, as a widget may post for ever.
+    def busy(among: list[MessagePump]) -> bool:
+        screen = pilot.app.screen
+        laid_out = not (screen._layout_required or screen._scroll_required or screen._callbacks)
+        return not laid_out or any(node.message_queue_size for node in among)
+
+    # Each round lays the screen out and waits for every widget to handle what it has. The last
+    # one starts and ends with nothing to do and adds no widget. Bounded, as a widget may post
+    # for ever.
     for _ in range(100):
         before = nodes()
-        waiting = any(node.message_queue_size for node in before)
+        waiting = busy(before)
+        pilot.app.screen._on_timer_update()
         await pilot._wait_for_screen()
-        if not waiting and nodes() == before and not any(n.message_queue_size for n in before):
+        if not waiting and nodes() == before and not busy(before):
             return
 
 

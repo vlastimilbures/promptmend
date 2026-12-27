@@ -36,7 +36,7 @@ set it up and manage it.
   [LM Studio](https://lmstudio.ai); fully local if you like.
 - **Data-protection gate.** Keys, cards, IDs, emails and your own patterns never leave unless
   you override.
-- **Your persona, once.** `PROMPT_PERSONA` opens every rewrite with your role.
+- **Your persona, once.** `PROMPT_PERSONA` opens each golden-template rewrite with your role.
 - **Clean output.** No reasoning block, control characters or invisible Unicode.
 
 ## Screenshot

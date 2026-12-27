@@ -41,13 +41,14 @@ promptmend improve --tier pro --source clipboard   # the reasoning model behind 
 | `--source` | `argument` with `--text`; else `stdin` when stdin is a pipe or a file; else `clipboard` | `clipboard`, `stdin` or `argument` |
 | `--text` | — | The draft, with `--source argument` (or no `--source`) |
 | `--output` | `PROMPT_OUTPUT` (`paste`) | `paste` prints the rewrite; `clipboard` copies it and prints only markers (see [clipboard output](usage.md#output-paste-or-clipboard)). It overrides `PROMPT_OUTPUT` for this call, so a script that wants the rewrite on the clipboard passes `--output clipboard` |
-| `--copy` | off | With `paste` output, also copy the rewrite to the clipboard, without its notes (`sent despite`, the output limit, the template); on success, what is printed does not change. With `clipboard` output (`--output clipboard` or `PROMPT_OUTPUT=clipboard`) it has no effect, so a script that wants the rewrite both printed and copied passes `--output paste --copy`. If the copy fails, the rewrite is still printed after the error marker |
+| `--copy` | off | With `paste` output, also copy the rewrite to the clipboard, without its notes (`sent despite`, the output limit, an early stop, the template); on success, what is printed does not change. With `clipboard` output (`--output clipboard` or `PROMPT_OUTPUT=clipboard`) it has no effect, so a script that wants the rewrite both printed and copied passes `--output paste --copy`. If the copy fails, the rewrite is still printed after the error marker |
 | `--allow-flagged` | off | Send this one draft despite soft findings of the gate (what `-iok-` passes; see [overriding a block](privacy.md#overriding-a-block)) |
 | `--fail-on-marker` | off | For scripts: exit 1 when the run ends in a failure marker instead of a rewrite; the output is the same (see [Scripting contract](#scripting-contract)) |
 
-`--tier pro` with Ollama or LM Studio, and `--effort` (other than `default`) with any
-provider but OpenRouter and OpenAI, are refused with a `[promptmend: …]` marker, and no call
-is made: no other provider has a pro tier, or a reasoning-effort control.
+`--tier pro` with Ollama or LM Studio, and `--effort` (other than `default`) with any provider
+but OpenRouter and OpenAI, are refused with a `[promptmend: …]` marker, and no call is made.
+`--effort` does not reach Anthropic: set its effort with
+[`ANTHROPIC_REASONING_EFFORT`](configuration.md#anthropic).
 
 ## Scripting contract
 
@@ -66,28 +67,32 @@ Espanso something to paste:
 - Drafts over 50,000 characters are refused.
 - If the model stops at its output limit, the partial rewrite is printed with
   `[promptmend: the reply hit the model's output limit and is cut off]` at the end.
+- If a content filter or a refusal stops the model part way, the partial rewrite is printed with
+  `[promptmend: the model stopped early (…); the rewrite may be incomplete]` at the end; the
+  reason in brackets is `content_filter` or `refusal`.
 - If a complete reply lacks a section tag of its profile's template (a refusal, say), it is
   printed with `[promptmend: the reply does not follow the template; check it before use]` at
   the end.
 
 For scripts, the exit code says nothing by default: `improve` exits 0 whether or not it
-rewrote. Pass `--fail-on-marker` to exit 1 whenever a failure marker is printed: a bad
-setting, a blocked or failed call, an empty draft, a timeout, and also a copy that failed or
-stalled (`--copy`, or `clipboard` output, whose deliverable is the clipboard), even though
-the rewrite is then printed after that marker. Only the `sent despite` note, the
-output-limit note and the template note are not failures: a rewrite with them still exits 0. Stdout and stderr stay
-exactly as without the flag. No Espanso match passes it, since Espanso fails the expansion on
-a nonzero exit.
+rewrote. Pass `--fail-on-marker` to exit 1 whenever a failure marker is printed: a bad setting,
+a blocked or failed call, an empty draft, a timeout, and also a copy that failed or stalled
+(`--copy`, or `clipboard` output, whose deliverable is the clipboard), even though the rewrite
+is then printed after that marker. The `sent despite` note, the output-limit note, the
+stopped-early note and the template note are not failures: a rewrite with them still exits 0.
+Stdout and stderr stay exactly as without the flag. No Espanso match passes it, since Espanso
+fails the expansion on a nonzero exit.
 
-Without the flag, a run failed when its whole output is one `[promptmend: …]` marker. A
-rewrite starts with a marker only after `--allow-flagged` (`[promptmend: sent despite: …]`)
-or a failed or stalled copy (`--copy` or `clipboard` output: `[promptmend: Clipboard
-unavailable: …; the rewrite is pasted instead]`, `[promptmend: the clipboard did not answer
-in time, …; it is pasted instead]`), and ends with one only when it is cut off or does not follow the template. This prefix is stable. With `clipboard` output, a successful run prints nothing,
+Without the flag, a run failed when its whole output is one `[promptmend: …]` marker. A rewrite
+starts with a marker only after `--allow-flagged` (`[promptmend: sent despite: …]`) or a failed
+or stalled copy (`--copy` or `clipboard` output: `[promptmend: Clipboard unavailable: …; the
+rewrite is pasted instead]`, `[promptmend: the clipboard did not answer in time, …; it is
+pasted instead]`), and ends with one only when it is cut off, stopped early or does not follow
+the template. This prefix is stable. With `clipboard` output, a successful run prints nothing,
 or only those markers, and the rewrite is on the clipboard. A script passes `--output` as it
 passes `--source`, since `PROMPT_OUTPUT` decides otherwise: `--output clipboard` to get the
-rewrite on the clipboard, `--output paste` to read it from stdout (with `--copy` to copy it
-as well).
+rewrite on the clipboard, `--output paste` to read it from stdout (with `--copy` to copy it as
+well).
 
 ## The time limit
 

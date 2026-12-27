@@ -2324,7 +2324,7 @@ def test_setup_keeps_what_config_toml_holds_whatever_the_shell_says(
 
 def test_setup_ends_with_the_persona_while_none_is_set(saved: Path, espanso: Path) -> None:
     args = ("--non-interactive", "--use", "cloud", "--no-deploy", "--no-smoke-test")
-    hint = "  Optional: your role can open every rewrite: "
+    hint = "  Optional: your role can open each golden-template rewrite: "
     for key in (None, KEY):  # with a key still to do, then finished
         if key:
             config_store.save_secret("OPENROUTER_API_KEY", key)

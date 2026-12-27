@@ -1,8 +1,9 @@
 # Profiles and persona
 
-A profile is the system prompt that tells the model how to rewrite your draft. This page
-covers the two built-in profiles, how to add your own or replace a built-in, and the persona
-that opens every rewrite with your role. You need it to change what a rewrite looks like.
+A profile is the system prompt that tells the model how to rewrite your draft. This page covers
+the two built-in profiles, how to add your own or replace a built-in, and the persona that
+opens each golden-template rewrite with your role. You need it to change what a rewrite looks
+like.
 
 ## Built-in profiles
 

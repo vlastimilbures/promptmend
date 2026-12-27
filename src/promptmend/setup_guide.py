@@ -77,7 +77,7 @@ def provider_not_saved(provider: str) -> str:
 # What each built-in profile does, for the Profile step.
 PROFILE_HELP = {
     "default": "rewrites into the CONTEXT / GOAL / … template, always in English",
-    "general": "a short clean-up in the language of your draft",
+    "general": "a short clean-up in the language of your request",
 }
 # The setting the Profile step sets (profile_setting()): PROMPT_PROFILE for the cloud
 # triggers, PROMPT_LOCAL_PROFILE for the local ones (Ollama, LM Studio).
@@ -544,7 +544,7 @@ def persona_hint(use: str, settings: Settings, legacy: str | None) -> str | None
     ):
         return None
     return (
-        "Optional: your role can open every rewrite: "
+        "Optional: your role can open each golden-template rewrite: "
         '`promptmend config set PROMPT_PERSONA "I am working as [role]"`.'
     )
 
