@@ -15,6 +15,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import httpx
 import pytest
 import typer
 from conftest import LAUNCHER, FakeRunner, _plain, odd_rows
@@ -31,6 +32,7 @@ from promptmend import (
     deploy,
     doctor,
     history,
+    local_probe,
     paths,
     settings_service,
     setup_guide,
@@ -723,6 +725,7 @@ REQUIRED: dict[tuple[str, ...], list[str]] = {
     ("config", "unset"): ["PROMPT_PROFILE"],
     ("secrets", "set"): ["OPENROUTER_API_KEY"],
     ("secrets", "remove"): ["OPENROUTER_API_KEY"],
+    ("profiles", "new"): ["mine"],
 }
 BASE: dict[tuple[str, ...], list[str]] = {
     ("setup",): ["--non-interactive", "--no-smoke-test"],
@@ -799,6 +802,7 @@ def _commands(espanso: Path) -> dict[tuple[str, ...], list[list[str]]]:
         ("secrets", "status"): [["secrets", "status"]],
         ("secrets", "remove"): [["secrets", "remove", "OPENROUTER_API_KEY", "--yes"]],
         ("profiles", "list"): [["profiles", "list"]],
+        ("profiles", "new"): [["profiles", "new", "mine", "--from", "general"]],
         ("stats",): [["stats"], ["stats", "--json", "--by", "day"]],
         ("history", "last"): [["history", "last"], ["history", "last", "-n", "3", "--json"]],
         ("history", "export"): [
@@ -1678,6 +1682,80 @@ def test_profiles_list(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "default-pro" not in result.stdout  # the retired name is gone (#414)
 
 
+@pytest.mark.parametrize("source", ["default", "general"])
+def test_profiles_new_copies_a_built_in(source: str) -> None:
+    from promptmend.prompt_builder import PROFILES, system_prompt
+
+    args = [] if source == "default" else ["--from", source]
+    result = _run("profiles", "new", "mine", *args)
+    path = paths.user_config_dir() / "profiles" / "mine.md"
+    assert (result.exit_code, result.stderr) == (0, "")
+    assert f"Created {path}, a copy of {source}." in result.stdout
+    assert "`promptmend config set PROMPT_PROFILE mine`" in result.stdout
+    assert "PROMPT_LOCAL_PROFILE for local models" in result.stdout
+    assert path.read_bytes() == f"{PROFILES[source]}\n".encode()
+    assert system_prompt("mine", "I am me.") == system_prompt(source, "I am me.")
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["default"], "default is a built-in profile"),
+        (["Mine"], "'Mine' cannot be a profile name"),
+        (["../mine"], "cannot be a profile name"),
+        (["con"], "'con' cannot be a profile name"),
+        ([""], "'' cannot be a profile name"),
+        (["mine", "--from", "other"], "Choose from: default, general"),
+    ],
+)
+def test_profiles_new_refuses_what_the_loader_would_not_take(args: list[str], message: str) -> None:
+    result = _run("profiles", "new", *args)
+    assert result.exit_code == common.USAGE
+    assert message in result.stderr
+    assert not (paths.user_config_dir() / "profiles").exists()
+
+
+def test_profiles_new_never_overwrites(monkeypatch: pytest.MonkeyPatch) -> None:
+    from promptmend import profile_service
+
+    folder = paths.user_config_dir() / "profiles"
+    folder.mkdir(parents=True)
+    path = folder / "mine.md"
+    path.write_text("my own", "utf-8")
+    result = _run("profiles", "new", "mine")
+    assert result.exit_code == common.FAILED
+    assert "exists already; nothing was changed" in result.stderr
+    # Nor a file another creator saves right after the look: only one of two gets the name.
+    monkeypatch.setattr(profile_service, "lexists", lambda _: False)
+    result = _run("profiles", "new", "mine")
+    assert result.exit_code == common.FAILED
+    assert "exists already; nothing was changed" in result.stderr
+    assert path.read_text("utf-8") == "my own"
+    assert list(folder.iterdir()) == [path]
+
+
+def test_profiles_new_refuses_a_link_to_a_missing_file(tmp_path: Path) -> None:
+    folder = paths.user_config_dir() / "profiles"
+    folder.mkdir(parents=True)
+    try:
+        (folder / "mine.md").symlink_to(tmp_path / "gone.md")
+    except OSError:
+        pytest.skip("no symlinks here")
+    result = _run("profiles", "new", "mine")
+    assert result.exit_code == common.FAILED
+    assert "exists already; nothing was changed" in result.stderr
+    assert not (tmp_path / "gone.md").exists()
+
+
+def test_profiles_new_leaves_no_partial_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    from promptmend import profile_service
+
+    # Text that cannot be encoded fails in the write, after the file was created.
+    monkeypatch.setattr(profile_service, "PROFILES", {"default": "\ud800"})
+    assert _run("profiles", "new", "mine").exit_code == common.FAILED
+    assert list((paths.user_config_dir() / "profiles").iterdir()) == []
+
+
 # --- espanso deploy --dry-run -------------------------------------------------------------
 
 
@@ -2465,6 +2543,24 @@ def test_setup_next_step_follows_the_answer_and_the_output(
     assert "type -i- and wait without typing. The rewrite then waits on the clipboard" in (
         result.stdout
     )
+
+
+def test_setup_next_step_names_the_local_trigger_whose_server_answers(
+    saved: Path,
+    espanso: Path,
+    fake_run: FakeRunner,
+    smoke_ok: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def get(url: str) -> httpx.Response:
+        if url.endswith("/api/tags"):
+            raise httpx.ConnectError("refused")
+        return httpx.Response(200, json={"data": [{"id": "a-model"}]})
+
+    monkeypatch.setattr(local_probe, "_get", get)
+    result = _setup(espanso, "--non-interactive", "--no-deploy", "--use", "local")
+    assert "Setup finished. Try it: " in result.stdout
+    assert "type -ilm- " in result.stdout
 
 
 def test_setup_names_a_missing_local_model(

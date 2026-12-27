@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import threading
 from pathlib import Path
 
 import pytest
@@ -13,20 +14,24 @@ from textual import events
 from textual.containers import VerticalScroll
 from textual.pilot import Pilot
 from textual.widgets import Button, Input, OptionList, Static
-from tui_module import KEY, BlockedLoad, drive, on_screen, press, settle, until
+from tui_module import KEY, BlockedLoad, double_click, drive, on_screen, press, settle, until
 
 from promptmend import (
+    config,
     config_store,
     deploy,
+    doctor,
     paths,
     prompt_builder,
     settings_service,
+    setup_flow,
     setup_guide,
     smoke,
 )
 from promptmend.commands import common
 from promptmend.commands import setup as setup_cmd
 from promptmend.commands import ui as ui_cmd
+from promptmend.tui import setup_wizard, teach
 from promptmend.tui.app import ManageApp
 from promptmend.tui.setup_wizard import SetupOptions, SetupScreen
 from promptmend.tui.state import needs_setup
@@ -210,7 +215,7 @@ def test_wizard_walks_every_step_and_saves(
         "promptmend config set PROMPT_LOCAL_PROFILE default",
         "promptmend config set PROMPT_OUTPUT clipboard",
     ]
-    assert "promptmend espanso deploy" in commands
+    assert teach.equivalent("espanso", "deploy", "--espanso-dir", str(espanso.root)) in commands
 
 
 # The Profile step follows the answer (#404): cloud lists PROMPT_PROFILE's value as current, local
@@ -957,7 +962,7 @@ def test_wizard_done_ends_with_the_persona_while_none_is_set(
         await settle(pilot)
         text = _text(app, "#setup-next")
         assert text.endswith('`promptmend config set PROMPT_PERSONA "I am working as [role]"`.')
-        assert "Try it" in text
+        assert "try it: " in text
         step = wizard.query_one("#setup-done", VerticalScroll)
         step.scroll_end(animate=False)
         await settle(pilot)
@@ -978,7 +983,7 @@ def test_wizard_done_leaves_harmless_findings_out(saved: Path, espanso: FakeRunn
         _wizard(app).go("done")
         await settle(pilot)
         assert _agrees(app)[0].label == "Triggers"
-        assert "Try it" in _text(app, "#setup-next")
+        assert "try it: " in _text(app, "#setup-next")
 
     drive(scenario, setup=_options(espanso))
 
@@ -1508,6 +1513,7 @@ def test_wizard_done_names_a_stopped_espanso(saved: Path, espanso: FakeRunner) -
     """Deployed files are not enough: Done says no trigger runs yet (#482), and entering the
     Espanso step again notices that it was started."""
     espanso.answers["espanso status"] = deploy.CommandFailure(found=True, returncode=1)
+    config_store.save_secret("OPENROUTER_API_KEY", KEY)
 
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
         wizard = _wizard(app)
@@ -1595,3 +1601,204 @@ def test_wizard_espanso_step_reads_again_once(saved: Path, espanso: FakeRunner) 
         assert not wizard.query_one("#setup-deploy").disabled
 
     drive(scenario, setup=SetupOptions(standalone=True))
+
+
+async def _walk(app: ManageApp, pilot: Pilot[int], step: str) -> SetupScreen:
+    wizard = _wizard(app)
+    wizard.go(step)
+    await settle(pilot)
+    return wizard
+
+
+def test_wizard_folder_and_launcher_hold_for_the_whole_interface(
+    saved: Path, espanso: FakeRunner, tmp_path: Path
+) -> None:
+    """`setup --espanso-dir X --launcher Y`: the checks, the Triggers tab's Deploy and Detach
+    and a setup opened again use X and Y, not only the wizard's own Deploy, and each command
+    shown names them."""
+    other = tmp_path / "other espanso"
+    (other / "match").mkdir(parents=True)
+    launcher = str(tmp_path / "bin" / "other")
+    options = SetupOptions(
+        espanso_dir=str(other), launcher=launcher, no_restart=True, standalone=True
+    )
+    expected = teach.equivalent(
+        "espanso", "deploy", "--espanso-dir", str(other), "--launcher", launcher
+    )
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        def planned() -> deploy.Plan:
+            assert app.state is not None
+            assert app.state.plan is not None
+            return app.state.plan
+
+        assert planned().espanso_dir == other.resolve()
+        assert planned().launcher == deploy.launcher_text(launcher)
+        wizard = await _walk(app, pilot, "done")
+        assert f"not deployed: `{expected}`" in _text(app, "#setup-summary")
+        await _walk(app, pilot, "espanso")
+        await press(app, pilot, "#setup-deploy")
+        assert app.session[-1].command == expected
+        assert planned().in_sync
+        assert app.state is not None
+        assert app.state.report.check("match_files").status == doctor.OK  # type: ignore[union-attr]
+        wizard.dismiss()
+        await settle(pilot)
+        app.open_setup()
+        await settle(pilot)
+        again = _wizard(app)
+        assert (again.options.espanso_dir, again.options.launcher) == (str(other), launcher)
+        assert again.options.no_restart
+        assert not again.options.standalone
+        again.dismiss()
+        await settle(pilot)
+        await pilot.press("4")
+        await settle(pilot)
+        await press(app, pilot, "#detach")
+        await press(app, pilot, "#submit")
+        assert app.session[-1].command == teach.equivalent(
+            "espanso", "detach", "--espanso-dir", str(other)
+        )
+        assert [p.name for p in (other / "match").iterdir()] == ["prompts-core.yml"]
+        await press(app, pilot, "#deploy")
+        await press(app, pilot, "#submit")
+        assert app.session[-1].command == expected
+
+    drive(scenario, setup=options)
+    assert (other / "match" / "prompts-llm.yml").is_file()
+    assert list((espanso.root / "match").iterdir()) == []
+
+
+@pytest.mark.parametrize("size", [(120, 50), (80, 24)])
+def test_wizard_a_double_click_answers_one_step(
+    saved: Path, espanso: FakeRunner, size: tuple[int, int]
+) -> None:
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        wizard = await _walk(app, pilot, "profile")
+
+        def last(selector: str) -> tuple[int, int]:
+            """A place on the last choice, however many lines each takes."""
+            return 3, wizard.query_one(selector).size.height - 1
+
+        # The Output step's list is in the same place as the Profile step's.
+        assert await pilot.double_click("#setup-profiles", offset=last("#setup-profiles"))
+        await settle(pilot)
+        assert wizard.at == "output"
+        # A later click answers it.
+        assert await pilot.click("#setup-outputs", offset=last("#setup-outputs"))
+        await settle(pilot)
+        assert wizard.at == "espanso"
+
+    drive(scenario, setup=_options(espanso), size=size)
+    assert config_store.read_settings().values["PROMPT_PROFILE"] == "general"
+
+
+@pytest.mark.parametrize("size", [(120, 50), (80, 24)])
+def test_wizard_a_double_click_on_next_goes_one_step(
+    saved: Path, espanso: FakeRunner, size: tuple[int, int]
+) -> None:
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        wizard = await _walk(app, pilot, "profile")
+        button = wizard.query_one("#setup-next-step").region
+        await double_click(app, pilot, button.x + 3, button.y + 1)
+        assert wizard.at == "output"
+
+    drive(scenario, setup=_options(espanso), size=size)
+
+
+def test_wizard_done_says_what_its_trigger_still_needs(saved: Path, espanso: FakeRunner) -> None:
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await _walk(app, pilot, "done")
+        assert _text(app, "#setup-next").startswith(
+            "First fix OPENROUTER_API_KEY and Match files (✗ above). Then try it: "
+        )
+        config_store.save_secret("OPENROUTER_API_KEY", KEY)
+        await _walk(app, pilot, "espanso")
+        await press(app, pilot, "#setup-deploy")
+        await _walk(app, pilot, "done")
+        assert _text(app, "#setup-next").startswith("Try it: ")
+
+    drive(scenario, setup=_options(espanso))
+
+
+def test_wizard_done_a_key_its_trigger_does_not_need_holds_nothing_back(
+    saved: Path, espanso: FakeRunner
+) -> None:
+    config_store.save_secret("OPENROUTER_API_KEY", KEY)
+    config_store.save_settings(config_store.read_settings(), {"PROMPT_PROVIDER": "anthropic"})
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await _walk(app, pilot, "espanso")
+        await press(app, pilot, "#setup-deploy")
+        await _walk(app, pilot, "done")
+        assert "✗ ANTHROPIC_API_KEY" in _text(app, "#setup-summary")
+        assert _text(app, "#setup-next").startswith("Try it: ")
+
+    drive(scenario, setup=_options(espanso))
+
+
+def test_wizard_deploy_before_the_folder_is_read_says_so(
+    saved: Path, espanso: FakeRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    release = threading.Event()
+    read = setup_flow.read_plan
+
+    def slow(espanso_dir: str | None, launcher: str | None) -> tuple[deploy.Plan, str | None]:
+        assert release.wait(10)
+        return read(espanso_dir, launcher)
+
+    monkeypatch.setattr(setup_flow, "read_plan", slow)
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        wizard = _wizard(app)
+        try:
+            wizard.go("espanso")
+            await pilot.pause()
+            wizard.query_one("#setup-deploy", Button).press()
+            await pilot.pause()
+            assert _text(app, ".result") == setup_wizard.STILL_READING
+        finally:
+            release.set()
+        await settle(pilot)
+        assert list((espanso.root / "match").iterdir()) == []  # not queued
+        await press(app, pilot, "#setup-deploy")
+        assert "Espanso restarted" in _text(app, ".result")
+
+    drive(scenario, settled=False, setup=_options(espanso))
+
+
+@pytest.mark.parametrize("failure", ["refused", "read-only"])
+def test_wizard_says_which_key_was_saved_when_the_next_is_not(
+    saved: Path, espanso: FakeRunner, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    first, second = config.secret_names()[:2]
+    save = config_store.save_secret
+
+    def one(name: str, value: str) -> None:
+        if name == second and failure == "read-only":
+            _refuse()
+        save(name, value)
+
+    monkeypatch.setattr(config_store, "save_secret", one)
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        wizard = await _walk(app, pilot, "keys")
+        fields = [wizard.query_one(f"#setup-key-{n}", Input) for n in (first, second)]
+        fields[0].value = KEY
+        fields[1].value = "two words" if failure == "refused" else f"{KEY}ab"
+        await press(app, pilot, "#setup-next-step")
+        assert wizard.at == ("keys" if failure == "refused" else "profile")
+        result = _text(app, ".result")
+        assert f"{first} saved" in result
+        assert result.splitlines()[1].startswith("error: ")
+        assert f"{second} was not saved" in result
+        assert fields[0].value == ""  # saved: never sent again
+        assert fields[1].value != ""
+        assert f"{first}: set" in _text(app, f"#setup-line-{first}")
+        assert wizard.unsaved == (set() if failure == "refused" else {second})
+
+    app = drive(scenario, setup=_options(espanso))
+    assert settings_service.load_layers()[0].entries[first].value == KEY
+    assert app.session[-1].command == (
+        f"promptmend secrets set {first}; promptmend secrets set {second}"
+    )

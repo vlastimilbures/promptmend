@@ -25,7 +25,9 @@ BUTTONS: dict[str, tuple[tuple[str, ...], ...]] = {
     "setup-save-keys": (("secrets", "set", "<NAME>"),),
     "setup-deploy": (("espanso", "deploy"),),
     "setup-run-test": (("setup",),),
-    "set-profile": (("config", "set", "PROMPT_PROFILE", "<NAME>"),),
+    "new-profile": (("profiles", "new", "<PROFILE>", "--from", "<SOURCE>"),),
+    "set-profile": (("config", "set", "<NAME>", "<VALUE>"),),
+    "time-startup": (("doctor", "--timing", "--no-clipboard"),),
     "show-diff": (("espanso", "status", "--diff"),),
     "deploy": (("espanso", "deploy"),),
     "detach": (("espanso", "detach"),),
@@ -66,6 +68,10 @@ NOTES = {
     "home-setup": "On a terminal it opens this same setup; --non-interactive asks nothing.",
     "home-deploy": "Opens the deploy preview first: nothing is written until you press Deploy.",
     "home-set-key": "Opens the Set key dialog for the key the headline names, typed hidden.",
+    "new-profile": "Then opens the new file in $VISUAL or $EDITOR.",
+    "set-profile": "<NAME> is PROMPT_PROFILE (standard), PROMPT_PRO_PROFILE (pro) or\n"
+    "PROMPT_LOCAL_PROFILE (local).",
+    "time-startup": "Runs against a stub on 127.0.0.1: no provider is called.",
     "export": "Or --format csv.",
     "try-run": "Dry run sends it to a stub on 127.0.0.1 instead: no provider is called and "
     "nothing is rewritten.",

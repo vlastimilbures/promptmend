@@ -55,6 +55,14 @@ All notable changes to this project are documented here. The format follows
 - `promptmend espanso detach --dry-run` (#405), as `deploy --dry-run`: it lists what a
   detach would remove, keep or forget, with the same decisions, then stops. No file is
   removed, the deploy record is not changed and Espanso is not restarted.
+- `promptmend profiles new NAME [--from default|general]` copies a built-in profile into your
+  profile folder and never overwrites a file; the Profiles tab's New button does the same and
+  opens the copy in your editor (#545).
+- Set default on the Profiles tab asks for which tier: standard (`PROMPT_PROFILE`), pro
+  (`PROMPT_PRO_PROFILE`) or local (`PROMPT_LOCAL_PROFILE`). The tab shows the profile each
+  tier uses now (#545).
+- The Checks tab's Time start-up button measures what `promptmend doctor --timing` does and
+  shows its table (#545).
 
 ### Changed
 - Anthropic (`--provider anthropic`, `PROMPT_PRO_PROVIDER=anthropic`, the commented-out `-ic-`):
@@ -414,6 +422,22 @@ All notable changes to this project are documented here. The format follows
   and a Claude reply that stops because the context window is full gets the cut-off note (#543).
 - An `SSL_CERT_FILE` that is missing or not a CA bundle gives a marker that names the variable,
   and no longer stops calls to a local `http://` server (#543).
+- Interface: with `PROMPT_LOCAL_ONLY=true` Home is no longer "Not ready" for good (#544). It
+  goes by the first trigger that stays on this computer, names it (`Ready: type -il- in any text
+  field.`), and warns when that trigger's Ollama or LM Studio does not answer or lacks the model.
+- `PROMPT_GATE_OVERRIDE=true` no longer goes unmentioned (#544): `doctor` warns (new check
+  `gate_override` in `--json`; `schema_version` stays 1), Home shows a `Gate` row, the Checks tab
+  no longer says that the gate is on, and the Settings tab asks before switching it on.
+- Setup (#544): `--espanso-dir` and `--launcher` now also hold for Home, the Checks tab and the
+  Triggers tab's Deploy and Detach until the interface closes; a double click in a list or on
+  Next no longer goes on two steps; Done says what to fix before the trigger it names can work;
+  Deploy pressed before the match folder is read says so; and when one of several keys is
+  refused, setup says which were saved.
+- Interface: a double click on a setting no longer also answers the dialog it opened (#544).
+- Interface: at 80x24 Home shows its headline again when you come back to it after a change
+  (#544).
+- Interface: the Detach dialog lists what each mode removes and keeps, and the arrows, Page Up,
+  Page Down, Home and End scroll a dialog's diff or preview while a button has the focus (#544).
 - The interface can be used in an 80x24 window (#533), the default of macOS Terminal. A dialog
   taller than the window scrolls and keeps its buttons in sight, and its preview or list takes a
   part of the window; in setup, the Deploy and Run the test buttons stand above the files and

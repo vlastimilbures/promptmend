@@ -12,6 +12,7 @@ import json
 import os
 import re
 import sys
+import tomllib
 from collections.abc import Callable, Iterator
 from decimal import Decimal
 from pathlib import Path
@@ -21,6 +22,7 @@ import pytest
 from conftest import FakeRunner, _plain, odd_rows, resolved_settings
 from rich.cells import cell_len
 from textual import events
+from textual.containers import VerticalScroll
 from textual.pilot import Pilot
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, OptionList, Select, Static
@@ -28,6 +30,7 @@ from tui_module import (
     KEY,
     BlockedLoad,
     _with_env,
+    double_click,
     drive,
     landed,
     on_screen,
@@ -64,6 +67,7 @@ from promptmend.tui import (
     try_pane,
 )
 from promptmend.tui.app import HIGH_CONTRAST, ManageApp
+from promptmend.tui.diagnostics_pane import DiagnosticsPane
 from promptmend.tui.home import TAB_LABELS, pill
 from promptmend.tui.modals import ConfirmModal, EditModal, Field, FormModal, PickModal, TextModal
 from promptmend.tui.state import FULL, QUICK, State, gather, quick
@@ -1641,7 +1645,8 @@ def _focused_id(app: ManageApp) -> str | None:
     ("tab", "button", "field"),
     [
         ("6", "#smoke", "provider"),
-        ("3", "#set-profile", "profile"),
+        ("3", "#new-profile", "name"),
+        ("3", "#set-profile", "tier"),
         ("5", "#export", "format"),
         ("5", "#prune", "days"),
     ],
@@ -2083,6 +2088,101 @@ def test_settings_space_toggles_history(saved: Path, espanso: FakeRunner) -> Non
 
     drive(scenario)
     assert "PROMPT_HISTORY = true" in (saved / "config.toml").read_text("utf-8")
+
+
+@pytest.mark.parametrize("key", ["space", "enter"])
+def test_settings_turning_the_gate_off_asks_first(
+    saved: Path, espanso: FakeRunner, key: str
+) -> None:
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await open_tab(app, pilot, "settings")
+        await on_row(app, pilot, "PROMPT_GATE_OVERRIDE", key)
+        assert isinstance(app.screen, ConfirmModal)
+        assert app.focused is app.screen.query_one("#cancel")
+        await pilot.press("enter")
+        await settle(pilot)
+        assert not _state(app).settings.gate_override
+        assert app.session == []
+        await pilot.press(key)
+        await settle(pilot)
+        await press(app, pilot, "#confirm")
+        assert _state(app).settings.gate_override
+        assert app.session[-1].command == "promptmend config set PROMPT_GATE_OVERRIDE true"
+        await open_tab(app, pilot, "diagnostics")
+        policy = str(app.main.query_one("#policy", Static).render())
+        assert "PROMPT_GATE_OVERRIDE" in policy
+        assert "behind the data-protection gate" not in policy
+        # Back on needs no question.
+        await pilot.press("2")
+        await settle(pilot)
+        await pilot.press(key)
+        await settle(pilot)
+        assert not isinstance(app.screen, ConfirmModal)
+        assert not _state(app).settings.gate_override
+
+    drive(scenario)
+
+
+def test_home_shows_its_headline_again_after_a_change_at_80x24(
+    saved: Path, espanso: FakeRunner
+) -> None:
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        assert on_screen(app, "#home-headline")
+        await on_row(app, pilot, "PROMPT_HISTORY", "space")
+        await settle(pilot)
+        await pilot.press("1")
+        await settle(pilot)
+        assert app.focused is app.main.query_one("#home-rows")
+        assert app.main.query_one("#home-pane", VerticalScroll).max_scroll_y > 0
+        assert on_screen(app, "#home-headline")
+
+    drive(scenario, size=(80, 24))
+
+
+@pytest.mark.parametrize(
+    ("name", "answer", "down", "dialog", "changed"),
+    [
+        ("PROMPT_GATE_OVERRIDE", "#confirm", 1, ConfirmModal, ("gate_override", True)),
+        # Down two: past the border, on the second choice.
+        ("PROMPT_OUTPUT", "#pick", 2, PickModal, ("output", "clipboard")),
+    ],
+)
+def test_a_double_click_on_a_row_does_not_answer_its_dialog(
+    saved: Path,
+    espanso: FakeRunner,
+    name: str,
+    answer: str,
+    down: int,
+    dialog: type[Any],
+    changed: tuple[str, object],
+) -> None:
+    attribute, value = changed
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await on_row(app, pilot, name, "enter")
+        spot = app.screen.query_one(answer).region
+        await pilot.press("escape")
+        await settle(pilot)
+        listing = settings_tab(app).query_one(settings_pane.SettingsList)
+
+        def row_y() -> int:
+            line = listing._index_to_line[listing.get_option_index(name)]
+            return line - listing.scroll_offset.y + listing.content_region.y
+
+        # Scrolled so that the row is where the dialog's answer will be (as it can be at 80x24).
+        listing.scroll_to(y=listing.scroll_offset.y + row_y() - spot.y - down, animate=False)
+        await settle(pilot)
+        assert row_y() == spot.y + down
+        await double_click(app, pilot, spot.x + 3, spot.y + down)
+        assert isinstance(app.screen, dialog)
+        assert getattr(_state(app).settings, attribute) != value
+        # A click of its own answers it.
+        await pilot.pause(app.CLICK_CHAIN_TIME_THRESHOLD)
+        assert await pilot.click(answer, offset=(3, down))
+        await settle(pilot)
+        assert getattr(_state(app).settings, attribute) == value
+
+    drive(scenario, size=(80, 24))
 
 
 def test_settings_enter_picks_the_output_and_u_resets_it(saved: Path, espanso: FakeRunner) -> None:
@@ -2787,7 +2887,8 @@ def summary_words(app: ManageApp, trigger: str) -> str:
 def test_settings_summary_lines_say_what_home_says(
     espanso: FakeRunner, monkeypatch: pytest.MonkeyPatch, environ: dict[str, str]
 ) -> None:
-    """#389: the two lines under Triggers are Home's Rewrites and Pro rows, word for word;
+    """#389: the two lines under Triggers are Home's Rewrites and Pro rows, word for word (with
+    PROMPT_LOCAL_ONLY, the local trigger Home goes by);
     a key not set or a refused provider is said in words, never the key."""
     for name, value in environ.items():
         monkeypatch.setenv(name, value)
@@ -2796,14 +2897,14 @@ def test_settings_summary_lines_say_what_home_says(
         await open_tab(app, pilot, "settings")
         await pilot.press("2")
         await settle(pilot)
-        # Home's own rows, found by their labels: a wrong label in SUMMARY fails here.
-        rows = {r.label: r for r in home.home_rows(_state(app))}
-        for trigger, label in (("-i-", "Rewrites"), ("-ip-", "Pro (-ip-)")):
-            row = rows[label]
+        rows = {r.trigger: r for r in home.home_rows(_state(app)) if r.trigger}
+        rewrites = "-i-" if "PROMPT_LOCAL_ONLY" not in environ else "-il-"
+        assert list(rows) == [rewrites, "-ip-"]
+        for trigger, row in rows.items():
             assert summary_words(app, trigger) == " ".join(
                 f"{trigger} {row.text} {row.detail}".split()
             )
-        words = summary_words(app, "-i-") + summary_words(app, "-ip-")
+        words = summary_words(app, rewrites) + summary_words(app, "-ip-")
         if "OPENROUTER_API_KEY" not in environ:
             assert words.count("key not set") == 2
         if environ.get("PROMPT_PRO_PROVIDER") == "anthropic":
@@ -2814,7 +2915,8 @@ def test_settings_summary_lines_say_what_home_says(
             assert summary_words(app, "-ip-").startswith("-ip- openai · ")
             assert summary_words(app, "-ip-").endswith("key not set")
         if environ.get("PROMPT_LOCAL_ONLY"):
-            assert words.count("refused") == 2
+            assert "stays local" in words
+            assert words.count("refused") == 1
         assert KEY not in words
         screen = app.export_screenshot()
         assert "OPENROUTER_PRO_MODEL" in screen  # the Settings tab's, not Home's
@@ -3151,6 +3253,149 @@ def test_checks_test_call_works_on_the_quick_state(
     assert called == [resolved_settings().provider]
 
 
+# The Checks tab's Time start-up: timing.py's measurement, here with its runs replaced.
+def test_checks_time_startup_shows_the_table(
+    espanso: FakeRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    release = threading.Event()
+    envs: list[dict[str, str]] = []
+
+    def time_runs(argv: Any, env: Any, runs: int, expect: Any) -> tuple[list[float], str | None]:
+        assert release.wait(10)
+        envs.append(dict(env))
+        return [0.25] + [0.125] * runs, None
+
+    monkeypatch.setattr(smoke, "time_runs", time_runs)
+    monkeypatch.setenv("OPENROUTER_API_KEY", KEY)
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await pilot.press("6")
+        await settle(pilot)
+        checks = app.main.query_one(DiagnosticsPane)
+        button = checks.query_one("#time-startup", Button)
+        button.focus()
+        await pilot.press("enter")
+        await until(pilot, lambda: checks._timing)
+        assert "Timing start-up" in checks.last_message
+        # A button takes no Enter while its press effect shows; the next one times nothing more
+        # and opens nothing.
+        await until(pilot, lambda: not button.has_class("-active"))
+        await pilot.press("enter")
+        await until(pilot, lambda: "Still timing" in checks.last_message)
+        # Nor does a reload or another action's failure meanwhile allow a second one.
+        app.reload()
+        checks.failed(RuntimeError("kaput"))
+        await pilot.pause()
+        assert checks._timing
+        assert app.screen is app.main
+        assert app.focused is button
+        release.set()
+        await settle(pilot)
+        assert not checks._timing
+        assert app.focused is button
+        assert checks.last_message == "Timed start-up; the table is below."
+        assert app.session[-1].command == "promptmend doctor --timing --no-clipboard"
+        text = _rendered(checks, "#timing")
+        assert re.search(r"improve \(-i-\) +interpreter +250 +125\n", text)
+        assert "doctor's checks: version" in text
+        await settle(pilot)
+        assert on_screen(app, "#timing")
+        assert len(app.session) == 1
+
+    drive(scenario, size=(80, 24))
+    assert envs
+    assert all(env["OPENROUTER_API_KEY"] == smoke.PLACEHOLDER_KEY for env in envs)
+    assert all(env["PROMPT_HISTORY"] == "false" for env in envs)
+
+
+def test_quitting_does_not_wait_for_the_timing(
+    espanso: FakeRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    started, release, ended = threading.Event(), threading.Event(), threading.Event()
+
+    def time_runs(*_: Any) -> tuple[list[float], str | None]:
+        started.set()
+        release.wait(10)
+        ended.set()
+        return [], "stopped"
+
+    monkeypatch.setattr(smoke, "time_runs", time_runs)
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await pilot.press("6")
+        await settle(pilot)
+        app.screen.query_one("#time-startup", Button).press()
+        await until(pilot, started.is_set)
+
+    drive(scenario)
+    assert not ended.is_set()
+    release.set()
+
+
+def test_checks_time_startup_reports_a_failure(
+    espanso: FakeRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from promptmend import timing
+
+    monkeypatch.setattr(smoke, "time_runs", lambda *_: ([0.1], "exit code 1"))
+
+    def bug(*args: Any) -> None:
+        raise RuntimeError("kaput")
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await pilot.press("6")
+        await press(app, pilot, "#time-startup")
+        checks = app.main.query_one(DiagnosticsPane)
+        assert " failed, see the table below" in checks.last_message
+        assert "failed: exit code 1" in _rendered(checks, "#timing")
+        monkeypatch.setattr(timing, "timing", bug)
+        await press(app, pilot, "#time-startup")
+        assert checks.last_message == "error: unexpected RuntimeError: kaput"
+        assert not checks._timing
+
+    drive(scenario)
+
+
+def test_checks_time_startup_keeps_the_folder_and_launcher_setup_gave(
+    espanso: FakeRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import shlex
+
+    from promptmend import doctor
+    from promptmend.tui.setup_wizard import SetupOptions
+
+    folder, launcher = str(tmp_path / "my espanso"), str(tmp_path / "other")
+    given: list[dict[str, Any]] = []
+    real_run = doctor.run
+
+    def run(**kwargs: Any) -> doctor.Report:
+        if "durations" in kwargs:  # the timing's own run, not a reload's
+            given.append(kwargs)
+        return real_run(**kwargs)
+
+    monkeypatch.setattr(doctor, "run", run)
+    monkeypatch.setattr(smoke, "time_runs", lambda *_: ([0.1, 0.1], None))
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        app.pop_screen()  # the wizard
+        await settle(pilot)
+        await pilot.press("6")
+        await press(app, pilot, "#time-startup")
+        assert app.session[-1].command == (
+            "promptmend doctor --timing --no-clipboard "
+            f"--espanso-dir {shlex.quote(folder)} --launcher {shlex.quote(launcher)}"
+        )
+
+    drive(scenario, setup=SetupOptions(espanso_dir=folder, launcher=launcher))
+    assert len(given) == 1
+    assert (given[0]["espanso_dir"], given[0]["launcher"]) == (Path(folder), launcher)
+    assert given[0]["clipboard"] is False
+
+
 # --- Profiles -----------------------------------------------------------------------------
 
 
@@ -3197,6 +3442,140 @@ def test_profiles_set_default_and_edit_in_editor(
     drive(scenario)
     assert edited == [path]
     assert 'PROMPT_PROFILE = "mine"' in (saved / "config.toml").read_text("utf-8")
+
+
+@pytest.mark.parametrize(
+    ("tier", "name"),
+    [
+        ("standard", "PROMPT_PROFILE"),
+        ("pro", "PROMPT_PRO_PROFILE"),
+        ("local", "PROMPT_LOCAL_PROFILE"),
+    ],
+)
+def test_set_default_saves_the_picked_tier(
+    saved: Path, espanso: FakeRunner, tier: str, name: str
+) -> None:
+    _user_profile()
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await pilot.press("3")
+        await press(app, pilot, "#set-profile")
+        await fill(app, pilot, tier=tier, profile="mine")
+        assert app.session[-1].command == f"promptmend config set {name} mine"
+
+    drive(scenario)
+    table = tomllib.loads((saved / "config.toml").read_text("utf-8"))
+    assert {k: v for k, v in table.items() if k.startswith("PROMPT_")} == {name: "mine"}
+
+
+def _default_for(app: ManageApp) -> dict[str, str]:
+    """The Profiles table: each row's key and its last column."""
+    from textual.widgets import DataTable
+
+    table = pane(app, "profiles").query_one("#profiles", DataTable)
+    return {str(key.value): str(table.get_row(key)[-1]) for key in table.rows}
+
+
+def test_the_profiles_tab_shows_what_each_tier_uses(
+    espanso: FakeRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An empty pro or local setting follows PROMPT_PROFILE, as a call does; a file that no
+    trigger uses (general.md without the opt-in) is no tier's default."""
+    for name in ("mine", "general"):
+        _user_profile(name)
+    monkeypatch.setenv("PROMPT_PROFILE", "mine")
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await pilot.press("3")
+        await settle(pilot)
+        rows = {"default": "", "general": "local", "user:general": "", "user:mine": "standard, pro"}
+        assert _default_for(app) == rows
+        text = _rendered(pane(app, "profiles"), "#profile-settings")
+        assert "Pro: mine (PROMPT_PRO_PROFILE is empty: PROMPT_PROFILE)" in text
+        assert "Local: general (PROMPT_LOCAL_PROFILE)" in text
+        monkeypatch.setenv("PROMPT_LOCAL_PROFILE", "")
+        monkeypatch.setenv("PROMPT_PRO_PROFILE", "general")
+        monkeypatch.setenv("PROMPT_PROFILE_OVERRIDES", "general")
+        app.reload()
+        await settle(pilot)
+        assert _default_for(app) == rows | {
+            "general": "",
+            "user:general": "pro",
+            "user:mine": "standard, local",
+        }
+        text = _rendered(pane(app, "profiles"), "#profile-settings")
+        assert "Local: mine (PROMPT_LOCAL_PROFILE is empty: PROMPT_PROFILE)" in text
+
+    drive(scenario)
+
+
+def test_new_profile_is_created_and_opened_in_the_editor(
+    espanso: FakeRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from promptmend.prompt_builder import PROFILES, user_profiles_dir
+
+    path = user_profiles_dir() / "mine.md"
+    edited: list[bytes] = []
+
+    def editor(target: Path) -> int:
+        assert target == path
+        edited.append(target.read_bytes())
+        return 0
+
+    monkeypatch.setattr(profiles_pane, "run_editor", editor)
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        from contextlib import nullcontext
+
+        monkeypatch.setattr(app, "suspend", nullcontext)
+        await pilot.press("3")
+        await press(app, pilot, "#new-profile")
+        await fill(app, pilot, name="mine", source="general")
+        entry = app.session[-1]
+        assert entry.command == "promptmend profiles new mine --from general"
+        assert not entry.error
+        profiles = pane(app, "profiles")
+        assert isinstance(profiles, profiles_pane.ProfilesPane)
+        assert profiles.selected() == path  # the cursor is on the new row
+        # Again: refused, and the editor stays closed.
+        await press(app, pilot, "#new-profile")
+        await fill(app, pilot, name="mine")
+        assert "exists already" in profiles.last_message
+        await press(app, pilot, "#new-profile")
+        await fill(app, pilot, name=KEY)
+        assert "looks like a key" in profiles.last_message
+        assert KEY not in repr(app.session)
+
+    drive(scenario)
+    assert edited == [f"{PROFILES['general']}\n".encode()]
+
+
+def test_a_new_profile_is_listed_when_the_editor_cannot_open(espanso: FakeRunner) -> None:
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await pilot.press("3")
+        await press(app, pilot, "#new-profile")
+        await fill(app, pilot, name="mine")
+        assert "cannot hand over" in pane(app, "profiles").last_message
+        assert [p.name for p in _state(app).profiles] == ["mine"]
+
+    drive(scenario)
+
+
+@pytest.mark.parametrize("button", ["#new-profile", "#set-profile"])
+def test_the_profile_dialogs_fit_80x24(espanso: FakeRunner, button: str) -> None:
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await pilot.press("3")
+        for id_ in ("#new-profile", "#set-profile", "#edit-profile"):
+            assert on_screen(app, id_)
+        await press(app, pilot, button)
+        assert isinstance(app.screen, FormModal)
+        for item in app.screen.fields:
+            app.screen.query_one(f"#{item.id}").focus()
+            await settle(pilot)
+            assert on_screen(app, f"#{item.id}"), item.id
+            assert on_screen(app, "#submit")
+
+    drive(scenario, size=(80, 24))
 
 
 def test_profiles_editor_unsupported_terminal(
@@ -3438,6 +3817,35 @@ def test_the_deploy_dialogs_show_their_buttons_at_80x24(espanso: FakeRunner) -> 
     drive(scenario, size=(80, 24))
 
 
+def test_the_arrows_scroll_a_diff_whatever_has_the_focus(espanso: FakeRunner) -> None:
+    """The preview scrolls with the keys while the dialog's button keeps the focus."""
+    target = espanso.root / "match" / _plan().steps[0].name
+    target.write_text("".join(f"# mine {n}\n" for n in range(80)), encoding="utf-8")
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await pilot.press("4")
+        for button, focused in (("#show-diff", "#close"), ("#deploy", "#cancel")):
+            await press(app, pilot, button)
+            preview = app.screen.query_one(".preview", VerticalScroll)
+            await pilot.press("down")
+            await settle(pilot)
+            assert preview.scroll_y == 1
+            await pilot.press("pagedown")
+            await settle(pilot)
+            assert preview.scroll_y > 1
+            await pilot.press("end")
+            await settle(pilot)
+            assert preview.scroll_y == preview.max_scroll_y
+            await pilot.press("home")
+            await settle(pilot)
+            assert preview.scroll_y == 0
+            assert app.focused is app.screen.query_one(focused)
+            await pilot.press("escape")
+            await settle(pilot)
+
+    drive(scenario, size=(80, 24))
+
+
 def test_a_long_pick_list_leaves_its_buttons_on_screen() -> None:
     """With many added profiles the list scrolls inside itself to the current one."""
     folder = prompt_builder.user_profiles_dir()
@@ -3469,6 +3877,47 @@ def test_triggers_deploy_side_by_side(espanso: FakeRunner) -> None:
     drive(scenario)
     assert target.read_text("utf-8") == "matches: []  # mine\n"
     assert (target.parent / f"prompts-core.yml{deploy.SIDE_SUFFIX}").is_file()
+
+
+def test_the_detach_dialog_says_what_each_mode_removes(espanso: FakeRunner) -> None:
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await pilot.press("4")
+        await press(app, pilot, "#deploy")
+        await press(app, pilot, "#submit")
+        await press(app, pilot, "#detach")
+        default, _, every = _dialog(app).preview.partition("remove-all:")
+        for name in ("prompts-llm.yml", "prompts-template.yml"):
+            assert f"would remove {name}" in default
+            assert f"would remove {name}" in every
+        assert "kept static snippets in prompts-core.yml" in default
+        assert "would remove prompts-core.yml" in every
+        await press(app, pilot, "#submit")
+
+    drive(scenario)
+    assert [p.name for p in (espanso.root / "match").iterdir()] == ["prompts-core.yml"]
+
+
+def test_the_detach_dialog_names_the_files_it_keeps(espanso: FakeRunner) -> None:
+    """An edited file and one already gone are not listed as removed."""
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await pilot.press("4")
+        await press(app, pilot, "#deploy")
+        await press(app, pilot, "#submit")
+        match = espanso.root / "match"
+        with (match / "prompts-llm.yml").open("a", encoding="utf-8") as file:
+            file.write("# mine\n")
+        (match / "prompts-template.yml").unlink()
+        await press(app, pilot, "#detach")
+        for part in _dialog(app).preview.split("remove-all:"):
+            assert "kept prompts-llm.yml: edited since promptmend deployed it" in part
+            assert "would forget prompts-template.yml (already gone)" in part
+            assert "would remove prompts-llm.yml" not in part
+            assert "would remove prompts-template.yml" not in part
+        await press(app, pilot, "#cancel")
+
+    drive(scenario)
+    assert len(deploy.Manifest.load().entries) == 3  # the preview changed nothing
 
 
 def test_triggers_detach_after_confirming(espanso: FakeRunner) -> None:
@@ -3559,8 +4008,15 @@ def test_triggers_report_failures(espanso: FakeRunner, monkeypatch: pytest.Monke
         def fail(*args: Any, **kwargs: Any) -> None:
             raise deploy.DeployError("the disk is full")
 
+        detach = deploy.detach
+
+        def fail_for_real(*args: Any, **kwargs: Any) -> deploy.Outcome:
+            if not kwargs.get("dry_run"):  # the dialog's preview still works
+                fail()
+            return detach(*args, **kwargs)
+
         monkeypatch.setattr(deploy, "apply", fail)
-        monkeypatch.setattr(deploy, "detach", fail)
+        monkeypatch.setattr(deploy, "detach", fail_for_real)
         # Detach removed prompts-llm.yml, so there is something to deploy again.
         await press(app, pilot, "#deploy")
         await press(app, pilot, "#submit")

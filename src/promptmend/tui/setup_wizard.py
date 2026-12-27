@@ -44,7 +44,7 @@ from textual.widgets.option_list import Option, OptionDoesNotExist
 from .. import config, deploy, paths, settings_service, setup_flow, setup_guide, smoke
 from ..config import secret_names
 from . import teach
-from .base import error_message, result_text
+from .base import FirstClickButton, FirstClickList, error_message, result_text
 from .state import State
 
 if TYPE_CHECKING:
@@ -80,6 +80,10 @@ _MARK_STYLES = {
     setup_guide.MARKS[setup_guide.UNKNOWN]: "dim",
     setup_guide.CURRENT: "bold",
 }
+
+
+# Deploy pressed before the match folder has been read: nothing is queued.
+STILL_READING = "Still reading the match folder; press Deploy again once its files are listed."
 
 
 class SetupScreen(Screen[None]):
@@ -125,7 +129,7 @@ class SetupScreen(Screen[None]):
                             classes="note",
                             markup=False,
                         )
-                        yield OptionList(id="setup-uses")
+                        yield FirstClickList(id="setup-uses")
                         yield Static("", id="setup-use-note", classes="note", markup=False)
                     with VerticalScroll(id="setup-keys"):
                         yield Static(
@@ -146,10 +150,10 @@ class SetupScreen(Screen[None]):
                         )
                     with VerticalScroll(id="setup-profile"):
                         yield Static("", id="setup-profile-intro", classes="note", markup=False)
-                        yield OptionList(id="setup-profiles")
+                        yield FirstClickList(id="setup-profiles")
                     with VerticalScroll(id="setup-output"):
                         yield Static("", id="setup-output-intro", classes="note", markup=False)
-                        yield OptionList(id="setup-outputs")
+                        yield FirstClickList(id="setup-outputs")
                     with VerticalScroll(id="setup-espanso"):
                         yield Static(setup_guide.ESPANSO_INTRO, classes="note", markup=False)
                         # Above the files, whose paths can wrap: on screen at 80x24.
@@ -175,7 +179,9 @@ class SetupScreen(Screen[None]):
                 yield Static("", classes="result", markup=False)
                 yield Horizontal(
                     self._button("setup-back", "◀ Back"),
-                    self._button("setup-next-step", "Next ▶"),
+                    FirstClickButton(
+                        "Next ▶", id="setup-next-step", tooltip=teach.tooltip("setup-next-step")
+                    ),
                     id="setup-nav",
                     classes="buttons",
                 )
@@ -436,6 +442,7 @@ class SetupScreen(Screen[None]):
                 use, state.triggers, state.settings, state.report.check("local_servers")
             ),
             config=state.report.check("config"),
+            deploy_command=self.manage.target.command("deploy"),
         )
         return [
             replace(row, status=setup_guide.FAILED, text=f"not saved; in use: {row.text}")
@@ -619,8 +626,9 @@ class SetupScreen(Screen[None]):
             self.manage.reload()
 
     def _save_keys(self) -> bool:
-        """Save every key field typed into; an empty one keeps what is there. False only when
-        a typed value is no key (ValueError); a failed write holds nobody back."""
+        """Save every key field typed into, one by one, until one fails, and say which were
+        saved; an empty one keeps what is there. False only when a typed value is no key
+        (ValueError); a failed write holds nobody back."""
         typed = [
             (name, field.value.strip())
             for name in secret_names()
@@ -629,20 +637,27 @@ class SetupScreen(Screen[None]):
         self.unsaved.difference_update(secret_names())
         if not typed or settings_service.legacy_env():
             return True
-        command = "; ".join(teach.for_setting("set-key", name) for name, _ in typed)
-        try:
-            message = setup_flow.save_keys(typed)
-        except Exception as exc:
-            self.report(error_message(exc), error=True, command=command)
-            if isinstance(exc, ValueError):
-                return False
-            self.unsaved.update(name for name, _ in typed)
-            return True
-        for name, _ in typed:
+        commands: list[str] = []
+        saved: list[str] = []
+        failure: Exception | None = None
+        for name, value in typed:
+            commands.append(teach.for_setting("set-key", name))
+            try:
+                saved.append(setup_flow.save_key(name, value))
+            except Exception as exc:
+                failure = exc
+                break
             self.query_one(f"#setup-key-{name}", Input).value = ""
-        self.report(message, command=command)
-        self.manage.reload()
-        return True
+        refused = isinstance(failure, ValueError)
+        if failure is not None and not refused:
+            self.unsaved.update(name for name, _ in typed[len(saved) :])
+        lines = list(saved)
+        if failure is not None:
+            lines.insert(0, f"{error_message(failure)}; {typed[len(saved)][0]} was not saved")
+        self.report("; ".join(lines), error=failure is not None, command="; ".join(commands))
+        if saved:
+            self.manage.reload()
+        return not refused
 
     @on(Button.Pressed, "#setup-save-keys")
     def _save_keys_pressed(self) -> None:
@@ -689,7 +704,10 @@ class SetupScreen(Screen[None]):
 
     @on(Button.Pressed, "#setup-deploy")
     def _deploy(self) -> None:
-        if self.plan is None or self.working:
+        if self.working:
+            return
+        if self.plan is None:
+            self.report(STILL_READING)
             return
         self.working = True
         self.report("Deploying the match files…")
@@ -716,7 +734,7 @@ class SetupScreen(Screen[None]):
 
     def _applied(self, message: str, error: bool) -> None:
         self.working = False
-        self.report(message, error=error, command=teach.equivalent("espanso", "deploy"))
+        self.report(message, error=error, command=self.manage.target.command("deploy"))
         self._refresh_plan()
         self.manage.reload()
 
@@ -787,7 +805,8 @@ class SetupScreen(Screen[None]):
             summary.append(f"{row.text}\n")
         self.query_one("#setup-summary", Static).update(summary)
         failed = {row.label for row in rows if row.status == setup_guide.FAILED}
-        text = setup_guide.next_step(use, state.triggers, saved)
+        servers = state.report.check("local_servers")
+        text = setup_guide.next_step(use, state.triggers, saved, rows, servers)
         if "Settings" in failed:
             text = setup_guide.SETTINGS_FIRST
         elif hint := setup_guide.persona_hint(use, saved, settings_service.legacy_env()):

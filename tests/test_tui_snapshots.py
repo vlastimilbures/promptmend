@@ -21,6 +21,7 @@ from datetime import timedelta, timezone
 from pathlib import Path
 
 import pytest
+from textual.widgets import Button
 from tui_module import HOME, UPDATE, VERSION, fixed_state, quick_of
 
 from promptmend import update_check
@@ -87,6 +88,7 @@ def _shoot(
     size: tuple[int, int] = SIZE,
     setup: int | None = None,
     keys: tuple[str, ...] = (),
+    press: str | None = None,
 ) -> str:
     # With ``setup``, the setup wizard as `setup` opens it, moved on that many steps.
     options = SetupOptions(standalone=True) if setup is not None else None
@@ -112,6 +114,13 @@ def _shoot(
             # Keys pressed on the tab ``key`` opened, each settled before the shot.
             for pressed in keys:
                 await pilot.press(pressed)
+                await pilot.pause()
+            if press:
+                button = app.screen.query_one(press, Button)
+                # No pressed look: it lasts a moment, so the shot would depend on the
+                # runner's speed.
+                button.active_effect_duration = 0
+                button.action_press()
                 await pilot.pause()
             for _ in range(setup or 0):
                 # The action, not Button.press(): a pressed button keeps its active style
@@ -214,10 +223,20 @@ def test_snapshot_try_narrow(name: str, size: tuple[int, int]) -> None:
 # The Checks tab at 70 columns: the Test call's button row whole under the routes table.
 @pytest.mark.parametrize(
     ("name", "key", "size"),
-    [("triggers-80", "4", (80, 24)), ("diagnostics-70", "6", (70, 24))],
+    [
+        ("triggers-80", "4", (80, 24)),
+        ("diagnostics-70", "6", (70, 24)),
+        ("profiles-80", "3", (80, 24)),
+    ],
 )
 def test_snapshot_narrow_tabs(name: str, key: str, size: tuple[int, int]) -> None:
     _check(name, _shoot(key, size=size))
+
+
+# The Profiles tab's dialogs (#545), whole at 80x24; Enter on the row's button opens each.
+@pytest.mark.parametrize("name", ["new-profile", "set-profile"])
+def test_snapshot_profile_dialogs(name: str) -> None:
+    _check(name, _shoot("3", size=(80, 24), press=f"#{name}"))
 
 
 def test_snapshot_about() -> None:

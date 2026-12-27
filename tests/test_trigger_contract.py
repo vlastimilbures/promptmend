@@ -280,6 +280,7 @@ FORBIDDEN = (
     "promptmend.config_store",
     "promptmend.settings_service",
     "promptmend.settings_checks",
+    "promptmend.profile_service",
     "promptmend.update_check",
     "promptmend.local_probe",
 )

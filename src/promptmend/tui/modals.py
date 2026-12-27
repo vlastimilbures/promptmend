@@ -6,10 +6,10 @@ A destructive action always goes through one of them: nothing is deleted, overwr
 deployed until its button is pressed, and Cancel (or Escape, or n) is the focused default.
 The confirmation always opens on Cancel. A form does too, unless its caller names a field to
 focus (``focus=``), which only a form whose first Enter destroys nothing does: Test call,
-Export, the default profile, the days to prune (a confirmation on Cancel follows it), and
-Set key, where Enter on the empty value changes nothing and a saved key is replaced only by
-a value typed there, as `secrets set` does. The pick list and the edit dialog, which change
-nothing until a value is picked or saved, focus their list or field.
+Export, a new profile, the default profile, the days to prune (a confirmation on Cancel
+follows it), and Set key, where Enter on the empty value changes nothing and a saved key is
+replaced only by a value typed there, as `secrets set` does. The pick list and the edit
+dialog, which change nothing until a value is picked or saved, focus their list or field.
 """
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ from textual.widgets import Button, Input, Label, OptionList, Select, Static
 from textual.widgets.option_list import Option
 
 from . import teach
+from .base import FirstClickButton, FirstClickList
 
 
 class UseDefault(enum.Enum):
@@ -55,7 +56,17 @@ class Field:
 class _Dialog[T](ModalScreen[T]):
     AUTO_FOCUS = ""  # each dialog names its focus; the default one scrolls the title away
 
-    BINDINGS: ClassVar[list[BindingType]] = [Binding("escape", "cancel", "Cancel")]
+    BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("escape", "cancel", "Cancel"),
+        # The preview scrolls while a button has the focus; a field, a list or the preview
+        # itself takes these keys first.
+        Binding("up", "preview('scroll_up')", show=False),
+        Binding("down", "preview('scroll_down')", show=False),
+        Binding("pageup", "preview('page_up')", show=False),
+        Binding("pagedown", "preview('page_down')", show=False),
+        Binding("home", "preview('scroll_home')", show=False),
+        Binding("end", "preview('scroll_end')", show=False),
+    ]
 
     def __init__(self, title: str, preview: str, cancel_value: T) -> None:
         super().__init__()
@@ -68,6 +79,10 @@ class _Dialog[T](ModalScreen[T]):
         if self.preview:
             with VerticalScroll(classes="preview"):
                 yield Static(self.preview, markup=False)
+
+    async def action_preview(self, move: str) -> None:
+        for preview in self.query(".preview"):
+            await preview.run_action(move)
 
     @on(Button.Pressed, "#cancel")
     def action_cancel(self) -> None:
@@ -102,7 +117,7 @@ class ConfirmModal(_Dialog[bool]):
             yield from self.heading()
             with Horizontal(classes="buttons"):
                 yield Button("Cancel", id="cancel")
-                yield Button(self.confirm_label, id="confirm", variant="error")
+                yield FirstClickButton(self.confirm_label, id="confirm", variant="error")
 
     def on_mount(self) -> None:
         self.query_one("#cancel", Button).focus()
@@ -157,7 +172,7 @@ class PickModal(_Dialog[str | UseDefault | None]):
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog"):
             yield from self.heading()
-            yield OptionList(
+            yield FirstClickList(
                 *(Option(Text(label), id=str(n)) for n, (label, _) in enumerate(self.choices)),
                 id="pick",
             )
@@ -260,7 +275,7 @@ class FormModal(_Dialog[dict[str, str] | None]):
                     yield Input(item.value, password=item.secret, id=item.id)
             with Horizontal(classes="buttons"):
                 yield Button("Cancel", id="cancel")
-                yield Button(self.submit, id="submit", variant="primary")
+                yield FirstClickButton(self.submit, id="submit", variant="primary")
 
     def on_mount(self) -> None:
         # Cancel unless the caller named a field: Enter right after opening changes nothing.

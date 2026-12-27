@@ -10,6 +10,7 @@ columns."""
 from __future__ import annotations
 
 import dataclasses
+import os
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -22,7 +23,6 @@ from .. import deploy, doctor
 from ..commands import common
 from ..config import Entry
 from ..factory import PROVIDER_LABELS
-from . import teach
 from .base import Pane, button_row
 from .home import Resolved, trigger_profile, trigger_provider
 from .modals import Field, FormModal, TextModal
@@ -50,6 +50,11 @@ def hinted(resolved: Resolved, entries: Mapping[str, Entry]) -> Text:
     cell = Text(common.shown_value(resolved.setting, entry))
     cell.append(f"\n{resolved.setting}", style="dim")
     return cell
+
+
+# `espanso detach`'s modes, the default first.
+REMOVE_ALL = "remove-all"
+DETACH_MODES = ("keep-static", REMOVE_ALL)
 
 
 class TriggersPane(Pane):
@@ -155,7 +160,10 @@ class TriggersPane(Pane):
         Home's button for a deploy)."""
         if self.claim():
             self.report("Reading the match files…")
-            self.background(lambda: self.app.call_from_thread(self._ask_deploy, current_plan()))
+            target = self.manage.target
+            self.background(
+                lambda: self.app.call_from_thread(self._ask_deploy, current_plan(target))
+            )
 
     def claim(self) -> bool:
         """Start a deploy or detach unless one is already open: a second dialog would apply
@@ -224,7 +232,7 @@ class TriggersPane(Pane):
             self._done,
             "\n".join(lines),
             bool(outcome.kept),
-            teach.equivalent("espanso", "deploy"),
+            self.manage.target.command("deploy"),
         )
 
     def _done(self, message: str, error: bool, command: str | None = None) -> None:
@@ -236,28 +244,30 @@ class TriggersPane(Pane):
     def ask_detach(self) -> None:
         """Read the deploy record in a worker, then ask (`espanso detach`)."""
         if self.claim():
-            self.background(
-                lambda: self.app.call_from_thread(
-                    self._ask_detach,
-                    deploy.Manifest.load(),
-                    deploy.espanso_dir().resolve(),
-                )
-            )
+            self.background(self._preview_detach)
 
-    def _ask_detach(self, manifest: deploy.Manifest, root: Path) -> None:
+    def _preview_detach(self) -> None:
+        """What `espanso detach --dry-run` says for each mode, in a worker."""
+        manifest, root = deploy.Manifest.load(), self.manage.target.folder()
+        folder = root / "match"
+        lines = [f"In {folder}:"]
+        for mode in DETACH_MODES:
+            outcome = deploy.detach(manifest, root, remove_all=mode == REMOVE_ALL, dry_run=True)
+            names = (line.replace(f"{folder}{os.sep}", "") for line in outcome.lines)
+            lines += [f"{mode}:", *(f"  {line}" for line in names)]
+        self.app.call_from_thread(self._ask_detach, manifest, root, "\n".join(lines))
+
+    def _ask_detach(self, manifest: deploy.Manifest, root: Path, preview: str) -> None:
         if not manifest.entries:
             self.busy = False
             self.report("Nothing to do: promptmend has no deployed match files on record.")
             return
-        preview = "Detach removes the files below that you have not edited:\n" + "\n".join(
-            f"  {target}" for target in sorted(manifest.entries)
-        )
         fields = [
             Field(
                 "mode",
                 "keep-static: only the matches that call the CLI; remove-all: every file",
-                ("keep-static", "remove-all"),
-                value="keep-static",
+                DETACH_MODES,
+                value=DETACH_MODES[0],
             )
         ]
 
@@ -265,7 +275,7 @@ class TriggersPane(Pane):
             if values is None:
                 self.busy = False
                 return
-            remove_all = values["mode"] == "remove-all"
+            remove_all = values["mode"] == REMOVE_ALL
             self.background(lambda: self._detach_now(manifest, root, remove_all))
 
         self.app.push_screen(FormModal("Detach", fields, submit="Detach", preview=preview), done)
@@ -281,5 +291,5 @@ class TriggersPane(Pane):
         lines = list(outcome.lines)
         if outcome.changed and not deploy.restart_espanso():
             lines.append("Could not restart Espanso; run `espanso restart` yourself.")
-        argv = ("espanso", "detach", *(["--remove-all"] if remove_all else []))
-        self.app.call_from_thread(self._done, "\n".join(lines), False, teach.equivalent(*argv))
+        command = self.manage.target.command("detach", *(["--remove-all"] if remove_all else []))
+        self.app.call_from_thread(self._done, "\n".join(lines), False, command)

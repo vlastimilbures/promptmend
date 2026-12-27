@@ -225,7 +225,7 @@ def test_keys(saved: Path) -> None:
     assert [row.name for row in setup_flow.needed_keys(layers, local, "both")] == [
         "OPENROUTER_API_KEY"
     ]
-    message = setup_flow.save_keys([("OPENROUTER_API_KEY", KEY)])
+    message = setup_flow.save_key("OPENROUTER_API_KEY", KEY)
     assert message.startswith("OPENROUTER_API_KEY saved")
     assert KEY not in message
     assert settings_service.load_layers()[0].entries["OPENROUTER_API_KEY"].value == KEY
@@ -234,7 +234,7 @@ def test_keys(saved: Path) -> None:
 
 def test_save_key_refused_in_legacy_mode() -> None:
     with pytest.raises(settings_service.ServiceError):
-        setup_flow.save_keys([("OPENROUTER_API_KEY", KEY)])
+        setup_flow.save_key("OPENROUTER_API_KEY", KEY)
 
 
 def test_read_plan_install_and_in_sync(tmp_path: Path) -> None:

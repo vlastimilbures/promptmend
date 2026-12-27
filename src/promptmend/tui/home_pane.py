@@ -150,7 +150,7 @@ class HomePane(Pane):
 
     def show(self, state: State) -> None:
         """Each stage of a reload redraws the rows: the highlight stays on its row (by its
-        label) and the focus where it is."""
+        label, or in its place when the label changed) and the focus where it is."""
         self.rows = tuple(home_rows(state))
         self.query_one("#home-headline", Static).update(home_headline(self.rows))
         listing = self.query_one("#home-rows", OptionList)
@@ -158,7 +158,7 @@ class HomePane(Pane):
         keep = listing.options[index].id if index is not None else None
         labels = [row.label for row in self.rows]
         if keep not in labels:
-            keep = labels[0] if labels else None
+            keep = labels[min(index or 0, len(labels) - 1)] if labels else None
         listing.set_options(
             Option(line, id=label)
             for label, line in zip(labels, home_lines(self.rows, keep), strict=True)
@@ -206,10 +206,12 @@ class HomePane(Pane):
             self.call_after_refresh(self._focus_list)
 
     def _focus_list(self) -> None:
-        """Focus the rows, only while Home is still the active tab: a deferred focus never
-        acts for a tab that is no longer shown (it would make Home active again)."""
+        """Focus the rows and show Home from its top, the headline, only while Home is still
+        the active tab: a deferred focus never acts for a tab that is no longer shown (it
+        would make Home active again)."""
         if self.query_ancestor(TabbedContent).active == "home":
-            self.query_one("#home-rows", OptionList).focus()
+            self.query_one("#home-rows", OptionList).focus(scroll_visible=False)
+            self.scroll_home(animate=False)
 
     @on(OptionList.OptionSelected, "#home-rows")
     async def _row_picked(self, event: OptionList.OptionSelected) -> None:

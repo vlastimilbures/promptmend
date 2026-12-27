@@ -247,7 +247,8 @@ trigger can do.
 - `PROMPT_GATE_OVERRIDE=true` turns the gate off for every finding and every later call; prefer
   `-iok-` for a one-off. Its old name `ALLOW_CLOUD_OVERRIDE` does the same until 0.30.0
   ([renamed settings](configuration.md#renamed-settings)); where both names are set in one
-  place, the new one decides, so `PROMPT_GATE_OVERRIDE=false` keeps the gate on there.
+  place, the new one decides, so `PROMPT_GATE_OVERRIDE=false` keeps the gate on there. While
+  it is on, `doctor` (`gate_override`) and the interface's Home warn.
 
 ### Cloud model aliases
 

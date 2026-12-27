@@ -10,6 +10,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from textual import events
 from textual.pilot import Pilot
 from textual.widgets import Button
 from textual.worker import WorkerCancelled
@@ -391,3 +392,35 @@ def _with_env(state: State, **environ: str) -> State:
     base = {"XDG_CONFIG_HOME": "/home/me/.config", "HOME": "/home/me", **environ}
     layers = ConfigLayers.resolve(base, strict=False)
     return dataclasses.replace(state, layers=layers, settings=layers.settings())
+
+
+async def double_click(app: ManageApp, pilot: Pilot[int], x: int, y: int) -> None:
+    """A double click at (x, y) whose first click has already changed the screen when the
+    second one lands, which pilot.double_click() is too fast for."""
+
+    async def click() -> None:
+        for kind in (events.MouseDown, events.MouseUp):
+            app.post_message(
+                kind(
+                    widget=None,
+                    x=x,
+                    y=y,
+                    delta_x=0,
+                    delta_y=0,
+                    button=1,
+                    shift=False,
+                    meta=False,
+                    ctrl=False,
+                    screen_x=x,
+                    screen_y=y,
+                )
+            )
+        await settle(pilot)
+
+    pause = ManageApp.CLICK_CHAIN_TIME_THRESHOLD
+    ManageApp.CLICK_CHAIN_TIME_THRESHOLD = 60  # however slow the runner, both clicks are one chain
+    try:
+        await click()
+        await click()
+    finally:
+        ManageApp.CLICK_CHAIN_TIME_THRESHOLD = pause

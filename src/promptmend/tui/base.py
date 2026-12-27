@@ -7,9 +7,9 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from rich.text import Text
-from textual import work
+from textual import events, work
 from textual.containers import Horizontal, VerticalScroll
-from textual.widgets import Button, DataTable, Static
+from textual.widgets import Button, DataTable, OptionList, Static
 
 from .. import config_store, deploy, history, settings_service
 from ..commands import common
@@ -37,6 +37,23 @@ EXPECTED = (
     deploy.DeployError,
     history.HistoryError,
 )
+
+
+class FirstClickOnly(_Mixin):
+    """Before a widget class: the second click of a double click does nothing here, since the
+    first one, here or on what was in this place before, has already changed the screen."""
+
+    def on_click(self, event: events.Click) -> None:
+        if event.chain > 1:
+            event.prevent_default()
+
+
+class FirstClickButton(FirstClickOnly, Button):
+    """A button that goes on to another step, or confirms what a click opened."""
+
+
+class FirstClickList(FirstClickOnly, OptionList):
+    """A list whose lines each answer: a click picks one, or goes on to the next step."""
 
 
 def add_row(table: DataTable[Any], *cells: str, key: str | None = None) -> None:
@@ -121,7 +138,8 @@ class Pane(Reports, VerticalScroll):
     on the pane and as a notification."""
 
     ready = False
-    # A deploy or detach dialog is open or running (TriggersPane).
+    # A deploy or detach dialog is open or running (TriggersPane), or start-up is being timed
+    # (DiagnosticsPane).
     busy = False
     # The buttons whose action reads, or acts on, what only the full State holds (the plan,
     # the doctor report, the stats): disabled until it is shown. Each action checks

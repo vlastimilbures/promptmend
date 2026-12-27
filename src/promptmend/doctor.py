@@ -44,6 +44,7 @@ from .espanso_windows import one_look
 from .providers.registry import PROVIDERS
 from .redaction import redact_words
 from .settings_checks import (
+    gate_override_problem,
     gate_packs_note,
     model_problems,
     packs_off,
@@ -71,6 +72,7 @@ DATA_KEYS = {
     "pro_provider": ("pro_provider", "deployed", "stale"),
     "persona": ("set", "local_only", "findings"),
     "gate_packs": ("packs", "off"),
+    "gate_override": ("on",),
     "espanso": (
         "found",
         "config_dir",
@@ -719,6 +721,14 @@ def _gate_packs_check(settings: config.Settings) -> Check:
     return Check("gate_packs", OK, "every gate pack is on", data)
 
 
+def _gate_override_check(settings: config.Settings) -> Check:
+    data = {"on": settings.gate_override}
+    problem = gate_override_problem(settings)
+    if problem:
+        return Check("gate_override", WARN, problem, data)
+    return Check("gate_override", OK, "the data-protection gate is not overridden", data)
+
+
 @one_look()  # on Windows its two queries share one look at the processes
 def espanso_check(runner: deploy.Runner, espanso_dir: Path | None) -> tuple[Check, Path]:
     """The `espanso` check (found and running) and the config folder it goes by."""
@@ -1152,6 +1162,7 @@ def run(
         timed("pro_provider", lambda: _pro_provider_check(settings, triggers, deployed)),
         timed("persona", lambda: _persona_check(settings, _persona_readable())),
         timed("gate_packs", lambda: _gate_packs_check(settings)),
+        timed("gate_override", lambda: _gate_override_check(settings)),
         espanso,
         timed("match_files", lambda: _match_check(target, compare, manifest, plan)),
         timed("launcher", lambda: _launcher_check(current, manifest)),

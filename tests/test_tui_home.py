@@ -13,7 +13,15 @@ from conftest import V0_20_0_BLOCKS
 from rich.text import Text
 from textual.pilot import Pilot
 from textual.widgets import Button, Input, OptionList, TabbedContent, Tabs
-from tui_module import _plan, _report, _with_env, fixed_state, quick_of, ready, tab_changes
+from tui_module import (
+    _plan,
+    _report,
+    _with_env,
+    fixed_state,
+    quick_of,
+    ready,
+    tab_changes,
+)
 
 from promptmend import deploy, doctor, update_check
 from promptmend.config import ConfigLayers, Settings
@@ -35,7 +43,7 @@ def test_ready_install() -> None:
     labels = ["Version", "Rewrites", "Pro (-ip-)", "Triggers", "History", "Output", "Checks"]
     assert [r.label for r in rows] == labels
     assert {r.status for r in rows} == {doctor.OK}
-    assert headline(rows) == (READY, None)
+    assert headline(rows) == (READY.format(trigger="-i-"), None)
     assert pill(ready().report) == "ok"
     found = _rows(ready())
     assert found["Rewrites"].text == "openrouter · google/gemini-3.5-flash-lite"
@@ -75,7 +83,7 @@ def test_a_newer_release_is_a_note_with_its_command(monkeypatch: pytest.MonkeyPa
     # The header shows the installed version; About (a) the update command.
     assert (row.status, row.text, row.detail) == (home.NOTE, "0.22.0 available", home.HOW_TO_UPDATE)
     # An update is no problem: still ready, and the pill counts only doctor's checks.
-    assert headline(home_rows(state)) == (READY, None)
+    assert headline(home_rows(state)) == (READY.format(trigger="-i-"), None)
     assert pill(state.report) == "ok"
 
 
@@ -220,17 +228,106 @@ def test_stale_pro_row_with_a_missing_key_points_to_triggers() -> None:
         PROMPT_LOCAL_ONLY="true",
     )
     row = _rows(refused)["Pro (-ip-)"]
-    assert (row.status, row.detail, row.jump) == (doctor.FAIL, "refused", "settings")
+    # Refused as PROMPT_LOCAL_ONLY asks; the older file is what is left to fix.
+    assert (row.status, row.detail, row.jump) == (doctor.WARN, "refused", "triggers")
+    assert row.redeploy
     assert "redeploy to apply it" in row.problem
 
 
-def test_local_only_refuses_the_cloud_triggers() -> None:
-    state = _with_env(ready(), OPENROUTER_API_KEY="-".join(("a", "b")), PROMPT_LOCAL_ONLY="true")
-    found = _rows(state)
-    assert (found["Rewrites"].status, found["Rewrites"].detail) == (doctor.FAIL, "refused")
-    assert (
-        "PROMPT_LOCAL_ONLY is on, so -i- (openrouter) is refused" in headline(home_rows(state))[0]
+def _local_only(state: State, **environ: str) -> State:
+    return _with_env(state, PROMPT_LOCAL_ONLY="true", **environ)
+
+
+def _servers(state: State, **servers: dict[str, object]) -> State:
+    """``state`` with doctor's local_servers check saying ``servers``."""
+    checks = tuple(
+        dataclasses.replace(c, data={"servers": servers}, message="local servers say so")
+        if c.id == "local_servers"
+        else c
+        for c in state.report.checks
     )
+    return dataclasses.replace(state, report=doctor.Report(checks))
+
+
+UP: dict[str, object] = {"answers": True, "missing_model": None}
+DOWN: dict[str, object] = {"answers": False, "missing_model": None}
+NO_MODEL: dict[str, object] = {"answers": True, "missing_model": "qwen3:8b"}
+
+
+def test_local_only_is_judged_on_the_first_trigger_that_stays_local() -> None:
+    state = _local_only(_servers(ready(), ollama=UP, lmstudio=DOWN))
+    rows = home_rows(state)
+    found = _rows(state)
+    row = found["Rewrites (-il-)"]
+    assert (row.status, row.text, row.detail) == (doctor.OK, "ollama · qwen3:8b", "stays local")
+    # Refused as chosen: no problem, and never a pointer to the setting that lifts it.
+    pro = found["Pro (-ip-)"]
+    assert (pro.status, pro.detail) == (doctor.OK, "refused")
+    assert headline(rows) == ("Ready: type -il- in any text field.", None)
+    assert home.fix(rows) is None
+    # The settings alone say so too, before the checks are in.
+    assert "Rewrites (-il-)" in _rows(quick_of(state))
+
+
+# The one whose server is there is what works; with none there, the first says what it needs.
+@pytest.mark.parametrize(
+    ("ollama", "lmstudio", "label", "status"),
+    [
+        (DOWN, UP, "Rewrites (-ilm-)", doctor.OK),
+        (NO_MODEL, UP, "Rewrites (-ilm-)", doctor.OK),
+        (DOWN, DOWN, "Rewrites (-il-)", doctor.WARN),
+        (NO_MODEL, DOWN, "Rewrites (-il-)", doctor.WARN),
+    ],
+)
+def test_local_only_follows_the_server_that_answers(
+    ollama: dict[str, object], lmstudio: dict[str, object], label: str, status: str
+) -> None:
+    state = _local_only(_servers(ready(), ollama=ollama, lmstudio=lmstudio))
+    row = _rows(state)[label]
+    assert row.status == status
+    text, jump = headline(home_rows(state))
+    if status == doctor.OK:
+        assert text == "Ready: type -ilm- in any text field."
+    else:
+        assert (text, jump) == ("Almost ready: local servers say so.", "diagnostics")
+
+
+def test_local_only_without_a_local_trigger_never_says_to_turn_it_off() -> None:
+    state = _local_only(
+        ready(),
+        OLLAMA_BASE_URL="http://192.0.2.1:11434",
+        LMSTUDIO_BASE_URL="http://192.0.2.1:1234/v1",
+    )
+    rows = home_rows(state)
+    row = _rows(state)["Rewrites"]
+    assert (row.status, row.jump) == (doctor.FAIL, "settings")
+    assert headline(rows)[0] == (
+        "Not ready: no trigger stays on this computer with your settings (OLLAMA_BASE_URL "
+        "points to another computer; LMSTUDIO_BASE_URL points to another computer)."
+    )
+
+
+def test_an_edited_deployed_trigger_decides_what_stays_local() -> None:
+    """What Espanso runs wins over the shipped file: here -i- runs on Ollama."""
+    base = ready()
+    deployed = [
+        dataclasses.replace(t, provider="ollama") if t.trigger == "-i-" else t
+        for t in base.triggers
+    ]
+    base = _servers(base, ollama=UP, lmstudio=UP)
+    state = _local_only(dataclasses.replace(base, deployed=deployed))
+    assert headline(home_rows(state)) == (READY.format(trigger="-i-"), None)
+
+
+def test_the_gate_override_has_a_row_of_its_own_while_on() -> None:
+    assert "Gate" not in _rows(ready())
+    on = _with_env(ready(), OPENROUTER_API_KEY="k", PROMPT_GATE_OVERRIDE="true")
+    for state in (on, quick_of(on)):  # known from the settings alone
+        rows = home_rows(state)
+        row = _rows(state)["Gate"]
+        assert (row.status, row.jump) == (doctor.WARN, "settings")
+        assert headline(rows)[0].startswith("Almost ready: PROMPT_GATE_OVERRIDE is on, so ")
+        assert home.fix(rows) == home.Fix(home.OPEN, "settings")
 
 
 def test_a_trigger_on_a_local_provider_needs_no_key() -> None:
@@ -469,7 +566,8 @@ def test_fix_otherwise_opens_the_tab_the_row_names() -> None:
     assert step.label == f"Open {home.TAB_LABELS['triggers']}"
     failing = dataclasses.replace(state, report=_report(state, keys=doctor.FAIL))
     assert home.fix(home_rows(failing)) == home.Fix(home.OPEN, "diagnostics")
-    refused = _with_env(state, OPENROUTER_API_KEY="-".join(("a", "b")), PROMPT_LOCAL_ONLY="true")
+    remote = "http://192.0.2.1:1234"
+    refused = _local_only(state, OLLAMA_BASE_URL=remote, LMSTUDIO_BASE_URL=remote)
     assert home.fix(home_rows(refused)) == home.Fix(home.OPEN, "settings")
 
 
@@ -627,7 +725,7 @@ async def _press_fix(app: ManageApp, pilot: Pilot[int], button: str, how: str) -
 @pytest.mark.parametrize("how", ["keyboard", "click"])
 def test_the_fix_button_opens_the_deploy_preview(monkeypatch: pytest.MonkeyPatch, how: str) -> None:
     plan = fixed_state().plan
-    monkeypatch.setattr(triggers_pane, "current_plan", lambda: plan)
+    monkeypatch.setattr(triggers_pane, "current_plan", lambda _: plan)
 
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
         assert _fix_buttons(app) == {"home-deploy": "Deploy…"}
@@ -650,7 +748,7 @@ def test_the_fix_button_opens_the_deploy_preview(monkeypatch: pytest.MonkeyPatch
 def test_the_deploy_fix_only_reports_while_the_quick_state_is_in(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def never() -> deploy.Plan:
+    def never(_: object) -> deploy.Plan:
         raise AssertionError("the plan was read on the quick State")
 
     monkeypatch.setattr(triggers_pane, "current_plan", never)
@@ -769,7 +867,7 @@ def test_try_tab_and_setup_wizard_change_the_tab_once() -> None:
 
 # A hidden fix button whose fix is not the current one does nothing when called anyway.
 def test_a_hidden_fix_button_does_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    def never() -> deploy.Plan:
+    def never(_: object) -> deploy.Plan:
         raise AssertionError("the plan was read")
 
     monkeypatch.setattr(triggers_pane, "current_plan", never)
@@ -824,6 +922,42 @@ def test_the_highlighted_row_and_the_focus_survive_a_reload() -> None:
         assert _fix_buttons(app) == {"home-deploy": "Deploy…"}
 
     _drive(fixed_state, scenario)
+
+
+def test_the_highlight_stays_in_place_when_its_rows_label_changes() -> None:
+    """With PROMPT_LOCAL_ONLY the Rewrites row's label follows the server that answers."""
+    states = [
+        _local_only(_servers(ready(), ollama=UP, lmstudio=UP)),
+        _local_only(_servers(ready(), ollama=DOWN, lmstudio=UP)),
+    ]
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        _on_row(app, "Rewrites (-il-)")
+        states.pop(0)
+        app.reload()
+        await _settle(app, pilot)
+        assert _highlighted(app) == "Rewrites (-ilm-)"
+
+    _drive(lambda: states[0], scenario)
+
+
+def test_settings_has_one_line_when_both_rows_are_about_one_trigger() -> None:
+    """An -ip- edited to a local provider is the trigger that stays local, too."""
+    base = _servers(ready(), ollama=UP, lmstudio=UP)
+    deployed = [
+        dataclasses.replace(t, provider="ollama") if t.trigger == "-ip-" else t
+        for t in base.triggers
+    ]
+    state = _local_only(dataclasses.replace(base, deployed=deployed))
+    assert [r.trigger for r in home_rows(state) if r.trigger] == ["-ip-", "-ip-"]
+
+    async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
+        await pilot.press("2")
+        await _settle(app, pilot)
+        ids = [o.id for o in app.main.query_one("#settings-list", OptionList).options]
+        assert [i for i in ids if i and i.startswith("summary:")] == ["summary:-ip-"]
+
+    _drive(lambda: state, scenario)
 
 
 # --- What a trigger runs, as the Triggers table shows it (#396) ----------------------------
