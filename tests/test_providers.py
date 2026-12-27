@@ -192,8 +192,8 @@ def test_anthropic_request_shape(fake_http: FakeHttp) -> None:
     ]
 
 
-# An effort goes out as output_config.effort; no thinking field is ever sent, since Claude
-# The 5.5 and 5.6 models reject `disabled` (#277).
+# An effort goes out as output_config.effort; no thinking field is ever sent, since the
+# 5.5 and 5.6 models reject `disabled` (#277).
 def test_anthropic_sends_effort(fake_http: FakeHttp) -> None:
     fake_http.reply(_anthropic_body("ok"))
     AnthropicProvider("http://x/", "m", "key", effort="low").generate("draft", "sys")

@@ -76,8 +76,8 @@ names OpenRouter):
 - `openai`: OpenAI's own API with its own settings: `OPENAI_MODEL` (`gpt-6-luna`, the same
   model) at `OPENAI_REASONING_EFFORT`, capped at `OPENAI_MAX_TOKENS`. Needs `OPENAI_API_KEY`.
 - `anthropic`: Anthropic's own API with `ANTHROPIC_MODEL` and its own settings. Needs
-  `ANTHROPIC_API_KEY`. It sends the `default` profile (or `PROMPT_PRO_PROFILE`), which the
-  [benchmark](benchmark.md) has not scored on Claude.
+  `ANTHROPIC_API_KEY`. It sends the `default` profile (or `PROMPT_PRO_PROFILE`), which was
+  scored on Claude only in [trials outside the provider](benchmark.md#claude-models-indicative-prompt-of-v0190).
 
 On every provider the pro tier takes `PROMPT_PRO_TIMEOUT_SECONDS` and `PROMPT_PRO_PROFILE`, and
 the draft goes through the [gate](privacy.md#the-data-protection-gate) as for any cloud call;

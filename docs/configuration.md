@@ -279,8 +279,8 @@ cap (the `OPENROUTER_PRO_*` rows). On Anthropic and OpenAI it keeps that provide
 effort and cap ([Anthropic](#anthropic), [OpenAI](#openai): `OPENAI_MODEL` is already the pro
 model). Every provider takes the two `PROMPT_PRO_*` rows below. Ollama and LM Studio have no
 pro tier. On Anthropic the pro tier sends `PROMPT_PRO_PROFILE` (empty: `PROMPT_PROFILE`, the
-`default` profile) as everywhere, but the [benchmark](benchmark.md) has not scored that
-combination. With every setting left as shipped, the pro tier runs exactly as before this choice
+`default` profile) as everywhere; that combination was scored only in
+[trials outside the provider](benchmark.md#claude-models-indicative-prompt-of-v0190). With every setting left as shipped, the pro tier runs exactly as before this choice
 existed: OpenRouter, `openai/gpt-6-luna` on the `openai` endpoint at effort `low`.
 
 | Setting | Default | Purpose |
