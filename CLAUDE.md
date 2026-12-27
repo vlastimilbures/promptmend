@@ -31,7 +31,8 @@ uv run pre-commit run --all-files               # also YAML checks, gitleaks and
   `scripts/install.ps1`), `promptmend espanso …` (`deploy`, `status`, `detach`),
   `setup --deploy` or `espanso` itself: they read or rewrite the user's live Espanso match
   files, and a deploy restarts Espanso. The only place Espanso may be run is CI's
-  `.github/workflows/e2e-windows.yml` (`scripts/e2e_windows.py`, on a throwaway runner).
+  `.github/workflows/e2e-windows.yml` (`scripts/e2e_windows.py`, on a throwaway
+  GitHub-hosted runner).
 - Tests stay offline: no external API calls; mock HTTP (`fake_http` in `tests/conftest.py`).
   conftest also refuses `deploy.run_command` (Espanso, uv, brew), the PyPI update check
   and the local-server probe, stubs the clipboard guard, and points `PROMPTMEND_ENV`,

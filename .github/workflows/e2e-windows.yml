@@ -2,9 +2,8 @@
 # promptmend.exe, typed into a text window by scripts/e2e_windows.py, against a stub provider
 # on 127.0.0.1. No key, no paid call.
 #
-# The job summary has one table per machine with the mode of each case. Read it, not only the
-# check's colour: on a machine that cannot type, the run falls back to `espansod match exec`,
-# stays green and says PARTIAL (with a warning annotation).
+# Green means that every trigger was typed and expanded. The table of cases is in the job
+# summary and at the end of the step's log.
 #
 # Path-filtered on pull requests, so it must not be made a required status check.
 name: e2e-windows
@@ -13,9 +12,16 @@ on:
     paths:
       - .github/workflows/e2e-windows.yml
       - scripts/e2e_windows.py
+      - src/promptmend/assets.py
+      - src/promptmend/clipboard_guard.py
+      - src/promptmend/commands/espanso.py
       - src/promptmend/deploy.py
+      - src/promptmend/entry.py
       - src/promptmend/espanso_windows.py
+      - src/promptmend/pipeline.py
       - src/promptmend/smoke.py
+      - src/promptmend/timing.py
+      - src/promptmend/trigger.py
       - espanso/match/**
   workflow_dispatch:
 permissions:

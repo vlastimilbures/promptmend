@@ -6,7 +6,7 @@ import importlib.util
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 import yaml
@@ -61,29 +61,21 @@ def test_input_has_the_win32_size() -> None:
     assert ctypes.sizeof(e2e.Input) == 40
 
 
-@pytest.mark.parametrize(
-    ("text", "requests", "expected"),
-    [("-i-", 0, False), ("-i", 0, False), ("", 0, False), ("", 1, True), ("[prompt", 0, True)],
-)
-def test_reacted(text: str, requests: int, expected: bool) -> None:
-    assert e2e.reacted("-i-", text, requests) is expected
+@pytest.mark.parametrize(("raw", "count"), [("a\r\nb\r\n", 0), ("a\nb\r\nc\r", 2), ("a", 0)])
+def test_bare_breaks(raw: str, count: int) -> None:
+    assert e2e.bare_breaks(raw) == count
 
 
 def test_verdict() -> None:
-    typed, fallback = e2e.Result("a", e2e.TYPED), e2e.Result("b", e2e.MATCH_EXEC)
-    failed = e2e.Result("c", e2e.FAILED)
-    form = e2e.Result("form", e2e.FAILED, informational=True)
-    assert e2e.verdict([typed, form], True) == ("PASSED: every trigger was typed", 0)
-    headline, code = e2e.verdict([fallback], False)
-    assert (headline.startswith("PARTIAL"), code) == (True, 0)
-    assert "cannot type" in headline
-    assert e2e.verdict([typed, failed], True) == ("FAILED: c", 1)
-    assert e2e.verdict([], True)[1] == 1
+    typed, failed = e2e.Result("a", e2e.TYPED), e2e.Result("c", e2e.FAILED)
+    assert e2e.verdict([typed]) == ("PASSED: every trigger was typed", 0)
+    assert e2e.verdict([typed, failed]) == ("FAILED: c", 1)
+    assert e2e.verdict([])[1] == 1
 
 
 def test_summary_rows_stay_one_table_row() -> None:
     result = e2e.Result("-i-", e2e.FAILED, "a|b\n`c`", 1.25)
-    text = e2e.summary([result], True, "windows-2025")
+    text = e2e.summary([result], "windows-2025")
     assert "| -i- | **failed** | 1.2 | a\\|b 'c' |" in text
     assert "**FAILED: -i-**" in text
 
@@ -102,96 +94,116 @@ class _Clock:
 
 
 class _Fake:
-    """The desktop and the window at once: ``typed`` and ``executed`` say what a trigger turns
-    into, or None when Espanso does not react."""
+    """The desktop and the window at once. ``pastes`` is what the window holds after a trigger
+    is typed, the last entry from half a second later on; ``in_front`` is the front window."""
 
-    form = box = 1
+    form = 1
 
-    def __init__(self, typed: Callable[[str], str | None], executed: str | None) -> None:
-        self._typed, self._executed = typed, executed
-        self.shown = ""
+    def __init__(self, clock: _Clock, *pastes: str, in_front: int = 1) -> None:
+        self._clock, self._pastes, self._typed = clock, pastes, 0.0
+        self._front = e2e.Front(in_front, "Other", "OtherClass", 7)
+        self.keys: list[str] = []
 
-    def bring_front(self, form: int, box: int) -> bool:
-        return True
+    front = property(lambda self: lambda: self._front)
+    SetForegroundWindow = staticmethod(lambda form: 1)
+
+    def bring_front(self, form: int) -> None:
+        self._u = self
+        e2e.Desktop.bring_front(self, form)  # type: ignore[arg-type]
 
     def tap(self, vk: int) -> None:
         return
 
-    def text(self) -> str:
-        return self.shown
-
     def set_text(self, text: str) -> None:
-        self.shown = text
+        return
+
+    def set_clipboard(self, text: str | None, *, concealed: bool = False) -> None:
+        return
 
     def type_text(self, text: str) -> None:
-        pasted = self._typed(text)
-        self.shown = text if pasted is None else pasted
+        self.keys.append(text)
+        self._typed = self._clock.now
 
-    def execute(self, *args: str) -> int:
-        if self._executed is not None:
-            self.shown = self._executed
-        return 0
+    def text(self) -> str:
+        return self._pastes[-1 if self._clock.now - self._typed > 0.5 else 0]
 
 
-def _driver(monkeypatch: pytest.MonkeyPatch, fake: _Fake, tmp_path: Path) -> "e2e.Driver":
-    monkeypatch.setattr(e2e, "time", _Clock())
-    stub: Any = type("Stub", (), {"requests": []})()
-    desktop: Any = fake
-    window: Any = fake
-    driver = e2e.Driver(tmp_path, tmp_path, stub, {}, desktop, window, tmp_path)
-    monkeypatch.setattr(driver, "espanso", fake.execute)
-    return driver
+@pytest.fixture
+def driver(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[..., "e2e.Driver"]:
+    clock = _Clock()
+    monkeypatch.setattr(e2e, "time", clock)
+
+    def make(*pastes: str, in_front: int = 1) -> "e2e.Driver":
+        stub: Any = type("Stub", (), {"requests": []})()
+        fake: Any = _Fake(clock, *pastes, in_front=in_front)
+        made = e2e.Driver(tmp_path, tmp_path, stub, {}, fake, fake, tmp_path)
+        monkeypatch.setattr(made, "screenshot", lambda name: None)
+        return made
+
+    return make
 
 
-def test_expand_typed(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    driver = _driver(monkeypatch, _Fake(lambda _: "done", None), tmp_path)
-    assert driver.expand("-p-", lambda text: text == "done") == (e2e.TYPED, "")
+def _done(text: str) -> bool:
+    return text == "a\nb"
 
 
-# The control match decides that the runner cannot type; the rest then never types.
-def test_expand_falls_back_when_the_control_does_not_react(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_expand(driver: Callable[..., "e2e.Driver"]) -> None:
+    driver("a\r\nb").expand("-p-", _done)
+
+
+@pytest.mark.parametrize(
+    ("pastes", "reason"),
+    [
+        (["a\r\nb", "a\r\nba\r\nb"], "the text was right, then became"),
+        (["a\nb"], "1 line break(s) are not CRLF"),
+        (["-p-"], "Espanso did not react"),
+        (["[Espanso]: error"], "gave '[Espanso]: error'"),
+        ([""], "gave ''"),
+    ],
+    ids=["pasted-twice", "bare-line-feed", "no-reaction", "wrong-text", "nothing"],
+)
+def test_expand_fails(driver: Callable[..., "e2e.Driver"], pastes: list[str], reason: str) -> None:
+    with pytest.raises(e2e.CaseFailed) as failed:
+        driver(*pastes).expand("-p-", _done)
+    assert reason in str(failed.value)
+
+
+def test_nothing_is_typed_into_another_window(driver: Callable[..., "e2e.Driver"]) -> None:
+    made = driver("a\r\nb", in_front=2)
+    with pytest.raises(e2e.CaseFailed, match="title='Other', kind='OtherClass'"):
+        made.expand("-p-", _done)
+    assert cast(Any, made.desktop).keys == []
+
+
+def test_only_espansos_form_is_submitted(driver: Callable[..., "e2e.Driver"]) -> None:
+    with pytest.raises(e2e.CaseFailed, match=r"form is not in front, but .*Other"):
+        driver("").submit_form()
+
+
+def test_run_stops_when_the_control_does_not_expand(
+    driver: Callable[..., "e2e.Driver"], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    driver = _driver(monkeypatch, _Fake(lambda _: None, "done"), tmp_path)
-    assert driver.expand(e2e.CONTROL, lambda text: text == "done") == (e2e.MATCH_EXEC, "")
-    assert driver.can_type is False
+    made = driver(e2e.CONTROL)
+    monkeypatch.setattr(made, "case_deploy", lambda: "")
+    made.run_all()
+    assert [r.mode for r in made.results] == [e2e.COMMAND, e2e.FAILED]
+    assert "Espanso did not react; the other cases were not run" in made.results[-1].detail
 
 
-# Typing works, so a trigger that does not react is a failure although match exec expands it.
-def test_expand_never_hides_a_dead_trigger(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    driver = _driver(monkeypatch, _Fake(lambda _: None, "done"), tmp_path)
-    mode, detail = driver.expand("-p-", lambda text: text == "done")
-    assert mode == e2e.FAILED
-    assert "match exec works" in detail
-    assert driver.can_type is True
-
-
-# Only the first control match decides: a runner that typed before the restart can type.
-def test_restart_that_ends_key_detection_is_a_failure(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    fake = _Fake(lambda _: None, e2e.CONTROL_REPLY)
-    monkeypatch.setattr(fake, "set_clipboard", lambda text: None, raising=False)
-    driver = _driver(monkeypatch, fake, tmp_path)
-    monkeypatch.setattr(driver, "processes", set)
-    monkeypatch.setattr(driver, "wait_ready", lambda: None)
-    monkeypatch.setattr(driver, "espanso", lambda *args, timeout=0: fake.execute(*args))
-    mode, detail = driver.case_restart()
-    assert (mode, driver.can_type) == (e2e.FAILED, True)
-    assert "no longer reacts" in detail
-
-
-def test_expand_reports_a_wrong_text(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    driver = _driver(monkeypatch, _Fake(lambda _: "[Espanso]: error", "done"), tmp_path)
-    mode, detail = driver.expand("-p-", lambda text: text == "done")
-    assert (mode, detail) == (e2e.FAILED, "typed -p- gave '[Espanso]: error'")
-
-
+@pytest.mark.parametrize(
+    "environ", [{}, {"GITHUB_ACTIONS": "true"}, {"RUNNER_ENVIRONMENT": "github-hosted"}]
+)
 def test_refuses_to_run_outside_the_workflow(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    environ: dict[str, str],
 ) -> None:
-    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    for name in ("GITHUB_ACTIONS", "RUNNER_ENVIRONMENT"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in environ.items():
+        monkeypatch.setenv(name, value)
     monkeypatch.setattr(sys, "argv", ["e2e", "--exe", "x", "--evidence", str(tmp_path / "e")])
     assert e2e.main() == 2
-    assert "Only for a Windows runner" in capsys.readouterr().out
+    assert "Only for a GitHub-hosted Windows runner" in capsys.readouterr().out
     assert not (tmp_path / "e").exists()
