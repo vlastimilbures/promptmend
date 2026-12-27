@@ -24,7 +24,7 @@ import yaml
 from conftest import LAUNCHER, FakeRunner
 from typer.testing import CliRunner, Result
 
-from promptmend import __version__, assets, deploy
+from promptmend import __version__, assets, config_files, deploy
 from promptmend.cli import app
 from promptmend.commands import common
 from promptmend.match_history import KNOWN_SOURCES
@@ -493,6 +493,39 @@ def test_apply_refuses_when_an_orphan_came_back(tmp_path: Path, espanso: Path) -
     with pytest.raises(deploy.DeployError, match="changed since the preview"):
         deploy.apply(the_plan)
     assert all(str(gone / "match" / n) in deploy.Manifest.load().entries for n in NAMES)
+
+
+def test_an_offline_drive_is_not_gone(
+    tmp_path: Path, espanso: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Entries on a drive or share that is not connected (not even its root is there) stay on
+    record, in a deploy and a detach."""
+    offline = _deploy_elsewhere(tmp_path, "offline")
+    deploy.apply(_plan(espanso))
+    shutil.rmtree(offline)
+    monkeypatch.setattr(config_files, "lexists", lambda path: False)
+    assert _plan(espanso).orphans == []
+    outcome = deploy.detach(deploy.Manifest.load(), offline)
+    assert f"left {offline / 'match' / STATIC} alone: it cannot be reached" in outcome.lines
+    assert all(str(offline / "match" / n) in deploy.Manifest.load().entries for n in NAMES)
+
+
+def test_a_file_held_open_for_a_moment_is_written(
+    espanso: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    refusals = [PermissionError(13, "in use")] * 2
+    real = os.replace
+
+    def replace(src: Any, dst: Any) -> None:
+        if refusals:
+            raise refusals.pop()
+        real(src, dst)
+
+    monkeypatch.setattr(config_files, "_WINDOWS", True)
+    monkeypatch.setattr(os, "replace", replace)
+    deploy.apply(_plan(espanso))
+    assert refusals == []
+    assert _plan(espanso).is_noop
 
 
 @pytest.mark.skipif(os.name == "nt", reason="chmod cannot lock a folder on Windows")
@@ -1025,7 +1058,7 @@ def test_run_command_keeps_the_first_useful_stderr_line() -> None:
 
 
 def test_run_command_resolves_through_path(monkeypatch: pytest.MonkeyPatch) -> None:
-    """On Windows `espanso` is `espanso.cmd`: it is run by the path `shutil.which` gives, so
+    """On Windows `espanso` is `espanso.cmd`: it is run by the path which() gives, so
     an installed command is never reported as missing (#115). (Since #210 a Windows run
     answers `espanso` itself; that is tested in test_espanso_windows.py.)"""
     seen = []
@@ -1034,7 +1067,7 @@ def test_run_command_resolves_through_path(monkeypatch: pytest.MonkeyPatch) -> N
         seen.append(name)
         return sys.executable
 
-    monkeypatch.setattr(shutil, "which", which)
+    monkeypatch.setattr(deploy, "which", which)
     assert _ok(REAL_RUN_COMMAND(["espanso", "-c", "print('ran')"])).strip() == "ran"
     assert seen == ["espanso"]
 
@@ -1047,6 +1080,30 @@ def test_run_command_resolves_through_path(monkeypatch: pytest.MonkeyPatch) -> N
     assert failed.describe(deploy.PATH_CONFIG) == (
         "`espanso path config` could not be run: access denied"
     )
+
+
+def test_which_never_finds_a_program_in_the_current_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows looks there first, and "." in PATH means it everywhere (#542)."""
+    planted, installed = tmp_path / "project", tmp_path / "bin"
+    name = "uv.exe" if os.name == "nt" else "uv"
+    for folder in (planted, installed):
+        folder.mkdir()
+        shutil.copy(sys.executable, folder / name)
+    monkeypatch.chdir(planted)
+    monkeypatch.setenv("PATH", os.curdir)
+    assert deploy.which("uv") is None
+    assert REAL_RUN_COMMAND(["uv", "--version"]) == deploy.CommandFailure()
+    monkeypatch.setenv("PATH", os.pathsep.join([os.curdir, str(installed)]))
+    found = deploy.which("uv")
+    assert found is not None
+    assert Path(found).parent == installed
+    # The current folder counts when PATH names it.
+    monkeypatch.setenv("PATH", str(planted))
+    found = deploy.which("uv")
+    assert found is not None
+    assert Path(found).parent == planted
 
 
 def test_run_command_survives_undecodable_output() -> None:

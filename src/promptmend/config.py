@@ -110,17 +110,21 @@ def _saved_layer(
 ) -> tuple[Layer, frozenset[str]] | None:
     """The settings in config.toml and every name the file holds (a rejected value's too,
     for fold_aliases()), or None when it does not exist. A file that cannot be read or parsed
-    fails and leaves an empty layer; so does a link, the file or a folder above it, whose
-    target is missing (a dotfiles folder that was moved or is not mounted): its
-    PROMPT_LOCAL_ONLY must not be lost in silence."""
+    fails and leaves an empty layer; so does a drive or share that cannot be reached, and a
+    link, the file or a folder above it, whose target is missing (a dotfiles folder that was
+    moved or is not mounted): its PROMPT_LOCAL_ONLY must not be lost in silence."""
     source = f"file:{path}"
     name = config_files.SETTINGS_FILE
     try:
         loaded = config_files.load_toml(path)
         if loaded is None:
-            # The nearest thing that is there: a link (or a junction) if its target is missing.
-            there = next(filter(config_files.lexists, (path, *path.parents)), None)
-            if there and not os.path.exists(there):
+            there = config_files.nearest_existing(path)
+            if there is None:
+                raise ConfigFileError(
+                    "the drive or share that holds the config folder cannot be reached: connect "
+                    "it, then try again"
+                )
+            if not os.path.exists(there):  # a link (or a junction) whose target is missing
                 what, kind = (name, "file") if there == path else ("the config folder", "folder")
                 raise ConfigFileError(
                     f"{what} is a link to a missing {kind}: put the {kind} back, or delete the "

@@ -45,6 +45,7 @@ from pathlib import Path
 from typing import Any
 
 from promptmend import assets, deploy, espanso_windows, smoke, timing
+from promptmend.prompt_builder import PERSONA_PLACEHOLDER
 
 # How a case went: its trigger was typed and expanded, it types none, or it failed.
 TYPED, COMMAND, FAILED = "typed", "command", "failed"
@@ -565,8 +566,9 @@ class Driver:
 
     # Espanso
 
-    def cli(self, *args: str) -> tuple[int, str, str]:
-        return run([str(self.exe), *args], self.env, 60)
+    def cli(self, *args: str, **extra: str) -> tuple[int, str, str]:
+        """promptmend.exe, with ``extra`` environment variables."""
+        return run([str(self.exe), *args], {**self.env, **extra}, 60)
 
     def espanso(self, *args: str, timeout: float = 30) -> int:
         """espansod.exe with the stub's environment. It prints to a console, never to us."""
@@ -761,6 +763,16 @@ class Driver:
             raise CaseFailed("the concealed item is still on the clipboard")
         return f"{detail}; the item is gone from the clipboard"
 
+    def case_marker_left(self) -> str:
+        """The case before leaves its marker on the clipboard: Espanso restores no text."""
+        left, before = self.desktop.clipboard() or "", len(self.stub.requests)
+        if not left.startswith("[promptmend: "):
+            raise CaseFailed(f"the clipboard holds {left!a}, not the marker of the case before")
+        self.expand("-i-", lambda text: text.startswith("[promptmend: The clipboard has no text"))
+        if sent := self.stub.requests[before:]:
+            raise CaseFailed(f"sent {sent[0].draft!a}")
+        return "0 request(s)"
+
     def case_clipboard_output(self) -> str:
         with self.setting("PROMPT_OUTPUT", "clipboard"):
             return self.rewrite(
@@ -837,6 +849,35 @@ class Driver:
         fail_on(problems)
         return "only our own files gone, Espanso runs"
 
+    def deploy_and_type(self, folder: Path, **extra: str) -> None:
+        """Deploy with ``extra`` variables set only in "this terminal", into ``folder``, then
+        type -p- into the Espanso that the deploy itself started."""
+        code, _, err = self.cli("espanso", "deploy", "--yes", **extra)
+        missing = [n for n in assets.match_names() if not (folder / "match" / n).is_file()]
+        if code != 0 or err.strip() or missing:
+            raise CaseFailed(f"deploy exited {code}, {missing} not in {folder}: {err.strip()}")
+        self.wait_ready()
+        self.desktop.set_clipboard(DRAFT)
+        wanted = template_text(PERSONA_PLACEHOLDER)
+        self.expand("-p-", lambda text: text.rstrip("\n") == wanted)
+
+    def case_shell_only_setting(self) -> str:
+        """After detach, so that this deploy writes files and starts Espanso again."""
+        self.deploy_and_type(self.espanso_dir, PROMPT_PERSONA="set only in this terminal")
+        return "it did not reach the trigger"
+
+    def case_other_folder(self) -> str:
+        """Last: Espanso stays on the other folder."""
+        folder = self.evidence / "other folder"
+        for path, text in (
+            ("config/default.yml", ESPANSO_CONFIG),
+            ("match/own.yml", CONTROL_MATCH),
+        ):
+            (folder / path).parent.mkdir(parents=True)
+            (folder / path).write_text(text, "utf-8")
+        self.deploy_and_type(folder, ESPANSO_CONFIG_DIR=str(folder))
+        return "deployed there, and Espanso reads it"
+
     # Around them
 
     @contextlib.contextmanager
@@ -894,11 +935,14 @@ class Driver:
             ("-i- with a multi-line Unicode draft and reply", TYPED, self.case_unicode),
             ("-i- with an empty clipboard", TYPED, self.case_empty),
             ("-i- with a concealed clipboard", TYPED, self.case_concealed),
+            ("-i- again, the marker still on the clipboard", TYPED, self.case_marker_left),
             ("-i- with PROMPT_OUTPUT=clipboard", TYPED, self.case_clipboard_output),
             ("espanso status and doctor agree", COMMAND, self.case_status),
             ("espanso restart", TYPED, self.case_restart),
             ("-if- (form)", TYPED, self.case_form),
             ("detach", COMMAND, self.case_detach),
+            ("deploy with a setting only in the terminal", TYPED, self.case_shell_only_setting),
+            ("deploy to the folder of ESPANSO_CONFIG_DIR", TYPED, self.case_other_folder),
         ):
             self.run_case(name, mode, case)
 

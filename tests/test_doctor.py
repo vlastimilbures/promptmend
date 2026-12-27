@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import shutil
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -14,7 +15,7 @@ import pytest
 from conftest import LAUNCHER, V0_20_0_BLOCKS, resolved_settings
 
 import promptmend
-from promptmend import assets, deploy, doctor, paths, timing, update_check
+from promptmend import assets, config_files, deploy, doctor, paths, timing, update_check
 from promptmend.config import ConfigLayers, Settings
 from promptmend.history import Health
 
@@ -1005,6 +1006,30 @@ def test_launcher_check_skips_entries_whose_file_is_gone(tmp_path: Path, espanso
     for path in (espanso / "match").iterdir():
         path.unlink()
     assert doctor._launcher_check(None, deploy.Manifest.load()).status == "info"
+
+
+def test_launcher_check_does_not_judge_an_offline_drive(
+    tmp_path: Path, espanso: Path, no_clipboard: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Files on a drive that is not connected may never come back: their launcher is no FAIL,
+    and they are no orphans, since a deploy keeps them on record."""
+    exe = tmp_path / f"promptmend{EXE}"
+    exe.write_text("", "utf-8")
+    offline = tmp_path / "offline"
+    (offline / "match").mkdir(parents=True)
+    launcher = deploy.launcher_text(exe)
+    gone = deploy.launcher_text(tmp_path / "gone" / f"promptmend{EXE}")  # sorts before exe
+    deploy.apply(deploy.plan(offline, gone, deploy.Manifest.load()))
+    deploy.apply(deploy.plan(espanso, launcher, deploy.Manifest.load()))
+    shutil.rmtree(offline)
+    monkeypatch.setattr(config_files, "lexists", lambda p: Path(p).is_relative_to(espanso))
+    check = doctor._launcher_check(str(exe), deploy.Manifest.load())
+    assert (check.status, check.data["deployed"]) == ("ok", [launcher])
+    assert (check.data["missing"], check.data["orphans"]) == ([], [])
+    # Nor are the live files compared with it when no launcher is found.
+    report = doctor.run(espanso_dir=espanso, runner=_runner())
+    files = _status("match_files", report).data["files"]
+    assert {f["state"] for f in files} == {deploy.IN_SYNC}
 
 
 def test_run_compares_with_the_deployed_launcher(espanso: Path, no_clipboard: None) -> None:

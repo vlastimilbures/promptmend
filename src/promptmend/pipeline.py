@@ -13,6 +13,7 @@ watchdog is the one decision of what a trigger run prints."""
 from __future__ import annotations
 
 import contextlib
+import re
 import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -91,6 +92,11 @@ def choose_source(source: str | None, text: str | None) -> str:
     return "stdin" if _stdin_is_piped() else "clipboard"
 
 
+# A clipboard that holds nothing but one of our markers holds no draft: Espanso on Windows does
+# not restore a clipboard without text, so the marker it pasted stays there for the next trigger.
+_MARKER_ONLY = re.compile(r"\[promptmend: [^\n]*\]")
+
+
 def read_input(source: str, text: str | None) -> str:
     if source == "clipboard":
         # Checked before reading, so a vault password is never even loaded, let alone sent or
@@ -98,7 +104,8 @@ def read_input(source: str, text: str | None) -> str:
         if is_concealed():
             # Cleared, not left in place: Espanso pastes this marker through the clipboard and
             # then restores what it held as plain text, without the concealed marker, so the
-            # next trigger would send the password. Espanso restores the empty clipboard instead.
+            # next trigger would send the password. An empty clipboard gives it nothing to
+            # restore; on Windows the marker then stays on the clipboard (_MARKER_ONLY).
             with contextlib.suppress(ClipboardUnavailable):
                 _clipboard("copy", "")
             raise ConcealedClipboard(
@@ -205,6 +212,8 @@ def rewrite(
     # Checked before cleaning, which would otherwise run over a pasted multi-megabyte log.
     check_length(raw)
     draft = clean(raw)
+    if source == "clipboard" and _MARKER_ONLY.fullmatch(draft.strip()):
+        draft = ""
     if not draft.strip():
         if source == "clipboard":
             raise ProviderError(

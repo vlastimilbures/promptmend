@@ -121,7 +121,9 @@ with `winget install -e --id Espanso.Espanso`. Either way, it is not ready yet:
    PromptMend, before the first `promptmend` command.
 
 A portable Espanso (the zip, unpacked to a folder of your choice) keeps its configuration in
-the `.espanso` folder next to `espansod.exe`; an installed one uses `%APPDATA%\espanso`.
+the `.espanso` folder next to `espansod.exe`; an installed one uses `%USERPROFILE%\.espanso` or
+`%USERPROFILE%\.config\espanso` if there is one, else `%APPDATA%\espanso`. The variable
+`ESPANSO_CONFIG_DIR` goes before all of them.
 PromptMend deploys to the portable folder while that Espanso is the one running, so start it
 before `promptmend setup` or `promptmend espanso deploy`. `promptmend espanso status` names
 the folder PromptMend uses; `espanso path config`, run from the portable folder, shows

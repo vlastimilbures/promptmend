@@ -9,11 +9,11 @@ the terminal kills Espanso). So on Windows nothing here reads Espanso's output:
 - the executable is found where Espanso puts it, not only on PATH, which a long-lived
   Windows Terminal keeps stale: the running daemon, PATH, the per-user install
   folder, the uninstall registry entry;
-- the config folder is worked out as Espanso does: a portable `.espanso` folder next to the
-  executable, else `%APPDATA%\\espanso`;
+- the config folder is worked out as Espanso does (config_dir());
 - "running" means Espanso's named pipe exists (listing the pipes connects to none);
 - start and restart go through `cmd.exe` in a console of its own with no window, every stdio
-  handle the null device: Espanso attaches to that hidden console, never ours.
+  handle the null device: Espanso attaches to that hidden console, never ours. It gets the
+  promptmend settings Windows has saved, not our shell's (_launch_environ()).
 
 deploy.run_command() hands every `espanso ...` call here on Windows and keeps the answer's
 shape (stdout, or a CommandFailure), so its callers do not change. Inside one_look() (an
@@ -26,19 +26,27 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import os
-import shutil
 import subprocess
+import sys
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from . import config
+from .deploy import CommandFailure, which
+from .paths import ENV_FILE_VAR
+
 DAEMON = "espansod.exe"
 PIPE_NAME = "espansodaemonv2"
 PIPE_DIR = "\\\\.\\pipe\\"
 PORTABLE_DIR = ".espanso"
+CONFIG_DIR_VAR = "ESPANSO_CONFIG_DIR"
+# Holds the executable's path for launch()'s cmd.exe.
+_LAUNCH_VAR = "PROMPTMEND_ESPANSOD"
 _UNINSTALL = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
+_MACHINE_ENVIRON = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
 # subprocess's names exist only on Windows; the values are the Win32 ones.
 CREATE_NEW_PROCESS_GROUP = 0x00000200
 CREATE_NO_WINDOW = 0x08000000
@@ -74,6 +82,35 @@ def _registry_locations() -> list[Path]:  # pragma: no cover - Windows registry 
                         if location:
                             found.append(Path(location))
     return found
+
+
+def _saved_environ() -> dict[str, str]:  # pragma: no cover - Windows registry only
+    """The environment variables Windows has saved for the machine and the user (whose value
+    wins), names in upper case: what a program started from the Start menu gets."""
+    import winreg
+
+    reg: Any = winreg
+    saved: dict[str, str] = {}
+    for hive, key in (
+        (reg.HKEY_LOCAL_MACHINE, _MACHINE_ENVIRON),
+        (reg.HKEY_CURRENT_USER, "Environment"),
+    ):
+        with reg.OpenKey(hive, key) as root:
+            for index in range(reg.QueryInfoKey(root)[1]):
+                name, value, kind = reg.EnumValue(root, index)
+                if kind == reg.REG_EXPAND_SZ:
+                    value = reg.ExpandEnvironmentStrings(value)
+                if kind in (reg.REG_SZ, reg.REG_EXPAND_SZ):
+                    saved[name.upper()] = value
+    return saved
+
+
+def _set_dll_folder(folder: str | None) -> None:  # pragma: no cover - Win32 only
+    import ctypes
+
+    kernel32 = getattr(ctypes, "WinDLL")("kernel32")  # noqa: B009 - absent off Windows
+    kernel32.SetDllDirectoryW.argtypes = [ctypes.c_wchar_p]
+    kernel32.SetDllDirectoryW(folder)
 
 
 def _process_images() -> list[str]:  # pragma: no cover - Win32 only
@@ -129,8 +166,10 @@ class System:
     """What the probes read and start; tests pass fakes."""
 
     environ: Mapping[str, str] = field(default_factory=lambda: os.environ)
-    which: Callable[[str], str | None] = shutil.which
+    which: Callable[[str], str | None] = which
     registry: Callable[[], list[Path]] = _registry_locations
+    saved_environ: Callable[[], Mapping[str, str]] = _saved_environ
+    set_dll_folder: Callable[[str | None], None] = _set_dll_folder
     images: Callable[[], list[str]] = _process_images
     pipes: Callable[[], list[str]] = _pipes
     popen: Callable[..., Any] = subprocess.Popen
@@ -215,12 +254,20 @@ def find_daemon(system: System) -> Path | None:
     return next((path for path in _candidates(system) if path.is_file()), None)
 
 
-def config_dir(daemon: Path, system: System) -> Path:
-    """Espanso's own order: a portable `.espanso` next to the executable, else
-    `%APPDATA%\\espanso` (its default, even before it exists)."""
-    portable = daemon.parent / PORTABLE_DIR
-    if portable.is_dir():
-        return portable
+def config_dir(daemon: Path, system: System) -> Path | None:
+    """The first folder in Espanso's own order: ESPANSO_CONFIG_DIR, a portable `.espanso` next
+    to the executable, `.espanso` and `.config\\espanso` in the user's home, else
+    `%APPDATA%\\espanso` (its default, even before it exists). None when ESPANSO_CONFIG_DIR
+    is not a folder: Espanso does not start then. Only our own ESPANSO_CONFIG_DIR is seen; a
+    running Espanso may have been started with another one."""
+    forced = system.environ.get(CONFIG_DIR_VAR)
+    if forced is not None:
+        folder = Path(forced.strip())
+        return folder.absolute() if forced.strip() and folder.is_dir() else None
+    home = Path(system.environ.get("USERPROFILE") or Path.home())
+    for folder in (daemon.parent / PORTABLE_DIR, home / ".espanso", home / ".config" / "espanso"):
+        if folder.is_dir():
+            return folder
     appdata = system.environ.get("APPDATA")
     return Path(appdata or Path.home() / "AppData" / "Roaming") / "espanso"
 
@@ -239,18 +286,62 @@ def is_running(system: System) -> bool | None:
     return any(Path(image).name.lower() == DAEMON for image in images)
 
 
+def _launch_environ(system: System) -> dict[str, str]:
+    """Our environment for an Espanso that outlives us and hands it to every trigger: without
+    PyInstaller's own variables, and with promptmend's settings as Windows has them saved
+    (as a start from the Start menu would), so one set only in this shell does not reach
+    the triggers and one set for the user stays. When the saved ones cannot be read, ours are
+    kept: dropping a PROMPT_LOCAL_ONLY would be worse."""
+    environ = {
+        name: value
+        for name, value in system.environ.items()
+        if not name.upper().startswith(("_PYI_", "_MEIPASS"))
+    }
+    try:
+        saved = system.saved_environ()
+    except OSError:
+        return environ
+    ours = {*config.env_names(), *config.ALIASES, ENV_FILE_VAR}
+    kept = {name: value for name, value in environ.items() if name.upper() not in ours}
+    return kept | {name: value for name, value in saved.items() if name in ours}
+
+
+@contextlib.contextmanager
+def _default_dll_folder(system: System) -> Iterator[None]:
+    """A frozen build's DLL folder (set by PyInstaller's bootloader) is inherited by the
+    programs it starts: reset it while Espanso starts."""
+    bundle = getattr(sys, "_MEIPASS", None)
+    if bundle is None:
+        yield
+        return
+    system.set_dll_folder(None)
+    try:
+        yield
+    finally:
+        system.set_dll_folder(bundle)
+
+
 def launch(daemon: Path, verb: str, system: System) -> int | None:
     """Run `espansod.exe <verb>` behind a cmd.exe with its own hidden console: no pipe, no
-    console and no Ctrl+C group shared with us. The exit code, or None when it is still
-    running after START_TIMEOUT (it is left alone: it may be the daemon itself)."""
-    process = system.popen(
-        [_cmd_exe(system.environ), "/d", "/c", str(daemon), verb],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        close_fds=True,
-        creationflags=CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
-    )
+    console, no Ctrl+C group and no working folder shared with us. The exit code, or None when
+    it is still running after START_TIMEOUT (it is left alone: it may be the daemon itself).
+
+    cmd.exe reads the path from a variable: it fills one in once, so a `%` in the path stays,
+    and inside the quotes `&`, `^` and brackets are plain text. /s drops only the outer quotes,
+    /v:off keeps a `!`. A string, since a list would escape the inner quotes."""
+    command = f'"{_cmd_exe(system.environ)}" /d /v:off /s /c ""%{_LAUNCH_VAR}%" {verb}"'
+    environ = {**_launch_environ(system), _LAUNCH_VAR: str(daemon)}
+    with _default_dll_folder(system):
+        process = system.popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+            creationflags=CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
+            cwd=daemon.parent,
+            env=environ,
+        )
     try:
         return int(process.wait(timeout=START_TIMEOUT))
     except subprocess.TimeoutExpired:
@@ -270,8 +361,6 @@ def _wait_running(system: System) -> bool:
 def run(argv: Sequence[str], system: System | None = None) -> Any:
     """deploy.run_command() for an `espanso ...` argv on Windows: stdout as a string, or a
     deploy.CommandFailure, answered without reading Espanso's output."""
-    from .deploy import CommandFailure
-
     args = tuple(argv[1:])
     if system is None:
         shared = _shared.get() if args in QUERIES else None
@@ -281,7 +370,11 @@ def run(argv: Sequence[str], system: System | None = None) -> Any:
         return CommandFailure()
     path = str(daemon)
     if args == ("path", "config"):
-        return f"{config_dir(daemon, system)}\n"
+        folder = config_dir(daemon, system)
+        if folder is None:
+            error = f"{CONFIG_DIR_VAR} does not name a folder"
+            return CommandFailure(found=True, path=path, error=error)
+        return f"{folder}\n"
     if args == ("status",):
         running = is_running(system)
         if running:
