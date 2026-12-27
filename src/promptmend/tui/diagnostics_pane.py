@@ -93,6 +93,9 @@ def _measure(target: Target) -> timing.Timing:
 
 
 class DiagnosticsPane(Pane):
+    # Its own flag: any action's failure resets ``busy``.
+    _timing = False
+
     def compose(self) -> ComposeResult:
         yield Static("", markup=False, id="policy")
         yield DataTable(id="routes", cursor_type="none", zebra_stripes=True)
@@ -174,10 +177,10 @@ class DiagnosticsPane(Pane):
     @on(Button.Pressed, "#time-startup")
     def _time_startup(self) -> None:
         # Not a disabled button: that would move the focus, and a second Enter, to Test call.
-        if self.busy:
+        if self._timing:
             self.report("Still timing start-up; this can take a minute.")
             return
-        self.busy = True
+        self._timing = True
         self.report("Timing start-up against the local stub; this can take a minute…")
         self._time_now()
 
@@ -193,7 +196,7 @@ class DiagnosticsPane(Pane):
             self.failed(exc)
             return
         finally:
-            self.busy = False
+            self._timing = False
         failed = sum(run.status == timing.TIMED_FAILED for run in timed.runs)
         shown = self.query_one("#timing", Static)
         shown.update("\n".join(doctor_cmd.timing_lines(timed)))

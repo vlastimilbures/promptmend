@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, cast
 from rich.text import Text
 from textual import events, work
 from textual.containers import Horizontal, VerticalScroll
-from textual.widgets import Button, DataTable, Static
+from textual.widgets import Button, DataTable, OptionList, Static
 
 from .. import config_store, deploy, history, settings_service
 from ..commands import common
@@ -50,6 +50,10 @@ class FirstClickOnly(_Mixin):
 
 class FirstClickButton(FirstClickOnly, Button):
     """A button that goes on to another step, or confirms what a click opened."""
+
+
+class FirstClickList(FirstClickOnly, OptionList):
+    """A list whose lines each answer: a click picks one, or goes on to the next step."""
 
 
 def add_row(table: DataTable[Any], *cells: str, key: str | None = None) -> None:

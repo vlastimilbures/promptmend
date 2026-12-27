@@ -67,6 +67,7 @@ from promptmend.tui import (
     try_pane,
 )
 from promptmend.tui.app import HIGH_CONTRAST, ManageApp
+from promptmend.tui.diagnostics_pane import DiagnosticsPane
 from promptmend.tui.home import TAB_LABELS, pill
 from promptmend.tui.modals import ConfirmModal, EditModal, Field, FormModal, PickModal, TextModal
 from promptmend.tui.state import FULL, QUICK, State, gather, quick
@@ -2138,33 +2139,48 @@ def test_home_shows_its_headline_again_after_a_change_at_80x24(
     drive(scenario, size=(80, 24))
 
 
-def test_a_double_click_on_the_gate_row_does_not_answer_its_dialog(
-    saved: Path, espanso: FakeRunner
+@pytest.mark.parametrize(
+    ("name", "answer", "down", "dialog", "changed"),
+    [
+        ("PROMPT_GATE_OVERRIDE", "#confirm", 1, ConfirmModal, ("gate_override", True)),
+        # Down two: past the border, on the second choice.
+        ("PROMPT_OUTPUT", "#pick", 2, PickModal, ("output", "clipboard")),
+    ],
+)
+def test_a_double_click_on_a_row_does_not_answer_its_dialog(
+    saved: Path,
+    espanso: FakeRunner,
+    name: str,
+    answer: str,
+    down: int,
+    dialog: type[Any],
+    changed: tuple[str, object],
 ) -> None:
+    attribute, value = changed
+
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
-        await on_row(app, pilot, "PROMPT_GATE_OVERRIDE", "enter")
-        button = app.screen.query_one("#confirm").region
+        await on_row(app, pilot, name, "enter")
+        spot = app.screen.query_one(answer).region
         await pilot.press("escape")
         await settle(pilot)
         listing = settings_tab(app).query_one(settings_pane.SettingsList)
 
         def row_y() -> int:
-            line = listing._index_to_line[listing.get_option_index("PROMPT_GATE_OVERRIDE")]
+            line = listing._index_to_line[listing.get_option_index(name)]
             return line - listing.scroll_offset.y + listing.content_region.y
 
-        # Scrolled so that the row is where the dialog's button will be (as it can be at 80x24).
-        listing.scroll_to(y=listing.scroll_offset.y + row_y() - button.y - 1, animate=False)
+        # Scrolled so that the row is where the dialog's answer will be (as it can be at 80x24).
+        listing.scroll_to(y=listing.scroll_offset.y + row_y() - spot.y - down, animate=False)
         await settle(pilot)
-        y = row_y()
-        assert button.y <= y < button.bottom
-        await double_click(app, pilot, button.x + 3, y)
-        assert isinstance(app.screen, ConfirmModal)
-        assert not _state(app).settings.gate_override
+        assert row_y() == spot.y + down
+        await double_click(app, pilot, spot.x + 3, spot.y + down)
+        assert isinstance(app.screen, dialog)
+        assert getattr(_state(app).settings, attribute) != value
         # A click of its own answers it.
         await pilot.pause(app.CLICK_CHAIN_TIME_THRESHOLD)
-        assert await pilot.click("#confirm")
+        assert await pilot.click(answer, offset=(3, down))
         await settle(pilot)
-        assert _state(app).settings.gate_override
+        assert getattr(_state(app).settings, attribute) == value
 
     drive(scenario, size=(80, 24))
 
@@ -3257,25 +3273,27 @@ def test_checks_time_startup_shows_the_table(
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
         await pilot.press("6")
         await settle(pilot)
-        checks = pane(app, "diagnostics")
+        checks = app.main.query_one(DiagnosticsPane)
         button = checks.query_one("#time-startup", Button)
         button.focus()
         await pilot.press("enter")
-        await until(pilot, lambda: checks.busy)
+        await until(pilot, lambda: checks._timing)
         assert "Timing start-up" in checks.last_message
         # A button takes no Enter while its press effect shows; the next one times nothing more
         # and opens nothing.
         await until(pilot, lambda: not button.has_class("-active"))
         await pilot.press("enter")
         await until(pilot, lambda: "Still timing" in checks.last_message)
-        app.reload()  # nor does a reload meanwhile allow a second one
+        # Nor does a reload or another action's failure meanwhile allow a second one.
+        app.reload()
+        checks.failed(RuntimeError("kaput"))
         await pilot.pause()
-        assert checks.busy
+        assert checks._timing
         assert app.screen is app.main
         assert app.focused is button
         release.set()
         await settle(pilot)
-        assert not checks.busy
+        assert not checks._timing
         assert app.focused is button
         assert checks.last_message == "Timed start-up; the table is below."
         assert app.session[-1].command == "promptmend doctor --timing --no-clipboard"
@@ -3331,13 +3349,13 @@ def test_checks_time_startup_reports_a_failure(
     async def scenario(app: ManageApp, pilot: Pilot[int]) -> None:
         await pilot.press("6")
         await press(app, pilot, "#time-startup")
-        checks = pane(app, "diagnostics")
+        checks = app.main.query_one(DiagnosticsPane)
         assert " failed, see the table below" in checks.last_message
         assert "failed: exit code 1" in _rendered(checks, "#timing")
         monkeypatch.setattr(timing, "timing", bug)
         await press(app, pilot, "#time-startup")
         assert checks.last_message == "error: unexpected RuntimeError: kaput"
-        assert not checks.busy
+        assert not checks._timing
 
     drive(scenario)
 

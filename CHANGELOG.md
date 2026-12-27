@@ -433,6 +433,7 @@ All notable changes to this project are documented here. The format follows
   Next no longer goes on two steps; Done says what to fix before the trigger it names can work;
   Deploy pressed before the match folder is read says so; and when one of several keys is
   refused, setup says which were saved.
+- Interface: a double click on a setting no longer also answers the dialog it opened (#544).
 - Interface: at 80x24 Home shows its headline again when you come back to it after a change
   (#544).
 - Interface: the Detach dialog lists what each mode removes and keeps, and the arrows, Page Up,

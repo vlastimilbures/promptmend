@@ -29,7 +29,7 @@ from textual.widgets import Button, Input, Label, OptionList, Select, Static
 from textual.widgets.option_list import Option
 
 from . import teach
-from .base import FirstClickButton
+from .base import FirstClickButton, FirstClickList
 
 
 class UseDefault(enum.Enum):
@@ -172,7 +172,7 @@ class PickModal(_Dialog[str | UseDefault | None]):
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog"):
             yield from self.heading()
-            yield OptionList(
+            yield FirstClickList(
                 *(Option(Text(label), id=str(n)) for n, (label, _) in enumerate(self.choices)),
                 id="pick",
             )

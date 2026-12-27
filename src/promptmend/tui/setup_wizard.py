@@ -44,7 +44,7 @@ from textual.widgets.option_list import Option, OptionDoesNotExist
 from .. import config, deploy, paths, settings_service, setup_flow, setup_guide, smoke
 from ..config import secret_names
 from . import teach
-from .base import FirstClickButton, FirstClickOnly, error_message, result_text
+from .base import FirstClickButton, FirstClickList, error_message, result_text
 from .state import State
 
 if TYPE_CHECKING:
@@ -84,10 +84,6 @@ _MARK_STYLES = {
 
 # Deploy pressed before the match folder has been read: nothing is queued.
 STILL_READING = "Still reading the match folder; press Deploy again once its files are listed."
-
-
-class ChoiceList(FirstClickOnly, OptionList):
-    """A step's choices: a click moves on, and the next step's list is in the same place."""
 
 
 class SetupScreen(Screen[None]):
@@ -133,7 +129,7 @@ class SetupScreen(Screen[None]):
                             classes="note",
                             markup=False,
                         )
-                        yield ChoiceList(id="setup-uses")
+                        yield FirstClickList(id="setup-uses")
                         yield Static("", id="setup-use-note", classes="note", markup=False)
                     with VerticalScroll(id="setup-keys"):
                         yield Static(
@@ -154,10 +150,10 @@ class SetupScreen(Screen[None]):
                         )
                     with VerticalScroll(id="setup-profile"):
                         yield Static("", id="setup-profile-intro", classes="note", markup=False)
-                        yield ChoiceList(id="setup-profiles")
+                        yield FirstClickList(id="setup-profiles")
                     with VerticalScroll(id="setup-output"):
                         yield Static("", id="setup-output-intro", classes="note", markup=False)
-                        yield ChoiceList(id="setup-outputs")
+                        yield FirstClickList(id="setup-outputs")
                     with VerticalScroll(id="setup-espanso"):
                         yield Static(setup_guide.ESPANSO_INTRO, classes="note", markup=False)
                         # Above the files, whose paths can wrap: on screen at 80x24.
