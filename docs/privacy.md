@@ -147,13 +147,22 @@ No code path builds a provider that can reach another machine without the gate.
   `user:password@` URLs.
 - Secrets assigned to a name: `DB_PASSWORD=…`, `DB_PASS=…`, JSON `"client_secret": "…"` (also
   escaped inside a string), Markdown `**Password:** …`, XML `<password>…</password>`, camelCase
-  `clientSecret`/`dbPassword`, `PGPASSWORD`, `SECRET_KEY`, `PRIVATE_KEY`, `_authToken`, PHP
-  `=>` and Go `:=` (the value must contain a digit), and passwords in prose (`the password is
-  …`, `mật khẩu là …`). An assigned value that is only a placeholder (`${DB_PASSWORD_1}`,
-  `$DB_PASS_1`, `<your-key-1>`) or starts as code does (`hash_password(…`, `config.tokens[…`)
-  passes. So does a real password of that shape, and whatever follows the bracket
-  (`password = decrypt(Winter2026!)`), unless another pattern here matches it.
-  A description of a password passes too (`the password is base64-encoded`, `6-digit`): a short
+  `clientSecret`/`dbPassword`, `PGPASSWORD`, `SECRET_KEY`, `PRIVATE_KEY`, `_authToken`, PHP `=>`
+  and Go `:=` (the value must contain a digit), and passwords in prose (`the password is …`, `the
+  password is now …`, `password changed to …`, `I set the password to …`, `mật khẩu là …`). An
+  assigned value that is only a placeholder (`${DB_PASSWORD_1}`, `$DB_PASS_1`, `<your-key-1>`) or
+  starts as code does (`hash_password(…`, `config.tokens[…`) passes. So does a real password of
+  that shape, and whatever follows the bracket (`password = decrypt(Winter2026!)`), unless another
+  pattern here matches it.
+- Less common ways of writing a password: `pass: …` at the start of a line, after a comma or after
+  a user name; `password (temporary): …`; `password -> …`; a command's password option (`mysql
+  --password …`); and the table row `| Password | … |`. The value must contain a digit, after
+  `pass:` and in a row also a letter. One that only names an algorithm, a way to log in, a column
+  or a test (`SHA256`, `OAuth2`, `password_hash2`, `TestLogin2`) passes, and so does a real
+  password of that shape. Among the forms not found: `password …` with only a space; a short
+  option (`mysql -p…`); a table with passwords under a `Password` heading; and, after an email
+  address, a password behind ` - `, `;`, `>` or the word *password*.
+- A description of a password passes (`the password is base64-encoded`, `6-digit`): a short
   word or number with one of a fixed list of endings, not after `=` or a quote. So does a real
   password of that shape (`password: hunter2-protected`).
 - A draft that is a single password- or token-like word, such as a vault password left on the

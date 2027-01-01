@@ -101,6 +101,30 @@ _NOT_A_REFERENCE = (
     r"|(?<![\"'>])[A-Za-z_]\w{0,64}(?:\.[A-Za-z_]\w{0,64}){0,8}[(\[]))"
 )
 
+# The looser ways to write a password (#550) sit next to text that names an algorithm, a way to
+# log in, a column or a test instead: "password -> SHA256", "| Password | OAuth2 |",
+# "| password | password_hash2 |", "pass: TestLogin2".
+# So those rules skip a value that is wholly such a name.
+_NOT_A_NAME = (
+    r"(?![*_`(]{0,3}(?:"
+    r"(?:hmac-)?(?:sha-?\d{1,3}(?:[-/]\d{3})?|md5|blake\d[a-z]?)(?:sum)?|pbkdf2(?:-[\w-]{1,20})?"
+    r"|argon2(?:id|i|d)?|bcrypt\d?[a-z]?|base(?:32|58|64)(?:url)?|aes-?\d{3}(?:-[a-z]{3})?"
+    r"|(?:oauth-?2(?:\.\d)?|saml2|fido2|2fa)(?:/\w{1,20})?"
+    r"|(?-i:[a-z]{1,20}(?:_[a-z0-9]{1,20}){1,6})"
+    r"|(?-i:[Tt]est(?=[_A-Z/]))[\w./:-]{1,100}|tests?/[\w./:-]{1,100}"
+    rf")[*_]{{0,3}}{_VALUE_END})"
+)
+# Words before "pass:" that make it a password and not a result, a round or a ticket ("first
+# pass: 2026-10-04", "boarding pass: AB1234"). Else it opens a line or follows a separator, or a
+# user name does: "login: admin pass: ...".
+_LEAD_IN = (
+    r"(?:(?<![^\n])[ \t>*+\u2022-]{0,8}(?:\d{1,3}[.)][ \t]{1,4})?|[,;|/({\[][ \t]{0,4}"
+    r"|(?<![A-Za-z0-9])(?:(?:account|admin|database|db|e?mail|ftp|login|my|new|root|server|smtp|ssh"
+    r"|sudo|temp|temporary|the|user|vpn|wi-?fi|and)[ \t]{1,4}"
+    r"|(?:login|user(?:[ _]?name)?)[ \t]{0,4}[:=]?[ \t]{0,4}[^\s:=]{1,64}[ \t]{1,4}"
+    r"(?:-[ \t]{1,4})?))"
+)
+
 # user@host, where the host's last label starts with a letter (react@18.2.0 is a version; db.srv1
 # is a host) or the host is an IPv4 address. The host is atomic, so what follows it is checked
 # after the whole host.
@@ -308,15 +332,73 @@ _RULES: tuple[_Rule, ...] = (
             re.IGNORECASE,
         ),
     ),
+    # "pass: ...", "user: admin, pass: ...". Never "PASS:", which is a test result.
+    _Rule(
+        "secret_assignment",
+        "a password or secret assigned to a name",
+        re.compile(
+            rf"{_LEAD_IN}{_MARKUP}(?:{_QUOTE})?(?-i:[Pp]ass)(?=\W{{0,4}}:(?!:)){_ASSIGN}"
+            rf"{_NOT_A_NAME}{_NOT_A_REFERENCE}{_NOT_A_DESCRIPTION}{_WITH_DIGIT}{_WITH_LETTER}"
+            r"[^\s\"']{6}",
+            re.IGNORECASE,
+        ),
+    ),
+    # "password (temporary): ...", "password -> ..." and the option "--password ...". Without a
+    # space, "password(" is a function. An option can also take no value: "--no-password mydb2",
+    # "--password 2>/dev/null", "--password <dump2026.sql".
+    _Rule(
+        "secret_assignment",
+        "a password or secret assigned to a name",
+        re.compile(
+            rf"(?:{_NAME_START}{_PW_WORDS}{_MARKUP}[ \t]{{1,4}}"
+            rf"(?:\([^()\n]{{1,40}}\){_ASSIGN}{_NOT_A_NAME}"
+            rf"|(?:->|\u2192)[ \t]{{1,4}}(?:{_QUOTE})?{_NOT_A_NAME})"
+            rf"|(?<![\w-])--(?!(?:no|disabled|skip|ask)-)(?:[a-z0-9]{{1,20}}-){{0,3}}{_PW_WORDS}"
+            rf"[ \t]{{1,4}}(?!\d?[<>])(?:{_QUOTE})?(?!--|\$\(){_NOT_A_NAME})"
+            rf"{_NOT_A_REFERENCE}{_NOT_A_DESCRIPTION}{_WITH_DIGIT}[^\s\"']{{6}}",
+            re.IGNORECASE,
+        ),
+    ),
+    # The table row "| Password | ... |", whose cell is one word. A single pipe is a shell command
+    # ("cat password | base64 |"), so a row starts with a pipe, or with the word at the start of
+    # the line (not "pwd", a command too). "reset-password" and "hash_password" name a route or a
+    # function. A cell longer than the bound counts without its end.
+    _Rule(
+        "secret_assignment",
+        "a password or secret assigned to a name",
+        re.compile(
+            r"(?:\|[ \t]{0,32}|(?<![^\n])(?!pwd))[*_`]{0,2}"
+            r"(?:(?:admin|database|db|default|initial|login|new|root|temp|temporary|user|wi-?fi)"
+            r"[ \t]{1,4}|(?!(?:change|check|forgot|hash|reset|update|validate|verify)[_-])"
+            r"[a-z0-9]{1,20}[_-]){0,2}"
+            rf"{_PW_WORDS}(?:[ \t]{{0,4}}\([^()|\n]{{1,40}}\))?[*_`]{{0,2}}:?[*_`]{{0,2}}"
+            r"[ \t]{0,32}\|[ \t]{0,32}"
+            rf"{_NOT_A_REFERENCE}{_NOT_A_DESCRIPTION}{_NOT_A_NAME}"
+            r"(?=[^\s|]{0,256}\d)(?=[^\s|]{0,256}[A-Za-z])"
+            r"(?:[^\s|]{65}|[^\s|]{6,64}+[ \t]{0,64}(?:\||(?![^\n])))",
+            re.IGNORECASE,
+        ),
+    ),
     # "the password for the admin account is: Winter2026!", and the Vietnamese "mật khẩu (wifi)
     # là ..." or "mật khẩu đăng nhập: ...". Up to a few words may sit between name and value.
+    # "changed to" takes only "for ..." and auxiliaries in between: "password hashing was changed
+    # to PBKDF2" names an algorithm. The verb may come first: "I changed the password to ...".
     _Rule(
         "password_value",
         "a password written out",
         re.compile(
             _NAME_START
-            + rf"{_PW_WORDS}(?:\s{{1,4}}[^\s:=]{{1,20}}){{0,4}}?\s{{1,4}}(?:is|was)(?:\s{{0,4}}:)?"
-            + rf"\s{{1,4}}[\"']?{_NOT_A_DESCRIPTION}{_WITH_DIGIT}[^\s\"']{{6}}"
+            + rf"{_PW_WORDS}(?:(?:\s{{1,4}}[^\s:=]{{1,20}}){{0,4}}?\s{{1,4}}(?:is|was)"
+            + r"(?:\s{1,4}(?:now|currently|still))?(?:\s{0,4}:)?\s{1,4}[\"']?"
+            + r"|(?:\s{1,4}for(?:\s{1,4}[^\s:=]{1,20}){1,4}?)?(?:\s{1,4}(?:has|have|had|was|is|been"
+            + r"|be|will|should|must|now|just)){0,3}\s{1,4}(?:changed|reset|set|updated)\s{1,4}to"
+            + rf"(?:\s{{0,4}}:)?\s{{1,4}}[\"']?{_NOT_A_NAME}{_NOT_A_REFERENCE})"
+            + rf"{_NOT_A_DESCRIPTION}{_WITH_DIGIT}[^\s\"']{{6}}"
+            + r"|\b(?:changed?|reset|set|updated?)"
+            + r"(?:\s{1,4}(?:the|my|your|our|this|its|his|her|their))?"
+            + rf"(?:\s{{1,4}}[^\s:=]{{1,20}}){{0,2}}?\s{{1,4}}{_PW_WORDS}"
+            + r"(?:\s{1,4}for(?:\s{1,4}[^\s:=]{1,20}){1,4}?)?\s{1,4}to(?:\s{0,4}:)?\s{1,4}[\"']?"
+            + rf"{_NOT_A_NAME}{_NOT_A_REFERENCE}{_NOT_A_DESCRIPTION}{_WITH_DIGIT}[^\s\"']{{6}}"
             + r"|\b(?:mật\s{1,4}khẩu|mk)(?:\s{1,4}[^\s:=]{1,20}){0,3}?\s{0,4}(?:là|[:=])"
             + rf"\s{{0,4}}[\"']?{_WITH_DIGIT}[^\s\"']{{6}}",
             re.IGNORECASE,
