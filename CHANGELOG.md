@@ -65,6 +65,8 @@ All notable changes to this project are documented here. The format follows
   shows its table (#545).
 
 ### Changed
+- Packaging: the WinGet manifest links the privacy page (`PrivacyUrl`), as WinGet policy 1.5.1
+  asks of a package that can send personal data.
 - Anthropic (`--provider anthropic`, `PROMPT_PRO_PROVIDER=anthropic`, the commented-out `-ic-`):
   the default `ANTHROPIC_MODEL` is now `claude-sonnet-5-6` (Claude Sonnet 5.6), not
   `claude-sonnet-5-5` (#546). In indicative trials it followed the template more reliably, at the
