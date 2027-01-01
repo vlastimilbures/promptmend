@@ -3300,8 +3300,8 @@ def test_checks_time_startup_shows_the_table(
         text = _rendered(checks, "#timing")
         assert re.search(r"improve \(-i-\) +interpreter +250 +125\n", text)
         assert "doctor's checks: version" in text
-        await settle(pilot)
-        assert on_screen(app, "#timing")
+        # The table scrolls into sight after a refresh, which settle() does not wait for.
+        await until(pilot, lambda: on_screen(app, "#timing"))
         assert len(app.session) == 1
 
     drive(scenario, size=(80, 24))
