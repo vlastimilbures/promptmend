@@ -70,6 +70,8 @@ def test_rendered_manifests_parse_with_their_fields() -> None:
     assert locale["PackageName"] == "PromptMend"
     assert locale["License"] == "MIT"
     assert locale["PackageUrl"] == wm.REPO_URL
+    assert locale["PrivacyUrl"] == f"{wm.REPO_URL}/blob/main/docs/privacy.md"
+    assert (REPO / "docs" / "privacy.md").is_file()
     assert locale["ReleaseNotesUrl"] == f"{wm.REPO_URL}/releases/tag/v1.2.3"
     assert locale["LicenseUrl"] == f"{wm.REPO_URL}/blob/v1.2.3/LICENSE"
 
